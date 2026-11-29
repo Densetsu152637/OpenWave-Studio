@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StripSettings } from "../ipc/types";
-import { setStripCommand } from "./mixer";
-import { addPatch, dropFailed, effectiveSettings, reconcilePatch, type StripPatch } from "./pending";
+import { applyEdit, effectiveSettings, reconcilePending, settleEdit, type Pending } from "./pending";
 
 const base: StripSettings = {
   gain_db: 0,
@@ -13,40 +12,76 @@ const base: StripSettings = {
   output: "master",
 };
 
-describe("pending strip patches", () => {
+const settingsOf = (command: { command: string }): StripSettings => {
+  const c = command as unknown as { command: string; settings: StripSettings };
+  if (c.command !== "set_strip_settings") throw new Error("unexpected command");
+  return c.settings;
+};
+
+describe("applyEdit", () => {
   it("composes back to back edits built from a stale mirror", () => {
-    let pending: StripPatch = {};
+    let pending: Pending = {};
     const sent: StripSettings[] = [];
-    const set = (change: Partial<StripSettings>) => {
-      const command = setStripCommand("master", effectiveSettings(base, pending), change);
-      if (command.command !== "set_strip_settings") throw new Error("unexpected command");
-      sent.push(command.settings);
-      pending = addPatch(pending, change);
-    };
-    set({ mute: true });
-    set({ solo: true });
-    set({ gain_db: -6 });
-    set({ invert_phase: true });
+    for (const change of [{ mute: true }, { solo: true }, { gain_db: -6 }, { invert_phase: true }]) {
+      const result = applyEdit("master", base, pending, change);
+      sent.push(settingsOf(result.command));
+      pending = result.pending;
+    }
     expect(sent[1].mute).toBe(true);
     expect(sent[3]).toEqual({ ...base, mute: true, solo: true, gain_db: -6, invert_phase: true });
   });
 
-  it("lets a later value win", () => {
-    const pending = addPatch(addPatch({}, { mute: true }), { mute: false });
-    expect(effectiveSettings(base, pending).mute).toBe(false);
+  it("handles a quick on then off toggle", () => {
+    const on = applyEdit("master", base, {}, { mute: true });
+    const off = applyEdit("master", base, on.pending, { mute: !effectiveSettings(base, on.pending).mute });
+    expect(settingsOf(off.command).mute).toBe(false);
+    // The first edit finishing must not resurrect or settle the newer value.
+    const afterFirst = settleEdit(off.pending, { mute: true }, base, true);
+    expect(effectiveSettings(base, afterFirst).mute).toBe(false);
   });
 
-  it("drops fields once the mirror shows them", () => {
-    const pending: StripPatch = { mute: true, gain_db: -6, output: { bus: 2 } };
+  it("carries a refused edit's field in a command built meanwhile, but not later ones", () => {
+    const a = applyEdit("master", base, {}, { mute: true });
+    const b = applyEdit("master", base, a.pending, { solo: true });
+    expect(settingsOf(b.command)).toEqual({ ...base, mute: true, solo: true });
+    const refused = settleEdit(b.pending, { mute: true }, base, false);
+    expect(refused.mute).toBeUndefined();
+    expect(refused.solo).toBeDefined();
+    const c = applyEdit("master", base, refused, { invert_phase: true });
+    expect(settingsOf(c.command).mute).toBe(false);
+    expect(settingsOf(c.command).solo).toBe(true);
+  });
+});
+
+describe("reconcilePending", () => {
+  it("drops entries once the mirror shows them", () => {
+    const edit = applyEdit("master", base, {}, { mute: true, output: { bus: 2 } }).pending;
     const mirror: StripSettings = { ...base, mute: true, output: { bus: 2 } };
-    expect(reconcilePatch(pending, mirror)).toEqual({ gain_db: -6 });
-    const same: StripPatch = { gain_db: -6 };
-    expect(reconcilePatch(same, mirror)).toBe(same);
-    expect(reconcilePatch({ output: "master" }, base)).toEqual({});
+    expect(reconcilePending(edit, mirror)).toEqual({});
+    expect(reconcilePending(edit, base)).toBe(edit);
   });
 
-  it("falls back to the mirror when an edit is refused, keeping newer values", () => {
-    expect(dropFailed({ mute: true, solo: true }, { mute: true })).toEqual({ solo: true });
-    expect(dropFailed({ mute: false }, { mute: true })).toEqual({ mute: false });
+  it("drops an accepted edit when the mirror moved on even with a different value", () => {
+    const edit = applyEdit("master", base, {}, { gain_db: -6.04 }).pending;
+    // Accepted before the mirror changed: kept, shown optimistically.
+    const settled = settleEdit(edit, { gain_db: -6.04 }, base, true);
+    expect(settled.gain_db?.settled).toBe(true);
+    expect(effectiveSettings(base, settled).gain_db).toBe(-6.04);
+    // The mirror then updates with the engine's rounded value: the entry goes.
+    const rounded: StripSettings = { ...base, gain_db: -6 };
+    const next = reconcilePending(settled, rounded);
+    expect(next.gain_db).toBeUndefined();
+    expect(effectiveSettings(rounded, next).gain_db).toBe(-6);
+  });
+
+  it("drops at once when the mirror changed before the edit was accepted", () => {
+    const edit = applyEdit("master", base, {}, { gain_db: -6.04 }).pending;
+    const rounded: StripSettings = { ...base, gain_db: -6 };
+    expect(settleEdit(edit, { gain_db: -6.04 }, rounded, true)).toEqual({});
+  });
+
+  it("keeps an unaccepted edit when an unrelated mirror change arrives", () => {
+    const edit = applyEdit("master", base, {}, { gain_db: -6.04 }).pending;
+    expect(reconcilePending(edit, { ...base, pan: 0.5 })).toBe(edit);
   });
 });

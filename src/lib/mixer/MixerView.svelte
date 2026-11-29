@@ -11,7 +11,9 @@
     setPanLawCommand,
   } from "./mixer";
   import {
+    LAYOUT_VARS,
     PANEL_KEY,
+    PANEL_MIN,
     clampPanel,
     panelHeight,
     panelMax,
@@ -178,7 +180,7 @@
   });
 </script>
 
-<section class="mixer" aria-label="Mixer" bind:clientHeight={viewHeight}>
+<section class="mixer" aria-label="Mixer" style={LAYOUT_VARS} bind:clientHeight={viewHeight}>
   <header class="bar" bind:clientHeight={barHeight}>
     <h2>Mixer</h2>
     <label>
@@ -225,7 +227,7 @@
       role="separator"
       aria-orientation="horizontal"
       aria-label="Resize device panel"
-      aria-valuemin={0}
+      aria-valuemin={PANEL_MIN}
       aria-valuemax={panelHigh}
       aria-valuenow={panelPx}
       title="Drag to resize (double-click to reset)"
@@ -257,7 +259,8 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto; /* scrolls when the strips and the panel cannot both keep their minimum */
     background: var(--bg);
   }
   .bar {
@@ -283,9 +286,9 @@
     gap: 4px;
     padding: 6px;
     overflow: auto;
-    flex: 1;
     align-items: stretch;
-    min-height: 0;
+    flex: 1 0 var(--strips-min);
+    min-height: var(--strips-min);
   }
   .panel-handle {
     flex: none;

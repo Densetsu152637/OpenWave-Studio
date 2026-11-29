@@ -16,7 +16,6 @@
     sendTargets,
     setSendsCommand,
     setSidechainCommand,
-    setStripCommand,
     sidechainSources,
     snapPan,
     sourceValue,
@@ -24,7 +23,7 @@
     withoutSend,
     type MixerColumn,
   } from "./mixer";
-  import { addPatch, dropFailed, effectiveSettings, reconcilePatch, type StripPatch } from "./pending";
+  import { applyEdit, effectiveSettings, reconcilePending, settleEdit, type Pending } from "./pending";
   import { descriptorFor } from "../devices/params";
   import { removeInsertCommand, toggleBypassCommand } from "../devices/chain";
   import type { MirrorProject } from "../stores/apply";
@@ -66,11 +65,11 @@
   } = $props();
 
   /** Fields changed here that the project mirror does not show yet, so quick edits compose. */
-  let pending = $state.raw<StripPatch>({});
+  let pending = $state.raw<Pending>({});
   const mirror = $derived(column.strip.settings);
   const settings = $derived(effectiveSettings(mirror, pending));
   $effect(() => {
-    const next = reconcilePatch(pending, mirror);
+    const next = reconcilePending(pending, mirror);
     if (next !== pending) pending = next;
   });
   const isMaster = $derived(column.kind === "master");
@@ -96,13 +95,11 @@
   const pan = $derived(panning ?? settings.pan);
 
   const set = (change: Partial<StripSettings>) => {
-    const command = setStripCommand(column.ref, settings, change);
-    pending = addPatch(pending, change);
-    void Promise.resolve(onEdit(command)).then(
-      (ok) => {
-        if (ok === false) pending = dropFailed(pending, change);
-      },
-      () => (pending = dropFailed(pending, change)),
+    const edit = applyEdit(column.ref, mirror, pending, change);
+    pending = edit.pending;
+    void Promise.resolve(onEdit(edit.command)).then(
+      (ok) => (pending = settleEdit(pending, change, mirror, ok !== false)),
+      () => (pending = settleEdit(pending, change, mirror, false)),
     );
   };
   const keyed = (device: Device) => descriptorFor(descriptors, device)?.sidechain === true;
@@ -402,8 +399,8 @@
     flex-direction: column;
     box-sizing: border-box;
     align-self: stretch;
-    min-height: 340px; /* keep in step with STRIP_MIN in layout.ts */
-    gap: 4px;
+    min-height: var(--strip-min); /* row sizes come from layout.ts via the view */
+    gap: var(--strip-gap);
     width: 132px;
     min-width: 132px;
     padding: 4px;
@@ -420,6 +417,10 @@
     flex-direction: column;
     border-top: 3px solid var(--border);
     padding-top: 2px;
+    box-sizing: border-box;
+    flex: none;
+    height: var(--row-header);
+    overflow: hidden;
   }
   .name {
     font-weight: 600;
@@ -431,13 +432,18 @@
     color: var(--muted);
   }
   /* Fixed-height areas that scroll inside the strip, so faders line up across strips. */
+  .inserts {
+    height: var(--row-inserts);
+  }
+  .sends {
+    height: var(--row-sends);
+  }
   .inserts,
   .sends {
     display: flex;
     flex-direction: column;
     flex: none;
     gap: 2px;
-    height: 56px;
     overflow-x: hidden;
     overflow-y: auto;
   }
@@ -494,7 +500,8 @@
   }
   .output {
     flex: none;
-    height: 22px;
+    box-sizing: border-box;
+    height: var(--row-output);
   }
   .add {
     flex: none;
@@ -510,6 +517,8 @@
     width: 100%;
   }
   .pan {
+    flex: none;
+    height: var(--row-pan);
     display: flex;
     align-items: center;
     gap: 4px;
@@ -524,6 +533,8 @@
     color: var(--muted);
   }
   .buttons {
+    flex: none;
+    height: var(--row-buttons);
     display: flex;
     gap: 2px;
   }
@@ -536,7 +547,7 @@
     justify-content: center;
     gap: 6px;
     flex: 1;
-    min-height: 100px;
+    min-height: var(--row-fader);
   }
   .fader {
     writing-mode: vertical-lr;
@@ -574,6 +585,8 @@
     background: var(--danger);
   }
   .readouts {
+    flex: none;
+    height: var(--row-readouts);
     display: flex;
     justify-content: space-between;
     color: var(--muted);
