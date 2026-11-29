@@ -1,8 +1,10 @@
 import * as commands from "../ipc/commands";
 import type {
   Clip,
+  Device,
   EditCommand,
   MediaImportReply,
+  MixerRef,
   Owned,
   StripSettings,
   Track,
@@ -154,8 +156,44 @@ export async function addTrack(api: ArrangeApi, trackCount: number): Promise<num
   return id;
 }
 
-export const removeTrack = (api: ArrangeApi, id: number) =>
-  api.edit({ command: "remove_track", id });
+/**
+ * `SetDeviceSidechain` with no source for every device keyed from `source` (the model refuses to
+ * delete a strip that is still some device's key).
+ */
+export function unkeyCommands(
+  devices: ReadonlyMap<number, Device> | undefined,
+  source: MixerRef,
+): EditCommand[] {
+  const same = (key: MixerRef) =>
+    key === "master" || source === "master"
+      ? key === source
+      : "track" in key
+        ? "track" in source && key.track === source.track
+        : "bus" in source && key.bus === source.bus;
+  return [...(devices?.values() ?? [])]
+    .filter((device) => device.sidechain != null && same(device.sidechain))
+    .map((device) => ({ command: "set_device_sidechain", device: device.id, source: null }));
+}
+
+/**
+ * Deletes a track. When devices take their sidechain key from it, their keys are disconnected
+ * first, in the same undo step.
+ */
+export async function removeTrack(
+  api: ArrangeApi,
+  project: { devices?: ReadonlyMap<number, Device> },
+  id: number,
+): Promise<void> {
+  const unkey = unkeyCommands(project.devices, { track: id });
+  const remove: EditCommand = { command: "remove_track", id };
+  if (unkey.length === 0) {
+    await api.edit(remove);
+    return;
+  }
+  await inTransaction(api, "Delete track", async () => {
+    for (const edit of [...unkey, remove]) await api.edit(edit);
+  });
+}
 
 /** Renames a track; false (and nothing sent) for an unchanged or unacceptable name. */
 export async function renameTrack(api: ArrangeApi, track: Track, name: string): Promise<boolean> {

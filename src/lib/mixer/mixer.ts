@@ -1,5 +1,5 @@
 import type { ArrangeApi } from "../arrange/edits";
-import { TRACK_COLORS, inTransaction, validName } from "../arrange/edits";
+import { TRACK_COLORS, inTransaction, unkeyCommands, validName } from "../arrange/edits";
 import type { MirrorProject } from "../stores/apply";
 import type {
   AuxSend,
@@ -83,46 +83,15 @@ export function setStripCommand(
 // Routing
 // ---------------------------------------------------------------------------------------------
 
-/** The buses a strip feeds directly: its output bus, if any, and its send targets. */
-function feeds(strip: Strip): number[] {
-  const targets = strip.sends.map((s) => s.target);
-  if (strip.settings.output !== "master") targets.push(strip.settings.output.bus);
-  return targets;
-}
-
 /**
- * True when audio leaving bus `from` (through its output or sends, to any depth) reaches bus
- * `to`, or when they are the same bus.
+ * The buses `strip` could be routed or sent to without a cycle: every bus whose signal does not
+ * already reach the strip, following outputs, sends and sidechain keys (the same edges the model
+ * checks, see [`flowReaches`]). So a bus never feeds itself, and a track whose device is keyed
+ * from a bus is not offered that bus. The master has no destinations.
  */
-export function busReaches(
-  project: Pick<MirrorProject, "buses">,
-  from: number,
-  to: number,
-): boolean {
-  const seen = new Set<number>();
-  const stack = [from];
-  while (stack.length > 0) {
-    const id = stack.pop()!;
-    if (id === to) return true;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const bus = project.buses.find((b) => b.id === id);
-    if (bus) stack.push(...feeds(bus.strip));
-  }
-  return false;
-}
-
-/**
- * The buses `strip` could be routed or sent to without a cycle: every bus for a track, and for a
- * bus every other bus that does not (directly or not) feed it. The master has no destinations.
- */
-export function routeTargets(
-  project: Pick<MirrorProject, "buses">,
-  strip: MixerRef,
-): Bus[] {
+export function routeTargets(project: FlowProject, strip: MixerRef): Bus[] {
   if (strip === "master") return [];
-  if ("track" in strip) return [...project.buses];
-  return project.buses.filter((bus) => !busReaches(project, bus.id, strip.bus));
+  return project.buses.filter((bus) => !flowReaches(project, { bus: bus.id }, strip));
 }
 
 /** `SetStripSettings` routing a strip's output to the master or to a bus. */
@@ -224,15 +193,15 @@ export function busUsers(
 
 /**
  * Deletes a bus after rerouting what feeds it: every strip that outputs to it goes to the
- * master instead, and every send to it is removed, all inside one undo step. The bus's own
- * inserts go with it (the model removes what a bus owns).
+ * master instead, every send to it is removed and every device keyed from it loses its key, all
+ * inside one undo step. The bus's own inserts go with it (the model removes what a bus owns).
  */
 export async function removeBus(
   api: ArrangeApi,
-  project: Pick<MirrorProject, "tracks" | "buses">,
+  project: Pick<MirrorProject, "tracks" | "buses"> & { devices?: ReadonlyMap<number, Device> },
   id: number,
 ): Promise<void> {
-  const edits: EditCommand[] = [];
+  const edits: EditCommand[] = unkeyCommands(project.devices, { bus: id });
   const strips: [MixerRef, Strip][] = [
     ...project.tracks.map((t): [MixerRef, Strip] => [{ track: t.id }, t.strip]),
     ...project.buses.filter((b) => b.id !== id).map((b): [MixerRef, Strip] => [{ bus: b.id }, b.strip]),
@@ -372,7 +341,10 @@ export function mixerColumns(
   ];
 }
 
-type FlowProject = Pick<MirrorProject, "tracks" | "buses" | "master" | "devices">;
+/** What the routing questions read; without `devices` there are no sidechain edges. */
+type FlowProject = Pick<MirrorProject, "tracks" | "buses" | "master"> & {
+  readonly devices?: ReadonlyMap<number, Device>;
+};
 
 /**
  * Where each strip's signal goes directly: its output, its sends and, for a sidechain source, the
@@ -400,7 +372,7 @@ function flowEdges(project: FlowProject): Map<string, string[]> {
     }
     const devices = instrument == null ? strip.inserts : [...strip.inserts, instrument];
     for (const id of devices) {
-      const source = project.devices.get(id)?.sidechain;
+      const source = project.devices?.get(id)?.sidechain;
       if (source != null) push(refKey(source), at);
     }
   }
@@ -433,7 +405,7 @@ export function sidechainSources(
   owner: MixerRef,
   device: Pick<Device, "id">,
 ): MixerColumn[] {
-  const devices = new Map(project.devices);
+  const devices = new Map(project.devices ?? []);
   const current = devices.get(device.id);
   if (current) devices.set(device.id, { ...current, sidechain: null });
   const view = { ...project, devices };

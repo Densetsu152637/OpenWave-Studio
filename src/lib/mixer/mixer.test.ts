@@ -4,7 +4,6 @@ import { addStripInsertCommand, stripChainOf } from "../devices/chain";
 import type { Bus, Device, DeviceDescriptor, EditCommand, Strip, StripSettings, Track } from "../ipc/types";
 import {
   addBus,
-  busReaches,
   busUsers,
   changeSend,
   dbLabel,
@@ -161,13 +160,13 @@ describe("routing", () => {
   const project = mixer(buses);
 
   it("follows outputs and sends to any depth", () => {
-    expect(busReaches(project, 10, 11)).toBe(true);
-    expect(busReaches(project, 10, 12)).toBe(true);
-    expect(busReaches(project, 11, 10)).toBe(false);
-    expect(busReaches(project, 10, 10)).toBe(true);
+    expect(flowReaches(project, { bus: 10 }, { bus: 11 })).toBe(true);
+    expect(flowReaches(project, { bus: 10 }, { bus: 12 })).toBe(true);
+    expect(flowReaches(project, { bus: 11 }, { bus: 10 })).toBe(false);
+    expect(flowReaches(project, { bus: 10 }, { bus: 10 })).toBe(true);
     // A cycle already in the data does not loop forever.
     const loop = mixer([bus(1, strip({ output: { bus: 2 } })), bus(2, strip({ output: { bus: 1 } }))]);
-    expect(busReaches(loop, 1, 3)).toBe(false);
+    expect(flowReaches(loop, { bus: 1 }, { bus: 3 })).toBe(false);
   });
 
   it("offers every bus to a track and only cycle-free ones to a bus", () => {
@@ -178,6 +177,32 @@ describe("routing", () => {
     expect(routeTargets(project, { bus: 11 }).map((b) => b.id)).toEqual([12]);
     expect(routeTargets(project, { bus: 12 }).map((b) => b.id)).toEqual([11]);
     expect(routeTargets(project, "master")).toEqual([]);
+  });
+
+  it("never offers a target that a sidechain key would turn into a loop", () => {
+    // A compressor on track 1 keyed from bus 11: bus 11 already feeds track 1.
+    const keyed = {
+      ...mixer([bus(10), bus(11)], [track(1, strip({}, [], [50])), track(2)]),
+      devices: new Map([
+        [
+          50,
+          {
+            id: 50,
+            kind: "builtin.compressor",
+            name: "Compressor",
+            enabled: true,
+            params: {},
+            state: [],
+            sidechain: { bus: 11 },
+          } satisfies Device,
+        ],
+      ]),
+    };
+    expect(routeTargets(keyed, { track: 1 }).map((b) => b.id)).toEqual([10]);
+    expect(routeTargets(keyed, { track: 2 }).map((b) => b.id)).toEqual([10, 11]);
+    // Bus 10 may not go to 11 once track 1 routes into 10 (11 -> track 1 -> 10 -> 11).
+    const routed = { ...keyed, tracks: [track(1, strip({ output: { bus: 10 } }, [], [50])), track(2)] };
+    expect(routeTargets(routed, { bus: 10 }).map((b) => b.id)).toEqual([]);
   });
 
   it("converts an output to a select value and back", () => {
@@ -248,6 +273,33 @@ describe("buses", () => {
       setOutputCommand({ track: 1 }, settings({ output: { bus: 10 }, gain_db: -4 }), "master"),
       setOutputCommand({ bus: 11 }, settings({ output: { bus: 10 } }), "master"),
       setSendsCommand({ bus: 12 }, [newSend(11)]),
+      { command: "remove_bus", id: 10 },
+    ]);
+  });
+
+  it("disconnects devices keyed from the bus in the same undo step", async () => {
+    const project = {
+      ...mixer([bus(10), bus(11, strip({}, [], [60]))]),
+      devices: new Map<number, Device>([
+        [
+          60,
+          {
+            id: 60,
+            kind: "builtin.compressor",
+            name: "Compressor",
+            enabled: true,
+            params: {},
+            state: [],
+            sidechain: { bus: 10 },
+          },
+        ],
+      ]),
+    };
+    const { api, log, edits } = recorder();
+    await removeBus(api, project, 10);
+    expect(log[0]).toBe("begin:Delete bus");
+    expect(edits).toEqual([
+      { command: "set_device_sidechain", device: 60, source: null },
       { command: "remove_bus", id: 10 },
     ]);
   });
