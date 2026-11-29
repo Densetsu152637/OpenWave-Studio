@@ -450,12 +450,24 @@ export function meterFraction(db: number): number {
   return Math.min(1, (db - METER_FLOOR_DB) / -METER_FLOOR_DB);
 }
 
-/** A loudness or level readout: one decimal and the unit, or "-inf" for silence. */
-export const readout = (value: number, unit: string): string =>
-  Number.isFinite(value) ? `${value.toFixed(1)} ${unit}` : `-inf ${unit}`;
+/** The lowest level a readout shows, in dBFS; anything quieter reads as silence. */
+export const READOUT_FLOOR_DB = -120;
+/** The same floor as a linear amplitude (1e-6), below which a held peak snaps to 0. */
+export const PEAK_FLOOR = 10 ** (READOUT_FLOOR_DB / 20);
 
-/** Peak hold that decays: the peak to show given the one held and a new frame's peak. */
+/** A loudness or level readout: one decimal and the unit, or "-inf" for silence (below -120). */
+export const readout = (value: number, unit: string): string =>
+  Number.isFinite(value) && value >= READOUT_FLOOR_DB
+    ? `${value.toFixed(1)} ${unit}`
+    : `-inf ${unit}`;
+
+/**
+ * Peak hold that decays: the peak to show given the one held and a new frame's peak. A decayed
+ * value under [`PEAK_FLOOR`] (-120 dB) becomes exactly 0, so a stopped meter reaches "-inf"
+ * instead of an ever more negative number.
+ */
 export function holdPeak(held: number, next: number, decay = 0.9): number {
   const value = Number.isFinite(next) && next > 0 ? next : 0;
-  return Math.max(value, held * decay);
+  const kept = Math.max(value, held * decay);
+  return kept < PEAK_FLOOR ? 0 : kept;
 }

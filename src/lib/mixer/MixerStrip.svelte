@@ -14,7 +14,6 @@
     parseSource,
     readout,
     sendTargets,
-    setOutputCommand,
     setSendsCommand,
     setSidechainCommand,
     setStripCommand,
@@ -25,6 +24,7 @@
     withoutSend,
     type MixerColumn,
   } from "./mixer";
+  import { addPatch, dropFailed, effectiveSettings, reconcilePatch, type StripPatch } from "./pending";
   import { descriptorFor } from "../devices/params";
   import { removeInsertCommand, toggleBypassCommand } from "../devices/chain";
   import type { MirrorProject } from "../stores/apply";
@@ -59,12 +59,20 @@
     meter: { peak: [number, number]; rms: [number, number] } | null;
     /** The device whose panel is open, if any. */
     shownDevice: number | null;
-    onEdit: (command: EditCommand) => void;
+    /** Resolves to false when the edit was refused. */
+    onEdit: (command: EditCommand) => void | Promise<boolean | void>;
     onAddInsert: (descriptor: DeviceDescriptor) => void;
     onShowDevice: (device: Device) => void;
   } = $props();
 
-  const settings = $derived(column.strip.settings);
+  /** Fields changed here that the project mirror does not show yet, so quick edits compose. */
+  let pending = $state.raw<StripPatch>({});
+  const mirror = $derived(column.strip.settings);
+  const settings = $derived(effectiveSettings(mirror, pending));
+  $effect(() => {
+    const next = reconcilePatch(pending, mirror);
+    if (next !== pending) pending = next;
+  });
   const isMaster = $derived(column.kind === "master");
   const inserts = $derived(
     column.strip.inserts
@@ -87,8 +95,16 @@
   const gain = $derived(fading ?? settings.gain_db);
   const pan = $derived(panning ?? settings.pan);
 
-  const set = (change: Partial<StripSettings>) =>
-    onEdit(setStripCommand(column.ref, settings, change));
+  const set = (change: Partial<StripSettings>) => {
+    const command = setStripCommand(column.ref, settings, change);
+    pending = addPatch(pending, change);
+    void Promise.resolve(onEdit(command)).then(
+      (ok) => {
+        if (ok === false) pending = dropFailed(pending, change);
+      },
+      () => (pending = dropFailed(pending, change)),
+    );
+  };
   const keyed = (device: Device) => descriptorFor(descriptors, device)?.sidechain === true;
   const sourceName = (source: MixerRef) => {
     if (source === "master") return "Master";
@@ -269,7 +285,7 @@
       value={outputValue(settings.output)}
       onchange={(event) => {
         const output = parseOutput(event.currentTarget.value);
-        if (output !== null) onEdit(setOutputCommand(column.ref, settings, output));
+        if (output !== null) set({ output });
       }}
     >
       <option value="master">→ Master</option>
@@ -277,6 +293,10 @@
         <option value={String(bus.id)}>→ {bus.name}</option>
       {/each}
     </select>
+  {:else}
+    <!-- The master has no sends or output; blank rows keep its fader level with the others. -->
+    <div class="sends" aria-hidden="true"></div>
+    <div class="output"></div>
   {/if}
 
   <div class="pan">
@@ -380,6 +400,9 @@
   .strip {
     display: flex;
     flex-direction: column;
+    box-sizing: border-box;
+    align-self: stretch;
+    min-height: 340px; /* keep in step with STRIP_MIN in layout.ts */
     gap: 4px;
     width: 132px;
     min-width: 132px;
@@ -407,15 +430,20 @@
   .kind {
     color: var(--muted);
   }
+  /* Fixed-height areas that scroll inside the strip, so faders line up across strips. */
   .inserts,
   .sends {
     display: flex;
     flex-direction: column;
+    flex: none;
     gap: 2px;
-    min-height: 40px;
+    height: 56px;
+    overflow-x: hidden;
+    overflow-y: auto;
   }
   .slot,
   .send {
+    flex: none;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -464,6 +492,13 @@
     width: 100%;
     min-width: 0;
   }
+  .output {
+    flex: none;
+    height: 22px;
+  }
+  .add {
+    flex: none;
+  }
   .target {
     flex: 1;
     min-width: 0;
@@ -500,7 +535,8 @@
     display: flex;
     justify-content: center;
     gap: 6px;
-    height: 180px;
+    flex: 1;
+    min-height: 100px;
   }
   .fader {
     writing-mode: vertical-lr;
