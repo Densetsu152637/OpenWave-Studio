@@ -2,4 +2,5 @@
 
 pub mod common;
 pub mod fm;
+pub mod sampler;
 pub mod synth;

@@ -6,8 +6,8 @@
 //!
 //! # Realtime contract
 //!
-//! [`Device::process`], [`Device::process_sidechain`], [`Device::set_param`] and
-//! [`Device::reset`] run on the audio thread: they must not allocate, lock, block or perform I/O.
+//! [`Device::process`], [`Device::process_sidechain`], [`Device::set_param`],
+//! [`Device::reset`] and [`Device::swap_program`] run on the audio thread: they must not allocate, lock, block or perform I/O.
 //! Everything is preallocated in [`DeviceInfo::create`] or [`Device::prepare`], both called on a
 //! control thread, as are [`Device::save_state`] and [`Device::load_state`].
 //!
@@ -24,8 +24,12 @@
 //! * **Sidechain** ([`DeviceInfo::sidechain`], [`Device::process_sidechain`]): a device that takes
 //!   a second stereo signal (a compressor keyed from another strip) says so in its info and
 //!   receives the signal in `process_sidechain`.
+//! * **Sample programs** ([`Device::swap_program`]): a device that plays samples (the sampler)
+//!   takes decoded audio as a [`LoadedProgram`] built on a control thread.
 
 use std::fmt;
+
+use crate::instruments::sampler::LoadedProgram;
 
 /// What a parameter's number means, for panels and for converting stored values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,6 +299,20 @@ pub trait Device: Send {
     fn load_state(&mut self, data: &[u8]) -> Result<(), StateError> {
         let _ = data;
         Ok(())
+    }
+
+    /// Installs a sample program (`None` removes it) and returns the one the device held before,
+    /// or, for a device that plays no samples, `program` itself (the default). Either way the
+    /// caller gets back the box it must dispose of.
+    ///
+    /// Realtime contract: the swap runs on the audio thread between two
+    /// [`process`](Self::process) calls (or on a control thread before the device is shared).
+    /// It neither allocates nor frees: the caller builds the [`LoadedProgram`] on a control
+    /// thread and sends the returned one back there to be dropped (the engine's retire ring,
+    /// as for old plans). Voices playing the old program stop, declicked; see
+    /// [`sampler`](crate::instruments::sampler).
+    fn swap_program(&mut self, program: Option<Box<LoadedProgram>>) -> Option<Box<LoadedProgram>> {
+        program
     }
 }
 
