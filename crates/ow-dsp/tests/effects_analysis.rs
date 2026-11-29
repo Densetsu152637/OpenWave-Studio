@@ -96,11 +96,33 @@ fn legacy_render(settings: &[(u32, f64)]) -> (Vec<f32>, Vec<f32>) {
     (left, right)
 }
 
+/// Writes `tests/fixtures/legacy_eq.txt`. The fixture must come from the three-band EQ, so run
+/// this on a checkout of fe1ad2c (the last commit with it) with this file copied into
+/// `crates/ow-dsp/tests/` (everything above this test uses only API that existed there):
+/// `OW_WRITE_LEGACY_EQ=1 cargo test -p ow-dsp --test effects_analysis write_legacy_eq_fixture
+/// -- --ignored`, then copy the fixture back. Without the variable it does nothing.
+#[test]
+#[ignore = "fixture generator; run on fe1ad2c, see the doc comment"]
+fn write_legacy_eq_fixture() {
+    if std::env::var_os("OW_WRITE_LEGACY_EQ").is_none() {
+        return;
+    }
+    let mut text = String::new();
+    for (name, settings) in legacy_settings() {
+        let (l, r) = legacy_render(&settings);
+        text.push_str(&format!("{name} hash {}\n", fingerprint(&l, &r)));
+        for i in (0..l.len()).step_by(97) {
+            text.push_str(&format!("{name} {i} {:?} {:?}\n", l[i], r[i]));
+        }
+    }
+    std::fs::write("tests/fixtures/legacy_eq.txt", text).unwrap();
+}
+
 /// Projects saved with the three-band EQ (parameters 0 to 8) render what they rendered before:
-/// `tests/fixtures/legacy_eq.txt` was written with the code at fe1ad2c (every 97th frame of
-/// both channels and a fingerprint of the whole render). Samples must match to 1e-6 everywhere;
-/// where the platform's maths library is the one the fixture was made with, the fingerprint
-/// matches too (bit-identical), and it is reported, not asserted, elsewhere.
+/// `tests/fixtures/legacy_eq.txt` holds every 97th frame of both channels and a fingerprint of
+/// the whole render, made with the three-band code ([`write_legacy_eq_fixture`]). Samples must
+/// match to within 1e-6; the fingerprint is compared and a mismatch reported, not asserted,
+/// because the maths library (and so the last bit) can differ by platform.
 #[test]
 fn effects_eq_renders_three_band_projects_as_before() {
     let fixture = include_str!("fixtures/legacy_eq.txt");
@@ -129,7 +151,7 @@ fn effects_eq_renders_three_band_projects_as_before() {
         }
         assert!(checked > 150, "{name}: fixture has samples");
         if hash != Some(fingerprint(&l, &r)) {
-            eprintln!("{name}: not bit-identical to the fixture platform (within 1e-6)");
+            eprintln!("{name}: fingerprint differs from the fixture's (samples within 1e-6)");
         }
     }
 }
@@ -270,21 +292,56 @@ fn effects_eq_bands_that_are_off_or_flat_are_transparent() {
 fn effects_eq_analyzer_reads_its_output_or_input() {
     use ow_dsp::effects::spectrum::{BANDS, FLOOR_DB, band_edge};
     let band_of = |hz: f64| (0..BANDS).find(|k| band_edge(k + 1) > hz).unwrap();
-    let k = band_of(1_000.0);
-    let level = |analyzer: f64| {
-        let mut device = one_band(1, 2, 1_000.0, -18.0, 1.0, RATE);
+    // Bin 88 of the EQ analyzer's 4096-point FFT at 48 kHz: no scalloping loss.
+    const TONE: f64 = 1_031.25;
+    let k = band_of(TONE);
+    let level = |analyzer: f64, analysing: bool| {
+        let mut device = one_band(1, 2, TONE, -18.0, 1.0, RATE);
         device.set_param(eq::PARAM_ANALYZER, analyzer);
-        let input = sine(1_000.0, 0.5, 24_000, RATE);
+        device.set_analysis(analysing);
+        let input = sine(TONE, 0.5, 24_000, RATE);
         let (mut l, mut r) = (input.clone(), input);
         device.process(&mut [&mut l, &mut r], &[]);
         let mut out = [0.0_f32; BANDS];
         device.readout(&mut out);
-        out[k]
+        (out[k], l)
     };
-    let (pre, post, off) = (level(1.0), level(2.0), level(0.0));
+    let (pre, post, off) = (level(1.0, true).0, level(2.0, true).0, level(0.0, true).0);
     assert!((pre - -6.02).abs() < 0.5, "pre {pre}");
-    assert!((post - (-6.02 - 18.0)).abs() < 0.7, "post {post}");
+    assert!((post - (-6.02 - 18.0)).abs() < 0.5, "post {post}");
     assert_eq!(off, FLOOR_DB);
+    // Nobody reading: nothing analysed, and the audio is the same.
+    let (idle, idle_audio) = level(2.0, false);
+    assert_eq!(idle, FLOOR_DB);
+    assert_eq!(idle_audio, level(2.0, true).1);
+}
+
+#[test]
+fn effects_tuner_and_spectrum_skip_analysis_while_nobody_reads() {
+    for kind in [tuner::KIND, spectrum::KIND] {
+        let mut device = make(kind, RATE);
+        device.set_analysis(false);
+        let input = sine(440.0, 0.3, 24_000, RATE);
+        let words = find(kind).unwrap().readout;
+        let quiet = readout_after(&mut *device, &input, words);
+        let mut on = make(kind, RATE);
+        let heard = readout_after(&mut *on, &input, words);
+        assert_ne!(quiet, heard, "{kind}");
+        if kind == tuner::KIND {
+            assert_eq!(quiet[0], 0.0);
+        } else {
+            assert!(quiet.iter().all(|v| *v == spectrum::FLOOR_DB));
+        }
+        // Switched on, it measures again.
+        device.set_analysis(true);
+        let again = readout_after(&mut *device, &input, words);
+        let loudest = |v: &[f32]| v.iter().copied().fold(f32::MIN, f32::max);
+        if kind == tuner::KIND {
+            assert_eq!((again[0], again[2]), (1.0, 69.0));
+        } else {
+            assert!(loudest(&again) > -20.0 && loudest(&heard) > -20.0);
+        }
+    }
 }
 
 /// Runs `device` over `input` (both channels) in 512-frame blocks and returns its readout.
@@ -305,7 +362,7 @@ fn cents_between(a: f64, b: f64) -> f64 {
 
 #[test]
 fn effects_tuner_is_within_a_cent_on_sines_across_its_range() {
-    for rate in [44_100.0, 48_000.0, 96_000.0] {
+    for rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
         // E1 to C7, off-grid frequencies included.
         for hz in [
             41.2034, 55.0, 82.41, 110.0, 146.83, 220.0, 329.63, 440.0, 445.3, 523.25, 987.77,

@@ -17,16 +17,20 @@
 //! Before stage 20b this device had three bands with ids 0 to 8 (low shelf, peak, high shelf:
 //! frequency, gain and quality each). Those ids keep their ranges and defaults and are now the
 //! frequency, gain and quality of bands 1 to 3, whose new type and on parameters default to
-//! low shelf, bell and high shelf, on. Bands 4 to 8 default to off. A project saved with the
-//! three-band EQ therefore renders bit for bit as before (tests compare against renders made
-//! with the old code).
+//! low shelf, bell and high shelf, on. Bands 4 to 8 default to off. The bands run the same
+//! coefficients in the same order as before, so a project saved with the three-band EQ renders
+//! as it did: the tests compare renders against fixtures written with the three-band code, to
+//! within 1e-6 per sample (a whole-render fingerprint is compared and reported, not asserted,
+//! because the maths library can differ by platform).
 //!
 //! # Analyzer and readout
 //!
 //! The analyzer ([`PARAM_ANALYZER`]) is a [`spectrum::Analyzer`] with a 4096-point FFT and a
-//! 0.3 s release, fed with the input (pre) or the output (post) of the bands. The readout has
-//! [`spectrum::BANDS`] words laid out as `builtin.spectrum`'s: band levels in dBFS on the same
-//! band frequencies; every word reads [`spectrum::FLOOR_DB`] while the analyzer is off.
+//! 0.3 s release (only that FFT size is built), fed with the input (pre) or the output (post) of
+//! the bands. The readout has [`spectrum::BANDS`] words laid out as `builtin.spectrum`'s: band
+//! levels in dBFS on the same band frequencies; every word reads [`spectrum::FLOOR_DB`] while the
+//! analyzer is off. While the host says nobody reads the readout ([`Device::set_analysis`]) the
+//! analyzer does no work; the audio is the same either way.
 
 use std::f64::consts::TAU;
 
@@ -85,9 +89,11 @@ pub enum BandParam {
     Q,
 }
 
-/// The parameter id of `what` for band `band` (0 to 7). Bands 1 to 3 keep the three-band ids
-/// 0 to 8 for frequency, gain and quality and got type and on as ids 9 to 14; bands 4 to 8 use
-/// `15 + 5 * (band - 3)` plus 0 on, 1 type, 2 frequency, 3 gain, 4 quality.
+/// The parameter id of `what` for the band with index `band` (0 to 7; the panel calls index 0
+/// "Band 1"). Indices 0 to 2 keep the three-band ids 0 to 8 for frequency, gain and quality
+/// (`3 * band` plus 0, 1, 2) and got type and on as `9 + 2 * band` and `10 + 2 * band` (ids 9
+/// to 14). Indices 3 to 7 (bands 4 to 8) use `15 + 5 * (band - 3)` plus 0 on, 1 type,
+/// 2 frequency, 3 gain, 4 quality (ids 15 to 39).
 pub const fn param_id(band: usize, what: BandParam) -> u32 {
     let band = band as u32;
     if band < 3 {
@@ -460,6 +466,8 @@ pub struct Eq {
     bands: [Band; BAND_COUNT],
     /// 0 off, 1 pre, 2 post.
     analyzer_mode: u8,
+    /// Whether anyone reads the readout ([`Device::set_analysis`]).
+    analysing: bool,
     analyzer: Analyzer,
 }
 
@@ -470,7 +478,8 @@ impl Eq {
             sample_rate: 48_000.0,
             bands: std::array::from_fn(Band::new),
             analyzer_mode: 2,
-            analyzer: Analyzer::new(),
+            analyzer: Analyzer::fixed(2),
+            analysing: true,
         }
     }
 
@@ -532,7 +541,7 @@ impl Device for Eq {
     }
 
     fn process(&mut self, audio: &mut [&mut [f32]; 2], _events: &[Event]) {
-        if self.analyzer_mode == 1 {
+        if self.analysing && self.analyzer_mode == 1 {
             self.analyzer.push(audio[0], audio[1]);
         }
         for band in self.bands.iter_mut().filter(|b| b.active) {
@@ -540,8 +549,15 @@ impl Device for Eq {
                 band.run(channel, samples);
             }
         }
-        if self.analyzer_mode == 2 {
+        if self.analysing && self.analyzer_mode == 2 {
             self.analyzer.push(audio[0], audio[1]);
+        }
+    }
+
+    fn set_analysis(&mut self, active: bool) {
+        if active != self.analysing {
+            self.analysing = active;
+            self.analyzer.reset();
         }
     }
 

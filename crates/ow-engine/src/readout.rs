@@ -14,6 +14,13 @@
 //! readers, both on control threads. The sequence number doubles as a generation counter: it
 //! grows by 2 with every publish, so a reader can tell fresh data from a stale slot (the device
 //! was bypassed, or the stream is stopped).
+//!
+//! Analysis only while someone looks: every read ([`ReadoutBank::read`], [`Readout::read`])
+//! also bumps the slot's request counter. The node sees the counter change and keeps its device
+//! analysing for [`WANTED_SECONDS`] of audio after the last request; past that it calls
+//! `Device::set_analysis(false)` and the device skips its FFTs (the audio is the same). A slot
+//! nobody has read yet is not analysed. Polling panels and MCP calls therefore turn analysis on
+//! simply by reading.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering, fence};
@@ -24,6 +31,8 @@ use std::sync::{Arc, Mutex};
 pub struct Readout {
     kind: &'static str,
     seq: AtomicU32,
+    /// Bumped by every read: someone wants the readout.
+    requests: AtomicU32,
     words: Box<[AtomicU32]>,
 }
 
@@ -38,6 +47,9 @@ pub struct ReadoutValues {
     pub values: Vec<f32>,
 }
 
+/// Seconds of audio a device keeps analysing after the last read of its readout.
+pub const WANTED_SECONDS: f64 = 1.0;
+
 /// How often a reader retries a copy that a write overlapped before giving up.
 const READ_TRIES: usize = 64;
 
@@ -47,6 +59,7 @@ impl Readout {
         Self {
             kind,
             seq: AtomicU32::new(0),
+            requests: AtomicU32::new(0),
             words: (0..len).map(|_| AtomicU32::new(0)).collect(),
         }
     }
@@ -78,9 +91,21 @@ impl Readout {
         self.seq.store(seq.wrapping_add(2), Ordering::Release);
     }
 
-    /// A consistent copy, or `None` if writes kept overlapping the copy. Control threads only
-    /// (allocates the copy).
+    /// Asks for the readout to be kept up to date for the next [`WANTED_SECONDS`] (what every
+    /// read does). Wait-free.
+    pub fn request(&self) {
+        self.requests.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The request counter (the node compares it with the value it saw last).
+    pub fn requests(&self) -> u32 {
+        self.requests.load(Ordering::Relaxed)
+    }
+
+    /// A consistent copy, or `None` if writes kept overlapping the copy; also a
+    /// [`request`](Self::request). Control threads only (allocates the copy).
     pub fn read(&self) -> Option<ReadoutValues> {
+        self.request();
         let mut values = vec![0.0; self.words.len()];
         for _ in 0..READ_TRIES {
             let before = self.seq.load(Ordering::Acquire);

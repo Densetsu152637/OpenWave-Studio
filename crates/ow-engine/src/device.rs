@@ -29,7 +29,9 @@
 //!
 //! Readouts. A node built [`with_readout`](DeviceNode::with_readout) copies the device's
 //! [`Device::readout`] into a preallocated buffer after every block and publishes it into its
-//! [`Readout`] slot (see [`crate::readout`]).
+//! [`Readout`] slot (see [`crate::readout`]). It also tells the device whether to analyse at
+//! all ([`Device::set_analysis`]): only for [`WANTED_SECONDS`] of audio after a reader last asked
+//! (the slot's request counter changed), off before the first request.
 //!
 //! Parameters are fixed when the node is built from the model's device; `Node::set_param`
 //! forwards a live value (clamped to the descriptor's range) for callers that want to change one
@@ -48,7 +50,7 @@ use ow_dsp::{Device, DeviceInfo, Event, EventKind};
 
 use crate::clips::midi::MidiClipPlayer;
 use crate::graph::{MidiMessage, Node, ProcessContext};
-use crate::readout::Readout;
+use crate::readout::{Readout, WANTED_SECONDS};
 
 /// Most note events one block can carry into a device; more are dropped.
 pub const MAX_EVENTS_PER_BLOCK: usize = 4096;
@@ -113,6 +115,9 @@ pub struct DeviceNode {
     transport_sent: Option<(f64, bool)>,
     /// Where the device's readout is published, with the buffer it is copied into.
     readout: Option<(Arc<Readout>, Vec<f32>)>,
+    /// The slot's request counter last seen, frames since it changed, and the analysis state
+    /// last given to the device (`None` before the first block).
+    wanted: (u32, u64, Option<bool>),
 }
 
 impl DeviceNode {
@@ -172,6 +177,7 @@ impl DeviceNode {
             live_due: [false; 128],
             transport_sent: None,
             readout: None,
+            wanted: (0, u64::MAX, None),
         }
     }
 
@@ -179,8 +185,29 @@ impl DeviceNode {
     /// buffer here, on the control thread).
     pub fn with_readout(mut self, slot: Arc<Readout>) -> Self {
         let buffer = vec![0.0; slot.len()];
+        // Requests made before this node existed (a recompile) do not count again.
+        self.wanted = (slot.requests(), u64::MAX, None);
         self.readout = Some((slot, buffer));
         self
+    }
+
+    /// Switches the device's analysis on while someone reads its readout (see the module docs).
+    fn send_analysis(&mut self, frames: usize, sample_rate: u32) {
+        let Some((slot, _)) = &self.readout else {
+            return;
+        };
+        let requests = slot.requests();
+        let (seen, since, sent) = &mut self.wanted;
+        if requests != *seen {
+            *seen = requests;
+            *since = 0;
+        }
+        let active = (*since as f64) < WANTED_SECONDS * f64::from(sample_rate);
+        *since = since.saturating_add(frames as u64);
+        if *sent != Some(active) {
+            *sent = Some(active);
+            self.device.set_analysis(active);
+        }
     }
 
     /// Tells the device the tempo at the block start and whether the transport plays, when
@@ -390,6 +417,7 @@ impl Node for DeviceNode {
     fn process(&mut self, ctx: &mut ProcessContext<'_>) {
         let frames = ctx.frames;
         self.send_transport(ctx);
+        self.send_analysis(frames, ctx.sample_rate);
         self.events.clear();
         if let Some(player) = &mut self.player {
             player.generate(&ctx.timing, &mut self.events);
@@ -667,5 +695,50 @@ mod tests {
                 Event::note_on(0, 72, 90),
             ]
         );
+    }
+
+    /// Records what the node tells it about analysis.
+    struct Meter(Arc<std::sync::Mutex<Vec<bool>>>);
+
+    impl ow_dsp::Device for Meter {
+        fn prepare(&mut self, _rate: f32, _max_block: usize) {}
+        fn set_param(&mut self, _id: u32, _value: f64) {}
+        fn reset(&mut self) {}
+        fn process(&mut self, _audio: &mut [&mut [f32]; 2], _events: &[Event]) {}
+        fn set_analysis(&mut self, active: bool) {
+            self.0.lock().unwrap().push(active);
+        }
+    }
+
+    static METER_INFO: DeviceInfo =
+        DeviceInfo::new("test.meter", "Meter", false, &[], || Box::new(Silent)).with_readout(2);
+
+    #[test]
+    fn a_device_analyses_only_for_a_second_after_its_readout_was_read() {
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let slot = Arc::new(Readout::new("test.meter", 2));
+        let mut node = DeviceNode::effect(&METER_INFO, Box::new(Meter(Arc::clone(&calls))))
+            .with_readout(Arc::clone(&slot));
+        // Nobody asked: off, told once.
+        node.send_analysis(512, 48_000);
+        node.send_analysis(512, 48_000);
+        assert_eq!(*calls.lock().unwrap(), [false]);
+        // A read turns it on for 48 000 frames of audio.
+        slot.request();
+        for _ in 0..94 {
+            node.send_analysis(512, 48_000);
+        }
+        assert_eq!(*calls.lock().unwrap(), [false, true]);
+        node.send_analysis(512, 48_000);
+        assert_eq!(
+            *calls.lock().unwrap(),
+            [false, true, false],
+            "expired after a second"
+        );
+        // A request made before a recompile does not switch the new node on.
+        let mut rebuilt = DeviceNode::effect(&METER_INFO, Box::new(Meter(Arc::clone(&calls))))
+            .with_readout(Arc::clone(&slot));
+        rebuilt.send_analysis(512, 48_000);
+        assert_eq!(calls.lock().unwrap().last(), Some(&false));
     }
 }

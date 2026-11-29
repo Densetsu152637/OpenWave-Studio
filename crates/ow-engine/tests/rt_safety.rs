@@ -1710,9 +1710,9 @@ fn ordering_a_full_block_of_events_is_allocation_free() {
     assert_eq!(sorted, expected);
 }
 
-/// Stage 20b: the measuring effects (tuner, spectrum, EQ analyzer) publish their readouts and a
-/// synced delay follows a ramping tempo and play/stop changes, all inside the cycle without
-/// allocating.
+/// Stage 20b: the measuring effects (tuner, spectrum, EQ analyzer) publish their readouts,
+/// analyse only after someone reads them, and a synced delay follows a ramping tempo and
+/// play/stop changes, all inside the cycle without allocating.
 #[test]
 fn readouts_and_tempo_plumbing_are_allocation_free_in_the_cycle() {
     use ow_model::time::{TempoMap, TempoPoint};
@@ -1791,11 +1791,32 @@ fn readouts_and_tempo_plumbing_are_allocation_free_in_the_cycle() {
     link.swap_plan(compiled.plan).unwrap();
     assert!(link.send(Message::Transport(TransportCommand::Play)));
     let mut buffer = vec![0.0_f32; 256 * 2];
+    let measured = [inserts[0], inserts[1], inserts[3]];
+    let spectrum_peak = |ctx: &CompileContext| {
+        // A read is also a request; this one is made only after the measurement is taken.
+        let values = ctx.readouts.read(inserts[3].0).unwrap().values;
+        values.iter().copied().fold(f32::MIN, f32::max)
+    };
+    // Nobody reads yet: the devices publish but do not analyse.
+    for _ in 0..200 {
+        core.process(&mut buffer, 2, None);
+    }
+    assert_eq!(
+        spectrum_peak(&ctx),
+        -120.0,
+        "no analysis before the first read"
+    );
     for cycle in 0..1200 {
         if cycle % 300 == 299 {
             // Stop and play again: the devices hear the playing state change.
             assert!(link.send(Message::Transport(TransportCommand::Stop)));
             assert!(link.send(Message::Transport(TransportCommand::Play)));
+        }
+        if cycle % 100 == 0 {
+            // A panel polling: every read keeps the analysis on for a second of audio.
+            for id in measured {
+                assert!(ctx.readouts.read(id.0).is_some());
+            }
         }
         core.process(&mut buffer, 2, None);
         assert!(buffer.iter().all(|s| s.is_finite()), "cycle {cycle}");
@@ -1809,7 +1830,7 @@ fn readouts_and_tempo_plumbing_are_allocation_free_in_the_cycle() {
         assert_eq!((read.kind, read.values.len()), (kind, words));
         assert!(read.generation >= 1000, "{kind} published every block");
     }
-    // The spectrum heard the synth.
+    // The spectrum heard the synth while it was read.
     let spectrum = ctx.readouts.read(inserts[3].0).unwrap();
     assert!(spectrum.values.iter().any(|db| *db > -60.0), "{spectrum:?}");
     // Devices without a readout have no slot.

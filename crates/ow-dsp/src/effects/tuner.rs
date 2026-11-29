@@ -8,8 +8,16 @@
 //! [`THRESHOLD`] (the period, not a multiple of it); the lag is then refined with a parabola
 //! through the raw difference function around that dip. `W` and the largest lag cover one
 //! period of [`MIN_HZ`]; the smallest lag is one period of [`MAX_HZ`]. An analysis runs every
-//! half window (about 60 times a second at 48 kHz). A window quieter than [`GATE_DB`], or one
-//! without a clear dip, detects nothing.
+//! half window (about 60 times a second). A window quieter than [`GATE_DB`], or one without a
+//! clear dip, detects nothing.
+//!
+//! Above [`MAX_ANALYSIS_RATE`] the mono sum is first decimated by the smallest whole factor that
+//! brings it to that rate or below (the mean of each group of frames: 88.2 and 96 kHz by 2,
+//! 176.4 and 192 kHz by 4), so the window, the lags and the FFT (4096 points at 44.1 and 48 kHz)
+//! stay the same size at any rate and one analysis costs the same in a 64-frame block at
+//! 192 kHz as at 48 kHz. Each instance analyses at its own point of the hop, so several tuners do
+//! not compute in the same block, and while the host says nobody reads the readout
+//! ([`Device::set_analysis`]) nothing is analysed.
 //!
 //! The note is the nearest equal-tempered note to the frequency for the reference pitch of A4
 //! ([`PARAM_REFERENCE`]), the cents the distance from it. On sines from 40 Hz to 2 kHz the
@@ -33,7 +41,7 @@
 
 use crate::analysis::fft::{Fft, next_pow2};
 use crate::device::{Device, DeviceInfo, Event, ParamDescriptor, Unit};
-use crate::effects::util::{sane_rate, sanitize};
+use crate::effects::util::{instance_phase, sane_rate, sanitize};
 
 /// The `Device::kind` of the tuner.
 pub const KIND: &str = "builtin.tuner";
@@ -53,6 +61,8 @@ pub const MAX_HZ: f64 = 4_200.0;
 pub const THRESHOLD: f64 = 0.1;
 /// Windows quieter than this (RMS, dBFS) detect nothing.
 pub const GATE_DB: f64 = -60.0;
+/// The highest rate the analysis runs at; faster input is decimated.
+pub const MAX_ANALYSIS_RATE: f64 = 48_000.0;
 /// A dip that never goes below [`THRESHOLD`] still counts when it goes below this.
 const FALLBACK: f64 = 0.35;
 
@@ -77,7 +87,17 @@ pub struct Pitch {
 
 /// The tuner. Build it through [`INFO`] (or [`Tuner::new`] and [`Device::prepare`]).
 pub struct Tuner {
+    /// The analysis rate: the host rate divided by `decimation`.
     sample_rate: f64,
+    /// Host frames per analysed frame.
+    decimation: usize,
+    /// Sum and count of the frames of the group being decimated.
+    group_sum: f32,
+    group_len: usize,
+    /// Where in the hop this instance analyses, 0 to 1.
+    phase: f64,
+    /// Whether anyone reads the readout.
+    active: bool,
     reference: f64,
     mute: bool,
     /// Analysis window `W` and largest lag, in frames.
@@ -115,6 +135,11 @@ impl Tuner {
     pub fn new() -> Self {
         Self {
             sample_rate: 48_000.0,
+            decimation: 1,
+            group_sum: 0.0,
+            group_len: 0,
+            phase: instance_phase(),
+            active: true,
             reference: 440.0,
             mute: false,
             window: 0,
@@ -138,7 +163,13 @@ impl Tuner {
     fn clear(&mut self) {
         self.ring.fill(0.0);
         self.write = 0;
-        self.since = 0;
+        self.since = if self.hop == usize::MAX {
+            0
+        } else {
+            (self.phase * self.hop as f64) as usize % self.hop.max(1)
+        };
+        self.group_sum = 0.0;
+        self.group_len = 0;
         self.readout = [0.0, 0.0, 0.0, 0.0, 0.0, -120.0];
     }
 
@@ -282,7 +313,9 @@ impl Default for Tuner {
 
 impl Device for Tuner {
     fn prepare(&mut self, sample_rate: f32, _max_block: usize) {
-        self.sample_rate = sane_rate(sample_rate);
+        let host = sane_rate(sample_rate);
+        self.decimation = (host / MAX_ANALYSIS_RATE).ceil().max(1.0) as usize;
+        self.sample_rate = host / self.decimation as f64;
         let window = (self.sample_rate / MIN_HZ).ceil() as usize + 2;
         let len = 2 * window;
         let m = next_pow2(len);
@@ -316,13 +349,27 @@ impl Device for Tuner {
         self.clear();
     }
 
+    fn set_analysis(&mut self, active: bool) {
+        if active != self.active {
+            self.active = active;
+            self.clear();
+        }
+    }
+
     fn process(&mut self, audio: &mut [&mut [f32]; 2], _events: &[Event]) {
         sanitize(audio);
-        if !self.ring.is_empty() {
+        if self.active && !self.ring.is_empty() {
             let len = self.ring.len();
             let [left, right] = audio;
             for (l, r) in left.iter().zip(right.iter()) {
-                self.ring[self.write] = 0.5 * (*l + *r);
+                self.group_sum += 0.5 * (*l + *r);
+                self.group_len += 1;
+                if self.group_len < self.decimation {
+                    continue;
+                }
+                self.ring[self.write] = self.group_sum / self.decimation as f32;
+                self.group_sum = 0.0;
+                self.group_len = 0;
                 self.write = (self.write + 1) % len;
                 self.since += 1;
                 if self.since >= self.hop {

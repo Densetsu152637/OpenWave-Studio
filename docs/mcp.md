@@ -139,7 +139,7 @@ The built-in effects are `get_device_types` entries like any device; three of th
 - **Tuner** (`builtin.tuner`): passes audio through (or mutes it with `Output`), reference pitch `A4`.
 - **Spectrum** (`builtin.spectrum`): passes audio through; `Resolution` (FFT size) and `Release`.
 
-Their panels poll the live engine (the `device_readout` command) and so does `read_device_readout`: put the device on a track, play the project (or monitor an input) and read it. Offline renders (`analyze`, `export_wav`) do not update readouts.
+Their panels poll the live engine (the `device_readout` command) and so does `read_device_readout`: put the device on a track, play the project (or monitor an input) and read it. Offline renders (`analyze`, `export_wav`) do not update readouts. To save CPU a device analyses only for about a second of audio after its readout was last read, so the first read after a pause can show no pitch or the floor level: read again a fraction of a second later.
 
 Live meters (peak and RMS per strip, the master's momentary, short-term and integrated loudness) are shown in the mixer view only; an agent measures with `analyze`, which reports the same loudness offline.
 

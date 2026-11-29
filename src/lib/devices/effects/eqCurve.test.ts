@@ -32,7 +32,7 @@ function eqDescriptor(): DeviceDescriptor {
     [false, 2, 5000, 1, 20, 20_000],
     [false, 4, 18_000, 0.707, 20, 20_000],
   ];
-  const base = { unit: "none", scale: "linear", choices: [] } as const;
+  const base: Pick<ParamDescriptorDto, "unit" | "scale" | "choices"> = { unit: "none", scale: "linear", choices: [] };
   const params: ParamDescriptorDto[] = defaults.flatMap(([on, type, freq, q, min, max], band) => [
     { ...base, id: bandParamId(band, "on"), name: "On", min: 0, max: 1, default: on ? 1 : 0, choices: ["Off", "On"] },
     { ...base, id: bandParamId(band, "type"), name: "Type", min: 0, max: 5, default: type, choices: [...BAND_TYPES] },

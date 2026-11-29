@@ -4,8 +4,9 @@
 //! The analyzer takes the mono sum `(L + R) / 2`, keeps the latest frames in a preallocated
 //! ring and, every half window (50 % overlap), runs a Hann-windowed FFT of 1024 to 8192 points
 //! ([`PARAM_RESOLUTION`]). The magnitudes are folded into [`BANDS`] bands spaced evenly in log
-//! frequency from 20 Hz to 20 kHz: a band takes its loudest bin, and a band narrower than one
-//! bin reads the magnitude interpolated at its centre. Levels are dB relative to full scale,
+//! frequency from 20 Hz to 20 kHz: a band at least one bin wide takes its loudest bin, and a band
+//! narrower than one bin reads the spectrum at its centre, interpolated with a parabola through
+//! the decibels of the three nearest bins (so a tone peaks in its own band). Levels are dB relative to full scale,
 //! scaled so a full-scale sine reads 0 dB in the band holding its frequency, and never below
 //! [`FLOOR_DB`]. A level rises at once and falls with the release time constant
 //! ([`PARAM_RELEASE`]), as a meter does.
@@ -18,11 +19,13 @@
 //!
 //! The audio passes through bit for bit (a sample that is not finite becomes silence, as for
 //! every built-in effect). Everything is allocated in [`Analyzer::new`]; processing and the
-//! readout are allocation-free.
+//! readout are allocation-free. While the host says nobody reads the readout
+//! ([`Device::set_analysis`]) nothing is analysed. Each instance runs its FFT at its own point
+//! of the hop, so many analyzers do not all compute in the same block.
 
 use crate::analysis::fft::{Fft, hann};
 use crate::device::{Device, DeviceInfo, Event, ParamDescriptor, Unit};
-use crate::effects::util::{sane_rate, sanitize};
+use crate::effects::util::{instance_phase, sane_rate, sanitize};
 
 /// The `Device::kind` of the spectrum analyzer.
 pub const KIND: &str = "builtin.spectrum";
@@ -81,13 +84,17 @@ pub struct Analyzer {
     sample_rate: f64,
     size_index: usize,
     release: f64,
-    plans: Vec<Fft>,
-    windows: Vec<Vec<f64>>,
-    /// The last `SIZES[3]` mono frames, `write` is the next slot.
+    /// FFT plans and windows by `SIZES` index; `None` for a size this analyzer was not built
+    /// for.
+    plans: Vec<Option<(Fft, Vec<f64>)>>,
+    /// The last frames (as many as the largest built size), `write` is the next slot.
     ring: Vec<f32>,
     write: usize,
     /// Frames pushed since the last analysis.
     since: usize,
+    /// Where in the hop this instance analyses, 0 to 1, so many analyzers do not all run their
+    /// FFT in the same block.
+    phase: f64,
     re: Vec<f64>,
     im: Vec<f64>,
     levels: [f32; BANDS],
@@ -104,22 +111,44 @@ impl std::fmt::Debug for Analyzer {
 }
 
 impl Analyzer {
-    /// An analyzer at 48 kHz with a 4096-point FFT and a 0.3 s release.
+    /// An analyzer that can switch between every size of [`SIZES`], at 48 kHz with a
+    /// 4096-point FFT and a 0.3 s release.
     pub fn new() -> Self {
-        let max = SIZES[SIZES.len() - 1];
-        Self {
+        Self::with_sizes(&[0, 1, 2, 3], 2)
+    }
+
+    /// An analyzer fixed at `SIZES[index]` (only that plan is built; [`set_size`](Self::set_size)
+    /// keeps it).
+    pub fn fixed(index: usize) -> Self {
+        let index = index.min(SIZES.len() - 1);
+        Self::with_sizes(&[index], index)
+    }
+
+    fn with_sizes(indices: &[usize], start: usize) -> Self {
+        let max = indices.iter().map(|&i| SIZES[i]).max().unwrap_or(SIZES[0]);
+        let plans = (0..SIZES.len())
+            .map(|i| {
+                indices
+                    .contains(&i)
+                    .then(|| (Fft::new(SIZES[i]), hann(SIZES[i])))
+            })
+            .collect();
+        let phase = instance_phase();
+        let mut analyzer = Self {
             sample_rate: 48_000.0,
-            size_index: 2,
+            size_index: start,
             release: 0.3,
-            plans: SIZES.iter().map(|&n| Fft::new(n)).collect(),
-            windows: SIZES.iter().map(|&n| hann(n)).collect(),
+            plans,
             ring: vec![0.0; max],
             write: 0,
             since: 0,
+            phase,
             re: vec![0.0; max],
             im: vec![0.0; max],
             levels: [FLOOR_DB; BANDS],
-        }
+        };
+        analyzer.reset();
+        analyzer
     }
 
     /// Sets the sample rate (frequencies of the bands) and forgets the history.
@@ -128,10 +157,14 @@ impl Analyzer {
         self.reset();
     }
 
-    /// Selects the FFT size `SIZES[index]` (clamped).
+    /// Selects the FFT size `SIZES[index]` (clamped); a size the analyzer was not built for is
+    /// ignored.
     pub fn set_size(&mut self, index: usize) {
-        self.size_index = index.min(SIZES.len() - 1);
-        self.since = 0;
+        let index = index.min(SIZES.len() - 1);
+        if self.plans[index].is_some() && index != self.size_index {
+            self.size_index = index;
+            self.since = self.start_offset();
+        }
     }
 
     /// Sets the release time constant in seconds (0 or less falls at once).
@@ -139,11 +172,16 @@ impl Analyzer {
         self.release = seconds;
     }
 
+    fn start_offset(&self) -> usize {
+        let hop = SIZES[self.size_index] / 2;
+        (self.phase * hop as f64) as usize % hop.max(1)
+    }
+
     /// Silence: the history is cleared and every band reads [`FLOOR_DB`].
     pub fn reset(&mut self) {
         self.ring.fill(0.0);
         self.write = 0;
-        self.since = 0;
+        self.since = self.start_offset();
         self.levels = [FLOOR_DB; BANDS];
     }
 
@@ -171,7 +209,9 @@ impl Analyzer {
     /// One FFT of the latest window; `hop` frames passed since the previous one.
     fn analyse(&mut self, hop: usize) {
         let size = SIZES[self.size_index];
-        let window = &self.windows[self.size_index];
+        let Some((plan, window)) = &self.plans[self.size_index] else {
+            return;
+        };
         let len = self.ring.len();
         let start = (self.write + len - size) % len;
         let mut window_sum = 0.0;
@@ -180,7 +220,7 @@ impl Analyzer {
             self.im[i] = 0.0;
             window_sum += w;
         }
-        self.plans[self.size_index].forward(&mut self.re[..size], &mut self.im[..size]);
+        plan.forward(&mut self.re[..size], &mut self.im[..size]);
         let bin_hz = self.sample_rate / size as f64;
         let nyquist_bin = size / 2;
         let scale = 2.0 / window_sum;
@@ -189,26 +229,36 @@ impl Analyzer {
             let bin = bin.min(nyquist_bin);
             (re[bin] * re[bin] + im[bin] * im[bin]).sqrt() * scale
         };
+        let db_of = |bin: usize| 20.0 * magnitude(bin).max(1.0e-12).log10();
+        // The magnitude at a fractional bin: a parabola through the dB of the three nearest
+        // bins (a Hann main lobe is close to one), so it peaks at a tone's true frequency.
+        let interpolated = |position: f64| -> f64 {
+            let centre = position.round().clamp(1.0, nyquist_bin as f64 - 1.0) as usize;
+            let (a, b, c) = (db_of(centre - 1), db_of(centre), db_of(centre + 1));
+            let x = position - centre as f64;
+            let db = b + 0.5 * x * (c - a) + 0.5 * x * x * (a - 2.0 * b + c);
+            10.0_f64.powf(db.min(b.max(a).max(c) + 6.0) / 20.0)
+        };
         let fall = if self.release > 0.0 {
             (-(hop as f64) / (self.release * self.sample_rate)).exp()
         } else {
             0.0
         };
+        let nyquist = self.sample_rate / 2.0;
         for (k, level) in self.levels.iter_mut().enumerate() {
-            let (low, high) = (band_edge(k), band_edge(k + 1));
-            let nyquist = self.sample_rate / 2.0;
+            let (low, high) = (band_edge(k), band_edge(k + 1).min(nyquist));
             let amplitude = if low >= nyquist {
                 0.0
+            } else if high - low < bin_hz {
+                // Narrower than a bin: read the spectrum at the band's centre.
+                interpolated(band_centre(k).min(nyquist) / bin_hz)
             } else {
                 let first = (low / bin_hz).ceil() as usize;
-                let last = ((high.min(nyquist)) / bin_hz).floor() as usize;
+                let last = (high / bin_hz).floor() as usize;
                 if first <= last {
                     (first..=last).map(magnitude).fold(0.0, f64::max)
                 } else {
-                    let centre = band_centre(k).min(nyquist) / bin_hz;
-                    let below = centre.floor() as usize;
-                    let t = centre - below as f64;
-                    magnitude(below) * (1.0 - t) + magnitude(below + 1) * t
+                    interpolated(band_centre(k).min(nyquist) / bin_hz)
                 }
             };
             let db = if amplitude > 0.0 {
@@ -235,6 +285,9 @@ impl Default for Analyzer {
 #[derive(Debug)]
 pub struct Spectrum {
     analyzer: Analyzer,
+    /// Whether anyone reads the readout ([`Device::set_analysis`]); while not, nothing is
+    /// analysed.
+    active: bool,
 }
 
 impl Spectrum {
@@ -242,6 +295,7 @@ impl Spectrum {
     pub fn new() -> Self {
         Self {
             analyzer: Analyzer::new(),
+            active: true,
         }
     }
 }
@@ -272,9 +326,18 @@ impl Device for Spectrum {
         self.analyzer.reset();
     }
 
+    fn set_analysis(&mut self, active: bool) {
+        if active != self.active {
+            self.active = active;
+            self.analyzer.reset();
+        }
+    }
+
     fn process(&mut self, audio: &mut [&mut [f32]; 2], _events: &[Event]) {
         sanitize(audio);
-        self.analyzer.push(audio[0], audio[1]);
+        if self.active {
+            self.analyzer.push(audio[0], audio[1]);
+        }
     }
 
     fn readout(&self, out: &mut [f32]) {

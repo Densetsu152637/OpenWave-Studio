@@ -16,6 +16,16 @@ pub fn sane_rate(sample_rate: f32) -> f64 {
     }
 }
 
+/// A different fraction 0 to 1 for every call (the golden-ratio sequence over a global
+/// counter): where in its hop an analyzing instance runs, so several instances spread their
+/// FFTs over different blocks. Allocation-free; called on a control thread at construction.
+pub fn instance_phase() -> f64 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    (f64::from(n) * 0.618_033_988_749_894_8).fract()
+}
+
 /// Decibels to a linear gain.
 pub fn db_to_gain(db: f64) -> f64 {
     10.0_f64.powf(db / 20.0)

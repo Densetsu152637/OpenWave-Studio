@@ -7,8 +7,8 @@
 //! # Realtime contract
 //!
 //! [`Device::process`], [`Device::process_sidechain`], [`Device::set_param`],
-//! [`Device::reset`], [`Device::set_transport`], [`Device::swap_program`] and
-//! [`Device::readout`] run on the audio thread: they must not allocate, lock, block or perform
+//! [`Device::reset`], [`Device::set_transport`], [`Device::swap_program`],
+//! [`Device::readout`] and [`Device::set_analysis`] run on the audio thread: they must not allocate, lock, block or perform
 //! I/O.
 //! Everything is preallocated in [`DeviceInfo::create`] or [`Device::prepare`], both called on a
 //! control thread, as are [`Device::save_state`] and [`Device::load_state`].
@@ -45,6 +45,11 @@
 //! (`ow_engine::readout`). The meaning of each word is fixed per device kind and documented
 //! with the device ([`tuner`](crate::effects::tuner), [`spectrum`](crate::effects::spectrum),
 //! [`eq`](crate::effects::eq)); a layout only grows by appending words.
+//!
+//! Analysis costs CPU, so a host that knows whether anyone looks tells the device with
+//! [`Device::set_analysis`]: the OpenWave engine keeps a device analysing for about a second
+//! after the last read of its readout and switches it off otherwise. Audio passes the same
+//! either way.
 
 use std::fmt;
 
@@ -372,6 +377,15 @@ pub trait Device: Send {
     /// without a readout leaves `out` alone (the default).
     fn readout(&self, out: &mut [f32]) {
         let _ = out;
+    }
+
+    /// Tells a measuring device whether anyone reads its readout, so it can skip the analysis
+    /// while nobody does. A device starts active (it measures when used on its own); a host
+    /// that knows better calls this before the first block and whenever it changes, between
+    /// two `process` calls. Audio output must not depend on it. Like `process` it must not
+    /// allocate, lock or block. The default ignores it.
+    fn set_analysis(&mut self, active: bool) {
+        let _ = active;
     }
 }
 

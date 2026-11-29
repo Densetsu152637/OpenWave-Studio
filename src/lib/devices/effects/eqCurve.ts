@@ -16,7 +16,12 @@ const GAIN_TYPES = new Set([1, 2, 3]);
 
 export type BandRole = "on" | "type" | "freq" | "gain" | "q";
 
-/** Parameter id of `role` for band `band` (0 to 7); mirrors `eq::param_id` in Rust. */
+/**
+ * Parameter id of `role` for the band with index `band` (0 to 7; index 0 is "Band 1"); mirrors
+ * `eq::param_id` in Rust. Indices 0 to 2 keep the three-band ids (frequency, gain, Q at `3 * band`
+ * plus 0, 1, 2; type and on at `9 + 2 * band` and `10 + 2 * band`), indices 3 to 7 use
+ * `15 + 5 * (band - 3)` plus 0 on, 1 type, 2 frequency, 3 gain, 4 Q.
+ */
 export function bandParamId(band: number, role: BandRole): number {
   if (band < 3) {
     switch (role) {
