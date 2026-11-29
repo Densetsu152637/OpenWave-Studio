@@ -12,8 +12,19 @@
 //!
 //! Everything is preallocated when the meter is built; [`LoudnessMeter::process`] does not
 //! allocate, lock or block.
+//!
+//! The live engine recompiles its plan on every edit, so the meter does not live in the node:
+//! it lives in a [`LoudnessState`] that the compile context holds and hands to each new
+//! [`LoudnessNode`]. The measurement therefore carries across plan swaps and restarts only when
+//! playback starts.
 
+// The shared meter state is an `UnsafeCell` guarded by an atomic flag (see `LoudnessState`).
+#![allow(unsafe_code)]
+
+use std::cell::UnsafeCell;
+use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ow_ipc::TelemetryBank;
 
@@ -60,6 +71,7 @@ impl Section {
 /// Momentary, short-term and integrated loudness of a stereo signal.
 #[derive(Debug, Clone)]
 pub struct LoudnessMeter {
+    sample_rate: u32,
     filters: [Section; 2],
     /// Filter memory per channel and section.
     state: [[[f64; 2]; 2]; 2],
@@ -78,15 +90,14 @@ pub struct LoudnessMeter {
 impl LoudnessMeter {
     /// A meter for `sample_rate`, reading silence (`-inf`) until the first segment completes.
     pub fn new(sample_rate: u32) -> Self {
-        let [shelf, high_pass] = ow_media::analysis::k_weighting(sample_rate);
-        let section = |biquad: ow_media::analysis::Biquad| Section {
-            b: biquad.b,
-            a: biquad.a,
-        };
-        Self {
-            filters: [section(shelf), section(high_pass)],
+        let mut meter = Self {
+            sample_rate: 0,
+            filters: [Section {
+                b: [0.0; 3],
+                a: [0.0; 2],
+            }; 2],
             state: [[[0.0; 2]; 2]; 2],
-            segment_frames: ((f64::from(sample_rate) / 10.0).round() as usize).max(1),
+            segment_frames: 1,
             in_segment: 0,
             sums: [0.0; 2],
             ring: [0.0; SHORT_TERM],
@@ -95,7 +106,35 @@ impl LoudnessMeter {
             hist_energy: Box::new([0.0; BINS]),
             hist_count: Box::new([0; BINS]),
             values: [f32::NEG_INFINITY; 3],
-        }
+        };
+        meter.configure(sample_rate);
+        meter
+    }
+
+    /// The rate the meter is set up for.
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// Sets the meter up for another sample rate and forgets everything measured. Does not
+    /// allocate, so the audio thread may call it.
+    pub fn configure(&mut self, sample_rate: u32) {
+        let [shelf, high_pass] = ow_media::analysis::k_weighting(sample_rate);
+        let section = |biquad: ow_media::analysis::Biquad| Section {
+            b: biquad.b,
+            a: biquad.a,
+        };
+        self.sample_rate = sample_rate;
+        self.filters = [section(shelf), section(high_pass)];
+        self.segment_frames = ((f64::from(sample_rate) / 10.0).round() as usize).max(1);
+        self.state = [[[0.0; 2]; 2]; 2];
+        self.in_segment = 0;
+        self.sums = [0.0; 2];
+        self.ring = [0.0; SHORT_TERM];
+        self.ring_pos = 0;
+        self.ring_len = 0;
+        self.values = [f32::NEG_INFINITY; 3];
+        self.reset_integrated();
     }
 
     /// Forgets the integrated measurement (a new playback pass); momentary and short-term keep
@@ -203,22 +242,89 @@ impl LoudnessMeter {
     }
 }
 
-/// A stereo pass-through that meters the loudness of what passes and publishes it to a
-/// telemetry bank after every block. The integrated value restarts whenever the transport
-/// starts playing, and only counts while it plays.
-pub struct LoudnessNode {
-    meter: Option<LoudnessMeter>,
-    bank: Arc<TelemetryBank>,
+/// The master meter's state, shared by every [`LoudnessNode`] compiled with the same context so
+/// a plan swap keeps the measurement.
+///
+/// Only the plan being played processes its nodes, so at most one node uses the meter at a time;
+/// a flag taken with an atomic compare-and-swap (never a lock, never waited on) makes that
+/// exclusive anyway: a node that finds it taken just passes audio through for that block.
+pub struct LoudnessState {
+    busy: AtomicBool,
+    inner: UnsafeCell<Shared>,
+}
+
+struct Shared {
+    meter: LoudnessMeter,
     was_playing: bool,
 }
 
-impl LoudnessNode {
-    /// A node publishing to `bank`.
-    pub fn new(bank: Arc<TelemetryBank>) -> Self {
+// SAFETY: `inner` is only reached through `with`, which holds `busy` for the whole access, so no
+// two threads ever touch it at once.
+unsafe impl Sync for LoudnessState {}
+unsafe impl Send for LoudnessState {}
+
+impl LoudnessState {
+    /// A fresh state (48 kHz until a node with another rate first runs). Control thread.
+    pub fn new() -> Self {
         Self {
-            meter: None,
+            busy: AtomicBool::new(false),
+            inner: UnsafeCell::new(Shared {
+                meter: LoudnessMeter::new(48_000),
+                was_playing: false,
+            }),
+        }
+    }
+
+    /// Runs `body` with exclusive access; `None` when another node holds it right now.
+    fn with<R>(&self, body: impl FnOnce(&mut Shared) -> R) -> Option<R> {
+        if self
+            .busy
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            return None;
+        }
+        // SAFETY: the flag was false and is now ours; see the `Sync` impl.
+        let result = body(unsafe { &mut *self.inner.get() });
+        self.busy.store(false, Ordering::Release);
+        Some(result)
+    }
+
+    /// The current momentary, short-term and integrated loudness (`None` while a node holds the
+    /// state).
+    pub fn values(&self) -> Option<[f32; 3]> {
+        self.with(|shared| shared.meter.values())
+    }
+}
+
+impl Default for LoudnessState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Debug for LoudnessState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LoudnessState").finish_non_exhaustive()
+    }
+}
+
+/// A stereo pass-through that meters the loudness of what passes and publishes it to a
+/// telemetry bank after every block. The integrated value restarts whenever the transport
+/// starts playing (not when the plan is swapped), and only counts while it plays.
+pub struct LoudnessNode {
+    state: Arc<LoudnessState>,
+    bank: Arc<TelemetryBank>,
+    sample_rate: u32,
+}
+
+impl LoudnessNode {
+    /// A node metering into `state` and publishing to `bank`.
+    pub fn new(state: Arc<LoudnessState>, bank: Arc<TelemetryBank>) -> Self {
+        Self {
+            state,
             bank,
-            was_playing: false,
+            sample_rate: 0,
         }
     }
 }
@@ -237,7 +343,9 @@ impl Node for LoudnessNode {
     }
 
     fn prepare(&mut self, sample_rate: u32, _max_block: usize) {
-        self.meter = Some(LoudnessMeter::new(sample_rate));
+        // The shared meter may be in use by the plan still playing: it is reconfigured on the
+        // audio thread by the first block that sees another rate.
+        self.sample_rate = sample_rate;
     }
 
     fn process(&mut self, ctx: &mut ProcessContext<'_>) {
@@ -246,16 +354,27 @@ impl Node for LoudnessNode {
                 .channel_mut(channel)
                 .copy_from_slice(ctx.inputs.channel(channel));
         }
-        let Some(meter) = &mut self.meter else {
-            return;
+        let rate = if self.sample_rate > 0 {
+            self.sample_rate
+        } else {
+            ctx.sample_rate
         };
         let playing = ctx.transport.playing;
-        if playing && !self.was_playing {
-            meter.reset_integrated();
+        let (left, right) = (ctx.inputs.channel(0), ctx.inputs.channel(1));
+        let values = self.state.with(|shared| {
+            if shared.meter.sample_rate() != rate {
+                shared.meter.configure(rate);
+            }
+            if playing && !shared.was_playing {
+                shared.meter.reset_integrated();
+            }
+            shared.was_playing = playing;
+            shared.meter.process(left, right, playing);
+            shared.meter.values()
+        });
+        if let Some(values) = values {
+            self.bank.set_loudness(values);
         }
-        self.was_playing = playing;
-        meter.process(ctx.inputs.channel(0), ctx.inputs.channel(1), playing);
-        self.bank.set_loudness(meter.values());
     }
 }
 

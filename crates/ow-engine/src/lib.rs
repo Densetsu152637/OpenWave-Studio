@@ -60,8 +60,8 @@ pub use midi_hub::{
     MIDI_RING_CAPACITY, MIDI_RINGS, MidiHub, MidiInputSelection, MidiPortState, MidiStatus,
 };
 pub use mixer::{
-    LoudnessMeter, LoudnessNode, MixState, balance_gains, fader_gain, pan_gains, send_gain,
-    strip_audible,
+    LoudnessMeter, LoudnessNode, LoudnessState, MixState, balance_gains, fader_gain, pan_gains,
+    send_gain, strip_audible,
 };
 pub use offline::OfflineRenderer;
 pub use pdc::DelayNode;

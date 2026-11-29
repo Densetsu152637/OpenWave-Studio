@@ -563,3 +563,34 @@ fn routing_solo_mute_and_solo_safe_follow_the_routing() {
     assert_eq!(heard(&mix, member), 0.0);
     assert!((heard(&mix, other) / full - 1.0).abs() < 1e-3);
 }
+
+#[test]
+fn routing_a_soloed_group_keeps_its_members_effect_returns() {
+    let fixture = Fixture::new();
+    let mut mix = Mix::new();
+    let sine = mix.media("sine");
+    let group = mix.bus("Group", Output::Master);
+    let reverb = mix.bus("Reverb", Output::Master);
+    let member = mix.track(sine, Output::Bus(group));
+    mix.send(MixerRef::Track(member), reverb).unwrap();
+    let other = mix.track(sine, Output::Master);
+    let heard = |mix: &Mix, track: TrackId| {
+        let mut project = mix.project().clone();
+        for clip in project.clips.values_mut() {
+            clip.muted = clip.track != track;
+        }
+        rms(&render(&fixture, &project))
+    };
+    let single = heard(&mix, other);
+    let both = heard(&mix, member);
+    assert!(
+        (both / single - 2.0).abs() < 1e-3,
+        "dry through the group plus the return"
+    );
+    mix.change(MixerRef::Bus(group), |s| s.solo = true);
+    assert!(
+        (heard(&mix, member) / single - 2.0).abs() < 1e-3,
+        "the soloed group's member keeps its reverb return"
+    );
+    assert_eq!(heard(&mix, other), 0.0);
+}

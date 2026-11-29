@@ -1331,6 +1331,116 @@ fn the_sidechain_groups_and_loudness_meter_are_allocation_free() {
     assert!(bank.loudness()[0].is_finite(), "{:?}", bank.loudness());
 }
 
+/// An edit during playback recompiles and swaps the plan; the master loudness meter lives in the
+/// compile context, so its integrated value carries across the swap (it restarts only when
+/// playback starts), and nothing in the swap or the shared meter allocates on the audio thread.
+#[test]
+fn the_master_loudness_survives_plan_swaps_during_playback() {
+    use ow_model::{Device, StripSettings};
+    let mut editor = Editor::new(Project::new("loudness"));
+    let track = editor.alloc_id().unwrap();
+    let synth = editor.alloc_id().unwrap();
+    let clip = editor.alloc_id().unwrap();
+    editor
+        .apply(EditCommand::InsertTrack {
+            index: 0,
+            bundle: Box::new(Owned {
+                item: Track {
+                    id: track,
+                    name: "Pad".into(),
+                    color: 0,
+                    kind: TrackKind::Midi,
+                    strip: Strip::default(),
+                    instrument: Some(synth),
+                    input: None,
+                    monitor: Default::default(),
+                },
+                clips: vec![Clip {
+                    id: clip,
+                    track,
+                    name: "held".into(),
+                    start: 0.0,
+                    length: 64.0,
+                    muted: false,
+                    content: ClipContent::Midi {
+                        notes: vec![ow_model::Note {
+                            start: 0.0,
+                            length: 64.0,
+                            key: 57,
+                            velocity: 100,
+                        }],
+                        controllers: vec![],
+                    },
+                    take: None,
+                }],
+                devices: vec![Device {
+                    id: synth,
+                    kind: "builtin.synth".into(),
+                    name: "synth".into(),
+                    enabled: true,
+                    params: Default::default(),
+                    state: vec![],
+                    sidechain: None,
+                }],
+                lanes: vec![],
+            }),
+        })
+        .unwrap();
+    // One context for every compile, as the app keeps it.
+    let ctx = CompileContext::default();
+    let bank = Arc::new(TelemetryBank::new());
+    let compile = |project: &Project| {
+        compile_project_metered(project, &ctx, SAMPLE_RATE, MAX_BLOCK, Some(&bank)).unwrap()
+    };
+    let compiled = compile(editor.project());
+    let (mut link, mut core) = builder().build();
+    link.swap_timeline(compiled.timeline).unwrap();
+    link.swap_plan(compiled.plan).unwrap();
+    assert!(link.send(Message::Transport(TransportCommand::Play)));
+    let mut buffer = vec![0.0_f32; 64 * 2];
+    // About four seconds of playback.
+    for _ in 0..3000 {
+        core.process(&mut buffer, 2, None);
+    }
+    let before = bank.loudness()[2];
+    assert!(
+        before.is_finite() && before > -40.0,
+        "integrated measured: {before}"
+    );
+
+    // An edit mid-playback (the fader moves by 0.1 dB): a recompile and a plan swap.
+    editor
+        .apply(EditCommand::SetStripSettings {
+            target: MixerRef::Track(track),
+            settings: StripSettings {
+                gain_db: -0.1,
+                ..StripSettings::default()
+            },
+        })
+        .unwrap();
+    let compiled = compile(editor.project());
+    link.swap_plan(compiled.plan).unwrap();
+    for _ in 0..20 {
+        core.process(&mut buffer, 2, None);
+    }
+    let after = bank.loudness()[2];
+    assert!(
+        after.is_finite() && (after - before).abs() < 0.5,
+        "integrated carried across the swap: {before} then {after}"
+    );
+
+    // A stop and a new start restarts it.
+    assert!(link.send(Message::Transport(TransportCommand::Stop)));
+    for _ in 0..10 {
+        core.process(&mut buffer, 2, None);
+    }
+    assert!(link.send(Message::Transport(TransportCommand::Play)));
+    for _ in 0..3 {
+        core.process(&mut buffer, 2, None);
+    }
+    assert_eq!(bank.loudness()[2], f32::NEG_INFINITY, "restarted on play");
+}
+
 /// Live MIDI input under the allocation guard: messages stamped on the stream's frame clock reach
 /// an armed MIDI track's synth (a flip of the arming flag in the middle releases held keys) and
 /// the MIDI half of the record tap across loop wraps, with nothing allocated or freed.

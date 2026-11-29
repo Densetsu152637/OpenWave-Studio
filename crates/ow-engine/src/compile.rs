@@ -83,7 +83,7 @@ use crate::device::{DeviceNode, LiveGate};
 use crate::graph::clip::{ClipPlacement, ClipSourceNode};
 use crate::graph::input::{ArmedTracks, InputBus, InputMonitorNode};
 use crate::graph::nodes::{GainNode, PanNode};
-use crate::mixer::{LoudnessNode, MixState, db_to_linear, pan_gains};
+use crate::mixer::{LoudnessNode, LoudnessState, MixState, db_to_linear, pan_gains};
 use crate::{Graph, GraphError, MetronomeNode, NodeId, RenderPlan, Timeline};
 
 /// What the compiler needs besides the project to play its audio clips.
@@ -107,6 +107,9 @@ pub struct CompileContext {
     /// Whether the plan carries the metronome (the live engine's does, so count-in clicks and
     /// the metronome sound; offline renders have none).
     pub metronome: bool,
+    /// The master loudness meter of metered compiles, shared by every compile with this context
+    /// (and its clones), so the measurement survives the plan swap of an edit.
+    pub loudness: Arc<LoudnessState>,
 }
 
 impl CompileContext {
@@ -119,6 +122,7 @@ impl CompileContext {
             input_channels: 0,
             armed: ArmedTracks::default(),
             metronome: false,
+            loudness: Arc::default(),
         }
     }
 
@@ -149,6 +153,7 @@ impl CompileContext {
             input_channels: 0,
             armed: ArmedTracks::default(),
             metronome: false,
+            loudness: Arc::default(),
         }
     }
 }
@@ -503,7 +508,10 @@ fn compile_inner(
             let meter = add(
                 &mut graph,
                 NodeKey::Loudness,
-                Box::new(LoudnessNode::new(Arc::clone(bank))),
+                Box::new(LoudnessNode::new(
+                    Arc::clone(&ctx.loudness),
+                    Arc::clone(bank),
+                )),
             );
             connect_stereo(&mut graph, built[&MixerRef::Master].fader, meter)?;
             meter

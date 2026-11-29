@@ -104,6 +104,24 @@ fn serde_golden_v3_loads_through_migration() {
     assert_eq!(migrated["settings"]["pan_law"], json!("constant_power_3db"));
     assert_eq!(migrated["format_version"], json!(4));
     assert_eq!(keyed(&migrated), 0);
+    // A valid v3 key (the drum bus compressor keyed from the vocal track, no loop) is cleared
+    // too: it was never connected before version 4, so clearing it keeps the sound.
+    let mut valid = doc.clone();
+    let vocals = valid["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == json!("Vocals"))
+        .unwrap()["id"]
+        .clone();
+    for device in valid["devices"].as_array_mut().unwrap() {
+        if device["sidechain"] == json!("master") {
+            device["sidechain"] = json!({ "track": vocals });
+        }
+    }
+    let loaded_valid = from_json(valid.to_string().as_bytes()).expect("loads");
+    assert!(loaded_valid.devices.values().all(|d| d.sidechain.is_none()));
+    assert_eq!(loaded_valid, reference_project_v3());
     // Saving it writes the current version, and loads back equal.
     let saved = to_json(&loaded).unwrap();
     assert_eq!(from_json(&saved).unwrap(), loaded);

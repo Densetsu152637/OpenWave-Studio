@@ -188,3 +188,18 @@ fn routing_pan_law_names_are_stable() {
     );
     assert_eq!(PanLaw::default(), PanLaw::ConstantPower3Db);
 }
+
+#[test]
+fn routing_a_soloed_group_keeps_its_members_sends() {
+    // Track 1 plays into group bus 10 and sends to return bus 11.
+    let mut p = project();
+    p.tracks[0].strip.sends = vec![send(11)];
+    p.buses[0].strip.settings.solo = true;
+    let cleared = solo_cleared(&p);
+    assert!(cleared.contains(&T1) && cleared.contains(&B10));
+    assert!(cleared.contains(&B11), "the member's return keeps sounding");
+    assert!(
+        !cleared.contains(&T2),
+        "a non-member sending to that return stays silent"
+    );
+}

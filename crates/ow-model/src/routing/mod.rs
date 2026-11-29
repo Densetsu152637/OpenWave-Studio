@@ -171,7 +171,8 @@ pub fn describe_cycle(project: &Project, cycle: &[MixerRef]) -> String {
 /// * downstream of a soloed strip, through outputs and sends (the bus a soloed track plays
 ///   into, and the reverb return it sends to, keep sounding);
 /// * upstream of a soloed strip through output routing (soloing a bus used as a group keeps its
-///   member tracks, and the buses feeding it, sounding).
+///   member tracks, and the buses feeding it, sounding), or downstream of such a member (the
+///   returns a soloed group's members send to keep sounding).
 ///
 /// Tracks that only send to a soloed bus stay silent: their sends would carry their dry level
 /// into the mix through their own outputs. Sidechain keys are tapped before the fader, so solo
@@ -219,21 +220,23 @@ pub fn solo_cleared(project: &Project) -> BTreeSet<MixerRef> {
         targets.extend(strip.sends.iter().map(|send| MixerRef::Bus(send.target)));
         up.entry(output).or_default().push(*at);
     }
-    let walk = |graph: &BTreeMap<MixerRef, Vec<MixerRef>>, cleared: &mut BTreeSet<MixerRef>| {
+    // Everything reachable from `start` in `graph`, the starts included.
+    let walk = |graph: &BTreeMap<MixerRef, Vec<MixerRef>>, start: Vec<MixerRef>| {
         let mut seen: BTreeSet<MixerRef> = BTreeSet::new();
-        let mut stack = soloed.clone();
+        let mut stack = start;
         while let Some(at) = stack.pop() {
-            if !seen.insert(at) {
-                continue;
-            }
-            cleared.insert(at);
-            if let Some(next) = graph.get(&at) {
+            if seen.insert(at)
+                && let Some(next) = graph.get(&at)
+            {
                 stack.extend(next.iter().copied());
             }
         }
+        seen
     };
-    walk(&down, &mut cleared);
-    walk(&up, &mut cleared);
+    // Upstream first (a soloed group's members), then downstream of all of them, so members
+    // keep their own sends (a soloed group keeps its effect returns).
+    let upstream = walk(&up, soloed);
+    cleared.extend(walk(&down, upstream.into_iter().collect()));
     cleared
 }
 

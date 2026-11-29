@@ -6,7 +6,7 @@
 //!   silenced by solo.
 //! * **Solo.** The rules are [`ow_model::routing::solo_cleared`]: when any track or bus is soloed,
 //!   a strip sounds only if it is soloed, solo-safe, downstream of a soloed strip (outputs and
-//!   sends) or routes into one (a group's members).
+//!   sends) or routes into one (a group's members, with their own returns).
 //! * **Sends.** A send is a gain node at [`send_gain`] tapped after the fader (post) or before it
 //!   (pre: after the inserts and pan). Both follow the sending strip's mute and solo; only the
 //!   post-fader tap follows its fader and polarity.
@@ -28,7 +28,7 @@ use std::collections::BTreeSet;
 use ow_model::routing::solo_cleared;
 use ow_model::{AuxSend, MixerRef, Project};
 
-pub use loudness::{LoudnessMeter, LoudnessNode};
+pub use loudness::{LoudnessMeter, LoudnessNode, LoudnessState};
 pub use pan::{balance_gains, pan_gains};
 
 /// Solo and mute resolved once for a project, so a compile asks per strip without rescanning.
