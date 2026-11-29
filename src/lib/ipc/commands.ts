@@ -13,6 +13,8 @@ import type {
   LibraryScanStatus,
   LibrarySearchReply,
   MediaImportReply,
+  SamplerLoad,
+  SamplerLoadReply,
   MidiEdit,
   MidiEditReply,
   ModelPatch,
@@ -148,6 +150,19 @@ export function mediaImport(
   transport: IpcTransport = tauriTransport,
 ): Promise<MediaImportReply> {
   return queued(transport, () => transport.invoke<MediaImportReply>("media_import", { path }));
+}
+
+/**
+ * Loads an SFZ file or a single sample into the sampler `device`, or clears it (`kind: "clear"`).
+ * The backend imports the samples into the media pool and sets the device's state as one undo
+ * step; the answer lists the zones, the samples that could not be found and the warnings.
+ */
+export function samplerLoad(
+  device: number,
+  load: SamplerLoad,
+  transport: IpcTransport = tauriTransport,
+): Promise<SamplerLoadReply> {
+  return queued(transport, () => transport.invoke<SamplerLoadReply>("sampler_load", { device, load }));
 }
 
 /**
