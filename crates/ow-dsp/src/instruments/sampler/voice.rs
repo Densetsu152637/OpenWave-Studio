@@ -1,7 +1,7 @@
 //! One sampler voice: one zone's sample played at a pitch through an amplitude envelope.
 
-use super::program::{CHOKE_RELEASE, LoopMode, OffMode, Resolved, SampleData, Zone, ZoneEnvelope};
 use crate::instruments::common::{EnvCoefs, Envelope};
+use crate::program::{CHOKE_RELEASE, LoopMode, OffMode, Resolved, SampleData, Zone, ZoneEnvelope};
 
 /// The device-wide values a voice uses for one control interval.
 #[derive(Debug, Clone, Copy)]
@@ -214,10 +214,10 @@ struct Reader {
 }
 
 impl Reader {
-    /// Frame `index` as playback sees it: inside a repeating loop, the frames after the loop
-    /// end are the loop start's (and, once wrapped, the frames before the loop start are the
-    /// loop end's), so the interpolation is continuous across the join. Outside the played
-    /// range it is silence.
+    /// Frame `index` as playback sees it: inside a repeating loop, a frame past the loop end is
+    /// read from the same distance past the loop start, and, once the position has wrapped, a
+    /// frame before the loop start is read from the same distance before the loop end, so the
+    /// interpolation is continuous across the join. Outside the played range it is silence.
     #[inline]
     fn frame(&self, data: &[f32], index: i64) -> f32 {
         let mut index = index;

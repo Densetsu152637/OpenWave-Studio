@@ -719,7 +719,14 @@ fn sampler_process_and_program_install_are_allocation_free() {
 #[test]
 fn sampler_is_a_registered_instrument() {
     let info = find(sampler::KIND).unwrap();
-    assert!(info.instrument && !info.sidechain);
+    assert!(info.instrument && !info.sidechain && info.programs);
+    // Only the sampler takes programs; the flag tells a host before it builds one.
+    let takers: Vec<&str> = ow_dsp::all()
+        .iter()
+        .filter(|i| i.programs)
+        .map(|i| i.kind)
+        .collect();
+    assert_eq!(takers, [sampler::KIND]);
     let mut ids: Vec<u32> = info.params.iter().map(|p| p.id).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -784,4 +791,28 @@ fn sampler_uses_the_loop_stored_with_the_sample() {
     let mut dev = sampler_with(vec![Arc::new(data)], vec![zone(0, (0, 127), (1, 127))]);
     let (left, _) = render(&mut dev, &[Event::note_on(0, 60, 100)], 10_000);
     assert!(left[9_000..].iter().any(|s| s.abs() > 0.5));
+}
+
+#[test]
+fn sampler_silent_zone_chokes_but_plays_nothing() {
+    let mut dev = sampler_with(
+        vec![dc(0.3, 48_000), dc(0.9, 48_000)],
+        vec![
+            Zone {
+                loop_mode: Some(LoopMode::OneShot),
+                off_by: 1,
+                ..zone(0, (46, 46), (1, 127))
+            },
+            Zone {
+                silent: true,
+                group: 1,
+                ..zone(1, (44, 44), (1, 127))
+            },
+        ],
+    );
+    let (left, _) = render(&mut dev, &[Event::note_on(0, 46, 100)], 1000);
+    assert!(near(left[999], 0.3));
+    let (left, _) = render(&mut dev, &[Event::note_on(0, 44, 100)], 1000);
+    assert!(left[999] == 0.0 && left.iter().all(|s| *s <= 0.3));
+    assert_eq!(dev.active_voices(), 0);
 }

@@ -25,10 +25,10 @@
 //!
 //! | Opcode | Meaning | [`Zone`] field |
 //! | --- | --- | --- |
-//! | `default_path` | prefix of the `sample=` paths after it (`<control>`) | |
+//! | `default_path` | prefix of the `sample=` paths after it; usually in `<control>`, accepted under any header | |
 //! | `sample` | sample path | (the region's `sample`) |
-//! | `lokey`, `hikey` | key range, inclusive | `lokey`, `hikey` |
-//! | `key` | sets `lokey`, `hikey` and `pitch_keycenter` | |
+//! | `lokey`, `hikey` | key range, inclusive; -1 (never key-triggered) skips the region with a warning | `lokey`, `hikey` |
+//! | `key` | sets `lokey`, `hikey` and `pitch_keycenter`; -1 as above | |
 //! | `pitch_keycenter` | key of the recorded pitch (default 60) | `keycenter` |
 //! | `pitch_keytrack` | cents per key, -1200 to 1200 (default 100) | `keytrack` |
 //! | `lovel`, `hivel` | velocity range, inclusive | `lovel`, `hivel` |
@@ -37,15 +37,19 @@
 //! | `volume` | decibels | `volume` |
 //! | `pan` | -100 (left) to 100 (right) | `pan` |
 //! | `amp_veltrack` | velocity sensitivity in percent, 0 to 100 | `amp_veltrack` |
-//! | `offset`, `end` | first and last frame played | `offset`, `end` |
+//! | `offset`, `end` | first and last frame played; `end=0` or `end=-1` makes a region that plays nothing but still chokes | `offset`, `end`, `silent` |
 //! | `loop_mode` (`loopmode`) | `no_loop`, `one_shot`, `loop_continuous`, `loop_sustain` | `loop_mode` |
 //! | `loop_start` (`loopstart`), `loop_end` (`loopend`) | loop frames, inclusive | `loop_start`, `loop_end` |
-//! | `seq_length`, `seq_position` | round robin | `seq_length`, `seq_position` |
-//! | `ampeg_attack`, `ampeg_decay`, `ampeg_release` | seconds | `envelope` |
-//! | `ampeg_sustain` | percent | `envelope` |
+//! | `seq_length`, `seq_position` | round robin; a `seq_position` past `seq_length` is clamped to it with a warning | `seq_length`, `seq_position` |
+//! | `ampeg_attack`, `ampeg_decay`, `ampeg_release` | seconds (defaults 0, 0, 0.001) | `envelope` |
+//! | `ampeg_sustain` | percent (default 100) | `envelope` |
 //! | `group`, `off_by` | choke groups | `group`, `off_by` |
 //! | `off_mode` | `fast` or `normal` | `off_mode` |
 //! | `trigger` | only `attack` (the default); regions with another trigger are skipped | |
+//!
+//! A region always carries a complete envelope: what the file leaves out takes the SFZ default
+//! ([`SFZ_ENVELOPE`], as sfizz and sforzando play it), so the sampler's own envelope parameters
+//! do not reshape SFZ instruments.
 //!
 //! Every other opcode is reported once per occurrence and ignored. A region with no `sample` is
 //! skipped with a warning. Without `loop_mode`, a region loops continuously when its sample
@@ -56,7 +60,15 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use super::program::{LoopMode, OffMode, Program, ProgramError, SampleData, Zone};
+use crate::program::{LoopMode, OffMode, Program, ProgramError, SampleData, Zone, ZoneEnvelope};
+
+/// The SFZ amplitude envelope defaults: attack 0, decay 0, sustain 100 %, release 1 ms.
+pub const SFZ_ENVELOPE: ZoneEnvelope = ZoneEnvelope {
+    attack: Some(0.0),
+    decay: Some(0.0),
+    sustain: Some(1.0),
+    release: Some(0.001),
+};
 
 /// Something [`parse`] skipped, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -248,6 +260,13 @@ enum Op {
     VelTrack(f64),
     Offset(u64),
     End(u64),
+    /// `end=0` or `end=-1`: the region plays nothing but still chokes.
+    Silent,
+    /// `lokey`, `hikey` or `key` set to -1 (both for `key`).
+    NoKey {
+        lo: bool,
+        hi: bool,
+    },
     LoopMode(LoopMode),
     LoopStart(u64),
     LoopEnd(u64),
@@ -432,19 +451,56 @@ impl Parser {
         let Some((ops, line)) = self.region.take() else {
             return;
         };
-        let mut zone = Zone::default();
+        let mut zone = Zone {
+            envelope: SFZ_ENVELOPE,
+            ..Zone::default()
+        };
         let mut sample = None;
         let mut playable = true;
+        // Which of `lokey`/`hikey` was last set to -1 ("never triggered by a key").
+        let mut keyless = [false; 2];
         let all = self.global.iter().chain(&self.master).chain(&self.group);
         for op in all.chain(&ops) {
             match op {
                 Op::Sample(path) => sample = Some(path.clone()),
                 Op::Trigger(attack) => playable = *attack,
-                op => apply(&mut zone, op),
+                Op::NoKey { lo, hi } => {
+                    keyless[0] |= *lo;
+                    keyless[1] |= *hi;
+                }
+                op => {
+                    match op {
+                        Op::LoKey(_) => keyless[0] = false,
+                        Op::HiKey(_) => keyless[1] = false,
+                        Op::Key(_) => keyless = [false; 2],
+                        _ => {}
+                    }
+                    apply(&mut zone, op);
+                }
             }
         }
         if !playable {
             return;
+        }
+        if keyless != [false; 2] {
+            self.warnings.push(SfzWarning {
+                line,
+                message: "region is never triggered by a key (`lokey`/`hikey`/`key` -1) and is                           skipped"
+                    .into(),
+            });
+            return;
+        }
+        if zone.seq_position > zone.seq_length.max(1) {
+            self.warnings.push(SfzWarning {
+                line,
+                message: format!(
+                    "`seq_position={}` is past `seq_length={}`; it is clamped to {}",
+                    zone.seq_position,
+                    zone.seq_length.max(1),
+                    zone.seq_length.max(1)
+                ),
+            });
+            zone.seq_position = zone.seq_length.max(1);
         }
         match sample {
             Some(sample) => self.regions.push(SfzRegion { sample, zone, line }),
@@ -512,6 +568,10 @@ fn read_op(name: &str, value: &str, default_path: &str) -> Result<Op, String> {
             }
             Op::Sample(format!("{default_path}{value}"))
         }
+        "lokey" | "hikey" | "key" if number() == Some(-1.0) => Op::NoKey {
+            lo: name != "hikey",
+            hi: name != "lokey",
+        },
         "lokey" => Op::LoKey(key()?),
         "hikey" => Op::HiKey(key()?),
         "key" => Op::Key(key()?),
@@ -525,6 +585,7 @@ fn read_op(name: &str, value: &str, default_path: &str) -> Result<Op, String> {
         "pan" => Op::Pan(ranged(-100.0, 100.0)?),
         "amp_veltrack" => Op::VelTrack(ranged(0.0, 100.0)?),
         "offset" => Op::Offset(frames()?),
+        "end" if number().is_some_and(|v| v <= 0.0) => Op::Silent,
         "end" => Op::End(frames()?),
         "loop_mode" | "loopmode" => Op::LoopMode(match value {
             "no_loop" => LoopMode::NoLoop,
@@ -572,7 +633,11 @@ fn apply(zone: &mut Zone, op: &Op) {
         Op::Pan(p) => zone.pan = p,
         Op::VelTrack(t) => zone.amp_veltrack = t,
         Op::Offset(o) => zone.offset = o,
-        Op::End(e) => zone.end = Some(e),
+        Op::End(e) => {
+            zone.end = Some(e);
+            zone.silent = false;
+        }
+        Op::Silent => zone.silent = true,
         Op::LoopMode(m) => zone.loop_mode = Some(m),
         Op::LoopStart(s) => zone.loop_start = Some(s),
         Op::LoopEnd(e) => zone.loop_end = Some(e),
@@ -585,7 +650,7 @@ fn apply(zone: &mut Zone, op: &Op) {
         Op::Group(g) => zone.group = g,
         Op::OffBy(g) => zone.off_by = g,
         Op::OffMode(m) => zone.off_mode = m,
-        Op::Sample(_) | Op::Trigger(_) => {}
+        Op::Sample(_) | Op::Trigger(_) | Op::NoKey { .. } => {}
     }
 }
 

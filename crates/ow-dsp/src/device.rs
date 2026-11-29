@@ -24,12 +24,13 @@
 //! * **Sidechain** ([`DeviceInfo::sidechain`], [`Device::process_sidechain`]): a device that takes
 //!   a second stereo signal (a compressor keyed from another strip) says so in its info and
 //!   receives the signal in `process_sidechain`.
-//! * **Sample programs** ([`Device::swap_program`]): a device that plays samples (the sampler)
-//!   takes decoded audio as a [`LoadedProgram`] built on a control thread.
+//! * **Sample programs** ([`DeviceInfo::programs`], [`Device::swap_program`]): a device that
+//!   plays samples (the sampler) says so in its info and takes decoded audio as a
+//!   [`LoadedProgram`] built on a control thread ([`program`](crate::program)).
 
 use std::fmt;
 
-use crate::instruments::sampler::LoadedProgram;
+use crate::program::LoadedProgram;
 
 /// What a parameter's number means, for panels and for converting stored values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,9 +302,10 @@ pub trait Device: Send {
         Ok(())
     }
 
-    /// Installs a sample program (`None` removes it) and returns the one the device held before,
-    /// or, for a device that plays no samples, `program` itself (the default). Either way the
-    /// caller gets back the box it must dispose of.
+    /// Installs a sample program (`None` removes it) and returns the one the device held before.
+    /// Only a device whose [`DeviceInfo::programs`] is set takes programs; any other returns
+    /// `program` itself, unchanged (the default), so check the flag before building one. Either
+    /// way the caller gets back the box it must dispose of.
     ///
     /// Realtime contract: the swap runs on the audio thread between two
     /// [`process`](Self::process) calls (or on a control thread before the device is shared).
@@ -517,6 +519,8 @@ pub struct DeviceInfo {
     pub params: &'static [ParamDescriptor],
     /// True for a device that takes a sidechain (key) input.
     pub sidechain: bool,
+    /// True for a device that plays a sample program installed with [`Device::swap_program`].
+    pub programs: bool,
     create: fn() -> Box<dyn Device>,
 }
 
@@ -535,6 +539,7 @@ impl DeviceInfo {
             instrument,
             params,
             sidechain: false,
+            programs: false,
             create,
         }
     }
@@ -543,6 +548,14 @@ impl DeviceInfo {
     pub const fn with_sidechain(self) -> Self {
         Self {
             sidechain: true,
+            ..self
+        }
+    }
+
+    /// The same info for a device that plays sample programs ([`Device::swap_program`]).
+    pub const fn with_programs(self) -> Self {
+        Self {
+            programs: true,
             ..self
         }
     }

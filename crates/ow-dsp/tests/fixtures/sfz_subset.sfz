@@ -28,9 +28,19 @@ lovel=64 hivel=127 ampeg_release=0.2
 <region> sample=Snare Hits/snare 2.wav seq_position=2
 <region> sample=Snare Hits/snare 3.wav seq_position=3
 
+// Hi-hats: the closed hat and two silent choke regions (end=-1, end=0) stop the open hat.
+<group> key=42 loop_mode=one_shot group=3
+<region> sample=hat_closed.wav
+<group> key=46 loop_mode=one_shot group=3 off_by=3
+<region> sample=hat_open.wav
+<region> sample=hat_choke.wav key=44 end=-1
+<region> sample=hat_choke0.wav key=45 end=0
+<region> sample=never.wav hikey=-1
+
 <master> transpose=-12
 <group> lokey=72 hikey=84 pitch_keycenter=78
 <region> sample=pad.wav loop_mode=loop_continuous loop_start=100 loop_end=899 offset=10 end=999 ampeg_attack=0.2 ampeg_sustain=50
 <region> sample=pad_release.wav trigger=release
 <region> lokey=85
+<region> sample=pad.wav lokey=86 hikey=86 seq_length=2 seq_position=5
 <curve> v000=0 v127=1

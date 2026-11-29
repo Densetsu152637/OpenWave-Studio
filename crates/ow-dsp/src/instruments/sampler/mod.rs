@@ -5,23 +5,31 @@
 //! The sampler plays a [`Program`]: decoded [`SampleData`] buffers and the [`Zone`]s that map a
 //! key range and a velocity range to one of them. A note-on starts every zone it falls into
 //! (layers), after round robin: zones with a `seq_length` above 1 take turns, each zone counting
-//! the note-ons that fell into it and playing on its `seq_position` of the cycle. The counters
-//! start at zero when a program is installed and on [`Device::reset`], so a render is
-//! deterministic. Velocity layers are zones that split the velocity range.
+//! the note-ons that fell into both its key and its velocity range and playing on its
+//! `seq_position` of the cycle. (Some players count by key alone; with round-robin sets that
+//! share their velocity range, as they normally do, the two agree.) The counters start at zero
+//! when a program is installed and on [`Device::reset`], so a render is deterministic. Velocity
+//! layers are zones that split the velocity range. A silent zone (SFZ `end=0`) plays nothing
+//! but still chokes.
 //!
 //! Each voice reads its sample from the zone's `offset` with 4-point Hermite interpolation
 //! (exact at whole frames) at a rate that tracks the key (`pitch_keycenter`, `pitch_keytrack`),
 //! the zone's `transpose` and `tune`, the device's `Tune` and `Fine` parameters, and the ratio of
-//! the sample's rate to the device's (sample-rate conversion). Playing far above the recorded
-//! pitch aliases: there is no anti-aliasing filter. The [`LoopMode`] decides the rest: play once
+//! the sample's rate to the device's (sample-rate conversion). There is no anti-aliasing filter,
+//! so whenever a voice reads more than one source frame per output frame it can alias: playing
+//! far above the recorded pitch, and playing a sample recorded at a higher rate than the
+//! device's (a 96 kHz sample in a 48 kHz session) even at its recorded pitch, if the sample
+//! holds content above the device's Nyquist frequency. The [`LoopMode`] decides the rest: play once
 //! and release on note-off, one-shot (note-offs and the pedal ignored), or a forward loop that
 //! repeats always or only while the note is held. While a loop repeats, the frames after the
 //! loop end are read as the loop start's, so the interpolation is continuous across the join: a
 //! loop cut at matching points does not click.
 //!
 //! The amplitude envelope is the ADSR of [`common`](super::common) (linear attack, exponential
-//! decay and release, times to fall 60 dB) from the device's envelope parameters, each
-//! overridable per zone (`ampeg_*`). Velocity scales the level by `(velocity / 127)²` at the
+//! decay and release, times to fall 60 dB). A zone's [`ZoneEnvelope`] sets any of its four
+//! values; the device's envelope parameters fill in the ones a zone leaves unset. Zones read
+//! from SFZ set all four (the file's `ampeg_*`, else the SFZ defaults, see
+//! [`sfz::SFZ_ENVELOPE`]), so the parameters shape hand-built programs, not SFZ ones. Velocity scales the level by `(velocity / 127)²` at the
 //! zone's full `amp_veltrack`. Zones also carry a level (`volume`) and a stereo position (`pan`).
 //!
 //! # Voices
@@ -76,7 +84,6 @@
 //! [`sfz::SfzMap::into_program`] turns them into a [`Program`] with a caller-supplied loader, so
 //! file access and decoding stay outside this crate.
 
-mod program;
 pub mod sfz;
 mod voice;
 
@@ -86,7 +93,7 @@ use crate::device::{
     Device, DeviceInfo, Event, EventKind, ParamBank, ParamDescriptor, StateError, Unit,
 };
 
-pub use self::program::{
+pub use crate::program::{
     CHOKE_RELEASE, LoadedProgram, LoopMode, OffMode, Program, ProgramError, SampleData, Zone,
     ZoneEnvelope,
 };
@@ -137,7 +144,7 @@ const PARAMS: &[ParamDescriptor] = &[
 
 /// Static description and constructor of the sampler.
 pub const INFO: DeviceInfo =
-    DeviceInfo::new(KIND, "Sampler", true, PARAMS, || Box::new(Sampler::new()));
+    DeviceInfo::new(KIND, "Sampler", true, PARAMS, || Box::new(Sampler::new())).with_programs();
 
 /// The sampler. Build it through [`INFO`] (or [`Sampler::new`] and [`Device::prepare`]) and give
 /// it a program with [`Device::swap_program`].
@@ -256,6 +263,10 @@ impl Sampler {
                         voice.choke(&program.zones()[voice.zone], &self.frame);
                     }
                 }
+            }
+            if program.resolved(index).is_empty() {
+                // A silent zone (SFZ `end=0`): it chokes, but starts nothing.
+                continue;
             }
             let mut slots = [Slot {
                 active: false,

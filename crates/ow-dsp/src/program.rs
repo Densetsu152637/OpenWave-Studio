@@ -5,6 +5,9 @@
 //! (the shared program plus one device's own playback state) to a device through
 //! [`Device::swap_program`](crate::Device::swap_program). Everything here allocates and is for
 //! the control thread, except the read-only accessors the audio thread uses while playing.
+//!
+//! The types live here, outside any one instrument, because the [`Device`](crate::Device) trait
+//! carries them: the sampler plays them today and a drum machine can reuse them.
 
 use std::fmt;
 use std::sync::Arc;
@@ -141,7 +144,7 @@ pub struct ZoneEnvelope {
 }
 
 /// One mapping from a key and velocity range to a sample, with how to play it. Field meanings
-/// follow the SFZ opcodes of the same names; see [`sfz`](super::sfz) for the opcode list.
+/// follow the SFZ opcodes of the same names; see [`sfz`](crate::instruments::sampler::sfz) for the opcode list.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Zone {
     /// Index of the sample in the program's sample list.
@@ -177,6 +180,9 @@ pub struct Zone {
     pub offset: u64,
     /// Last frame played, inclusive (`end`); `None` for the end of the sample.
     pub end: Option<u64>,
+    /// The zone plays no audio (SFZ `end=0` or `end=-1`), but its notes still choke the voices
+    /// that are `off_by` its `group`.
+    pub silent: bool,
     /// How the sample plays; `None` loops continuously when the sample carries its own loop
     /// ([`SampleData::with_loop`]) and plays once otherwise.
     pub loop_mode: Option<LoopMode>,
@@ -218,6 +224,7 @@ impl Default for Zone {
             amp_veltrack: 100.0,
             offset: 0,
             end: None,
+            silent: false,
             loop_mode: None,
             loop_start: None,
             loop_end: None,
@@ -267,12 +274,12 @@ impl Zone {
 
 /// What the voices need of a zone, worked out once when the program is built.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Resolved {
+pub(crate) struct Resolved {
     /// The effective playback mode.
     pub mode: LoopMode,
     /// First frame played.
     pub start: f64,
-    /// One past the last frame played.
+    /// One past the last frame played; at or before `start` for a zone that plays nothing.
     pub end: usize,
     /// The loop region, first frame and one past the last; `None` when the zone does not loop
     /// (or its loop points do not make a region).
@@ -284,6 +291,11 @@ pub(super) struct Resolved {
 }
 
 impl Resolved {
+    /// True when the zone has no frame to play (silent, or an offset past its end).
+    pub(crate) fn is_empty(&self) -> bool {
+        self.start >= self.end as f64
+    }
+
     fn new(zone: &Zone, sample: &SampleData) -> Self {
         let frames = sample.frames();
         let end = zone
@@ -292,6 +304,7 @@ impl Resolved {
                 usize::try_from(e).map_or(frames, |e| e.saturating_add(1))
             })
             .min(frames);
+        let end = if zone.silent { 0 } else { end };
         let start = usize::try_from(zone.offset).unwrap_or(usize::MAX).min(end);
         let own_loop = sample.loop_points();
         let mode = zone.loop_mode.unwrap_or(if own_loop.is_some() {
@@ -394,7 +407,7 @@ impl Program {
             .map(|(i, _)| i)
     }
 
-    pub(super) fn resolved(&self, zone: usize) -> &Resolved {
+    pub(crate) fn resolved(&self, zone: usize) -> &Resolved {
         &self.resolved[zone]
     }
 }
@@ -428,12 +441,12 @@ impl LoadedProgram {
     }
 
     /// Restarts every round-robin cycle (allocation-free).
-    pub(super) fn reset_sequence(&mut self) {
+    pub(crate) fn reset_sequence(&mut self) {
         self.sequence.fill(0);
     }
 
     /// Counts a note-on that matched `zone` and says whether the zone's turn has come.
-    pub(super) fn take_turn(&mut self, zone: usize) -> bool {
+    pub(crate) fn take_turn(&mut self, zone: usize) -> bool {
         let z = &self.program.zones[zone];
         let count = self.sequence[zone];
         self.sequence[zone] = count.wrapping_add(1);
