@@ -14,6 +14,7 @@ pub mod analysis;
 pub mod device;
 pub mod effects;
 pub mod instruments;
+pub mod program;
 pub mod registry;
 pub mod stretch;
 

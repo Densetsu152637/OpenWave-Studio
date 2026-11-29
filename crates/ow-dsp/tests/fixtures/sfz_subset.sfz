@@ -1,0 +1,47 @@
+// SFZ subset fixture for `cargo test -p ow-dsp sfz`: a two-layer piano, round-robin
+// snares and a looped pad, plus input the reader must skip with a warning.
+#define $SNARE 38
+
+<control>
+default_path=samples/
+
+<global>
+amp_veltrack=0   // every zone plays at full level
+ampeg_release=0.05
+lorand=0 hirand=1
+
+<group> // piano, soft layer
+lovel=1 hivel=63
+volume=-6
+<region> sample=piano_c3_soft.wav lokey=c3 hikey=e3 pitch_keycenter=c3
+<region> sample=piano_f3_soft.wav lokey=f3 hikey=60 pitch_keycenter=f#3 tune=-10
+
+<group>
+/* piano, loud layer: overrides the global release
+   and inherits nothing from the soft group */
+lovel=64 hivel=127 ampeg_release=0.2
+<region> sample=piano_c3_loud.wav lokey=48 hikey=52 pitch_keycenter=48
+<region> sample=piano_f3_loud.wav lokey=53 hikey=60 pitch_keycenter=54 pan=-50
+
+<group> key=$SNARE seq_length=3 loop_mode=one_shot group=2 off_by=2
+<region> sample=Snare Hits/snare 1.wav seq_position=1
+<region> sample=Snare Hits/snare 2.wav seq_position=2
+<region> sample=Snare Hits/snare 3.wav seq_position=3
+
+// Hi-hats: the closed hat and two silent choke regions (end=-1, end=0) stop the open hat.
+<group> key=42 loop_mode=one_shot group=3
+<region> sample=hat_closed.wav
+<group> key=46 loop_mode=one_shot group=3 off_by=3
+<region> sample=hat_open.wav
+<region> sample=hat_choke.wav key=44 end=-1
+<region> sample=hat_choke0.wav key=45 end=0
+<region> sample=*silence key=43 end=-1
+<region> sample=never.wav hikey=-1
+
+<master> transpose=-12
+<group> lokey=72 hikey=84 pitch_keycenter=78
+<region> sample=pad.wav loop_mode=loop_continuous loop_start=100 loop_end=899 offset=10 end=999 ampeg_attack=0.2 ampeg_sustain=50
+<region> sample=pad_release.wav trigger=release
+<region> lokey=85
+<region> sample=pad.wav lokey=86 hikey=86 seq_length=2 seq_position=5
+<curve> v000=0 v127=1
