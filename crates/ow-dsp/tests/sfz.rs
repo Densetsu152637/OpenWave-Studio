@@ -40,7 +40,13 @@ fn region<'a>(map: &'a SfzMap, path: &str) -> &'a sfz::SfzRegion {
 #[test]
 fn sfz_fixture_maps_regions_with_inheritance() {
     let map = sfz::parse(FIXTURE);
-    assert_eq!(map.sample_paths(), PATHS);
+    // The silent hat regions and `*silence` are never loaded, so they are not listed.
+    let loaded: Vec<&str> = PATHS
+        .iter()
+        .copied()
+        .filter(|p| !p.contains("hat_choke") && !p.starts_with('*'))
+        .collect();
+    assert_eq!(map.sample_paths(), loaded);
 
     // The soft layer: the group's velocities and volume, the global release, note names.
     let c3 = region(&map, PATHS[0]);
@@ -294,6 +300,12 @@ fn sfz_parse_never_fails_on_damaged_text() {
     let map = sfz::parse(text);
     // Only `b.wav` makes a region; the second region lost its sample to an empty value.
     assert_eq!(map.sample_paths(), ["b.wav"]);
+    // A generator other than `*silence` plays silence, with a warning, without the loader.
+    let (program, warnings) = sfz::parse("<region> sample=*sine")
+        .into_program(|_| Err::<Arc<SampleData>, _>("never called"))
+        .unwrap();
+    assert_eq!(program.zones().len(), 1);
+    assert!(warnings[0].message.contains("`*sine` is not supported"));
     for needle in [
         "unclosed header",
         "unexpected text `=`",

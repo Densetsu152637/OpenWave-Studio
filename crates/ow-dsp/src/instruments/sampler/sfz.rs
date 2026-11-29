@@ -26,7 +26,7 @@
 //! | Opcode | Meaning | [`Zone`] field |
 //! | --- | --- | --- |
 //! | `default_path` | prefix of the `sample=` paths after it; usually in `<control>`, accepted under any header | |
-//! | `sample` | sample path; `*silence` is a built-in empty sample (other `*` generators are passed to the loader unprefixed) | (the region's `sample`) |
+//! | `sample` | sample path; `*silence` is a built-in empty sample (other `*` generators are not supported: their regions play silence, with a warning) | (the region's `sample`) |
 //! | `lokey`, `hikey` | key range, inclusive; -1 (never key-triggered) skips the region with a warning | `lokey`, `hikey` |
 //! | `key` | sets `lokey`, `hikey` and `pitch_keycenter`; -1 as above | |
 //! | `pitch_keycenter` | key of the recorded pitch (default 60) | `keycenter` |
@@ -109,11 +109,13 @@ pub struct SfzMap {
 }
 
 impl SfzMap {
-    /// The distinct sample paths, in order of first use.
+    /// The distinct sample paths [`into_program`](Self::into_program) will load, in order of
+    /// first use: silent regions and built-in `*` names are left out.
     pub fn sample_paths(&self) -> Vec<&str> {
         let mut seen = std::collections::HashSet::new();
         self.regions
             .iter()
+            .filter(|r| !r.zone.silent && !r.sample.starts_with('*'))
             .map(|r| r.sample.as_str())
             .filter(|path| seen.insert(*path))
             .collect()
@@ -121,8 +123,8 @@ impl SfzMap {
 
     /// Builds a [`Program`]: `load` decodes each distinct sample path once (on the calling
     /// thread; it is where file access belongs). A path that fails to load drops its regions
-    /// and adds a warning. Silent regions (`end=0`/`end=-1`) and `sample=*silence` never reach
-    /// the loader: they share one empty sample, so choke-only regions work whatever their
+    /// and adds a warning. Silent regions (`end=0`/`end=-1`) and built-in `*` samples
+    /// (`*silence`; other generators warn) never reach the loader: they share one empty sample, so choke-only regions work whatever their
     /// `sample` names. Returns the program and every warning (the parser's first).
     pub fn into_program<F, E>(self, mut load: F) -> Result<(Program, Vec<SfzWarning>), ProgramError>
     where
@@ -136,7 +138,17 @@ impl SfzMap {
         // One shared empty sample for zones that never read audio, added on first use.
         let mut empty = None;
         for region in self.regions {
-            if region.zone.silent || region.sample == SILENCE {
+            let generator = region.sample.starts_with('*');
+            if generator && region.sample != SILENCE && !region.zone.silent {
+                warnings.push(SfzWarning {
+                    line: region.line,
+                    message: format!(
+                        "built-in sample `{}` is not supported; the region plays silence",
+                        region.sample
+                    ),
+                });
+            }
+            if region.zone.silent || generator {
                 let sample = *empty.get_or_insert_with(|| {
                     samples.push(Arc::new(
                         SampleData::mono(Vec::new(), 48_000.0).unwrap_or_else(|_| {
