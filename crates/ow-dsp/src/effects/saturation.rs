@@ -22,7 +22,7 @@
 //! possible later addition. Drive, output and mix glide over 20 ms.
 
 use crate::device::{Device, DeviceInfo, Event, ParamDescriptor, Unit};
-use crate::effects::util::{DcBlock, Smooth, db_to_gain, dc_pole, sane_rate};
+use crate::effects::util::{DcBlock, Smooth, db_to_gain, dc_pole, sane_rate, sanitize};
 
 /// The `Device::kind` of the saturation.
 pub const KIND: &str = "builtin.saturation";
@@ -154,6 +154,7 @@ impl Device for Saturation {
     }
 
     fn process(&mut self, audio: &mut [&mut [f32]; 2], _events: &[Event]) {
+        sanitize(audio);
         let [left, right] = audio;
         let curve = self.curve;
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {

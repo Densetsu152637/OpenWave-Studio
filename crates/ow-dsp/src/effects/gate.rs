@@ -4,18 +4,21 @@
 //! shift) that rises at once and falls over 10 ms. The gate opens when the level reaches the
 //! threshold and closes when it has stayed below `threshold - hysteresis` for the hold time.
 //! While open the gain is 0 dB. While closed the gain is an expander: each decibel the level is
-//! below the closing threshold removes `ratio - 1` decibels, never more than the range (a ratio
+//! below the threshold removes `ratio - 1` decibels, never more than the range (a ratio
 //! of 1 therefore never attenuates, a ratio near 100 with the full range is a hard gate). The
 //! gain moves toward its target with a one-pole filter, using the attack time when it rises
 //! (opening) and the release time when it falls (closing); both are time constants.
 //!
 //! With a lookahead the audio is delayed by that many frames while the detector sees the
 //! undelayed signal, so the gate is open before a transient arrives. The delay is the device's
-//! latency ([`Device::latency_frames`], whole frames); with no lookahead the latency is 0 and
-//! no buffer is read.
+//! latency ([`Device::latency_frames`], whole frames); with no lookahead the latency is 0. The
+//! lookahead is a choice (off, 1, 2, 5 or 10 ms). Changing it changes the latency, which the
+//! engine compensates only after a recompile, so it is a setting to choose, not to automate. The
+//! delay lines are written on every frame even while the lookahead is off, so switching it on
+//! never replays stale audio.
 
 use crate::device::{Device, DeviceInfo, Event, ParamDescriptor, Unit};
-use crate::effects::util::{DelayLine, db_to_gain, one_pole_coef, sane_rate};
+use crate::effects::util::{DelayLine, db_to_gain, one_pole_coef, sane_rate, sanitize};
 
 /// The `Device::kind` of the gate.
 pub const KIND: &str = "builtin.gate";
@@ -32,7 +35,7 @@ pub const PARAM_ATTACK: u32 = 3;
 pub const PARAM_HOLD: u32 = 4;
 /// Parameter id: release (closing) time constant in seconds.
 pub const PARAM_RELEASE: u32 = 5;
-/// Parameter id: lookahead in seconds (also the reported latency).
+/// Parameter id: lookahead, an index into [`LOOKAHEADS`] (also the reported latency).
 pub const PARAM_LOOKAHEAD: u32 = 6;
 /// Parameter id: hysteresis in decibels (how far below the threshold the gate closes).
 pub const PARAM_HYSTERESIS: u32 = 7;
@@ -61,14 +64,22 @@ const PARAMS: &[ParamDescriptor] = &[
     ParamDescriptor::log(PARAM_ATTACK, "Attack", 0.0001, 0.1, 0.001, Unit::Seconds).group("Timing"),
     ParamDescriptor::linear(PARAM_HOLD, "Hold", 0.0, 0.5, 0.05, Unit::Seconds).group("Timing"),
     ParamDescriptor::log(PARAM_RELEASE, "Release", 0.005, 2.0, 0.1, Unit::Seconds).group("Timing"),
-    ParamDescriptor::linear(PARAM_LOOKAHEAD, "Lookahead", 0.0, 0.01, 0.0, Unit::Seconds)
-        .group("Timing"),
+    ParamDescriptor::choice(
+        PARAM_LOOKAHEAD,
+        "Lookahead",
+        &["Off", "1 ms", "2 ms", "5 ms", "10 ms"],
+        0,
+    )
+    .group("Timing"),
 ];
 
 /// Static description and constructor of the gate.
 pub const INFO: DeviceInfo = DeviceInfo::new(KIND, "Gate", false, PARAMS, || Box::new(Gate::new()));
 
-/// Longest lookahead in seconds (the top of the parameter range).
+/// The lookaheads the [`PARAM_LOOKAHEAD`] choice selects, in seconds.
+pub const LOOKAHEADS: [f64; 5] = [0.0, 0.001, 0.002, 0.005, 0.010];
+
+/// Longest lookahead in seconds.
 const MAX_LOOKAHEAD: f64 = 0.01;
 /// Detector fall time constant in seconds.
 const DETECTOR_FALL: f64 = 0.01;
@@ -181,7 +192,7 @@ impl Device for Gate {
             PARAM_ATTACK => self.attack = value,
             PARAM_HOLD => self.hold = value,
             PARAM_RELEASE => self.release = value,
-            PARAM_LOOKAHEAD => self.lookahead = value,
+            PARAM_LOOKAHEAD => self.lookahead = LOOKAHEADS[value as usize],
             PARAM_HYSTERESIS => self.hysteresis_db = value,
             _ => return,
         }
@@ -204,6 +215,7 @@ impl Device for Gate {
     }
 
     fn process(&mut self, audio: &mut [&mut [f32]; 2], _events: &[Event]) {
+        sanitize(audio);
         let [left, right] = audio;
         let slope = self.ratio - 1.0;
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
@@ -229,7 +241,7 @@ impl Device for Gate {
                 1.0
             } else {
                 let level_db = 20.0 * f64::from(level.max(1.0e-9)).log10();
-                let reduction = ((self.close_db - level_db) * slope).clamp(0.0, self.range_db);
+                let reduction = ((self.threshold_db - level_db) * slope).clamp(0.0, self.range_db);
                 db_to_gain(-reduction) as f32
             };
             if self.fresh {
@@ -245,13 +257,12 @@ impl Device for Gate {
 
             let (dl, dr) = if self.look_frames > 0 {
                 let delay = self.look_frames as f64;
-                let out = (self.lines[0].read(delay), self.lines[1].read(delay));
-                self.lines[0].push(inl);
-                self.lines[1].push(inr);
-                out
+                (self.lines[0].read(delay), self.lines[1].read(delay))
             } else {
                 (inl, inr)
             };
+            self.lines[0].push(inl);
+            self.lines[1].push(inr);
             *l = dl * self.gain;
             *r = dr * self.gain;
         }

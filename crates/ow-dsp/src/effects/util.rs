@@ -21,9 +21,24 @@ pub fn db_to_gain(db: f64) -> f64 {
     10.0_f64.powf(db / 20.0)
 }
 
-/// Flushes values too small to matter to zero so feedback loops never reach denormals.
+/// Flushes values too small to matter, and any that are not finite, to zero, so feedback loops
+/// never reach denormals and one NaN or infinity cannot poison a loop.
 pub fn flush(x: f32) -> f32 {
-    if x.abs() < 1.0e-20 { 0.0 } else { x }
+    if x.is_finite() && x.abs() >= 1.0e-20 {
+        x
+    } else {
+        0.0
+    }
+}
+
+/// Replaces every sample of `audio` that is not finite with silence, so one bad sample from
+/// upstream cannot enter an effect's state.
+pub fn sanitize(audio: &mut [&mut [f32]; 2]) {
+    for sample in audio.iter_mut().flat_map(|channel| channel.iter_mut()) {
+        if !sample.is_finite() {
+            *sample = 0.0;
+        }
+    }
 }
 
 /// The one-pole coefficient that settles about 63 % of the way in `ms` milliseconds.
@@ -133,6 +148,9 @@ impl DelayLine {
 
     /// Stores the next frame.
     pub fn push(&mut self, x: f32) {
+        if self.buffer.is_empty() {
+            return;
+        }
         self.buffer[self.write] = x;
         self.write = (self.write + 1) & self.mask;
     }
@@ -230,7 +248,11 @@ impl DcBlock {
         let x = f64::from(x);
         let y = x - self.x1 + r * self.y1;
         self.x1 = x;
-        self.y1 = if y.abs() < 1.0e-24 { 0.0 } else { y };
+        self.y1 = if y.is_finite() && y.abs() >= 1.0e-24 {
+            y
+        } else {
+            0.0
+        };
         y as f32
     }
 }

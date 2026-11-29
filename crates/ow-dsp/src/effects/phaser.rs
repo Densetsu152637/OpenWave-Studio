@@ -10,7 +10,7 @@
 use std::f64::consts::PI;
 
 use crate::device::{Device, DeviceInfo, Event, ParamDescriptor, Unit};
-use crate::effects::util::{Lfo, Smooth, sane_rate};
+use crate::effects::util::{Lfo, Smooth, sane_rate, sanitize};
 
 /// The `Device::kind` of the phaser.
 pub const KIND: &str = "builtin.phaser";
@@ -153,6 +153,7 @@ impl Device for Phaser {
     }
 
     fn process(&mut self, audio: &mut [&mut [f32]; 2], _events: &[Event]) {
+        sanitize(audio);
         let [left, right] = audio;
         let increment = self.rate / self.sample_rate;
         let top = self.sample_rate * 0.45;
@@ -179,7 +180,11 @@ impl Device for Phaser {
                     *s = x - a * y;
                     x = y;
                 }
-                self.last[c] = if x.abs() < 1.0e-20 { 0.0 } else { x };
+                self.last[c] = if x.is_finite() && x.abs() >= 1.0e-20 {
+                    x
+                } else {
+                    0.0
+                };
                 *out = (input * dry + x * wet) as f32;
             }
             *l = outputs[0];

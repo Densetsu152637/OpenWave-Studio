@@ -12,7 +12,7 @@
 use std::f64::consts::PI;
 
 use crate::device::{Device, DeviceInfo, Event, ParamDescriptor, Unit};
-use crate::effects::util::{Lfo, Smooth, db_to_gain, sane_rate};
+use crate::effects::util::{Lfo, Smooth, db_to_gain, sane_rate, sanitize};
 
 /// The `Device::kind` of the filter.
 pub const KIND: &str = "builtin.filter";
@@ -192,6 +192,7 @@ impl Device for Filter {
     }
 
     fn process(&mut self, audio: &mut [&mut [f32]; 2], _events: &[Event]) {
+        sanitize(audio);
         let [left, right] = audio;
         let increment = self.lfo_rate / self.sample_rate;
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
@@ -222,11 +223,10 @@ impl Device for Filter {
                 let v2 = *ic2 + co.a2 * *ic1 + co.a3 * v3;
                 *ic1 = 2.0 * v1 - *ic1;
                 *ic2 = 2.0 * v2 - *ic2;
-                if ic1.abs() < 1.0e-24 {
-                    *ic1 = 0.0;
-                }
-                if ic2.abs() < 1.0e-24 {
-                    *ic2 = 0.0;
+                for state in [&mut *ic1, &mut *ic2] {
+                    if !state.is_finite() || state.abs() < 1.0e-24 {
+                        *state = 0.0;
+                    }
                 }
                 let y = match self.mode {
                     Mode::Lowpass => v2,

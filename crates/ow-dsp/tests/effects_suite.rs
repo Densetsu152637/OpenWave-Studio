@@ -132,6 +132,16 @@ fn effects_suite_kinds_are_registered_with_valid_descriptors() {
 
 #[test]
 fn effects_suite_defaults_are_finite_and_loud_input_stays_bounded() {
+    // Largest sensible peak for an input of 1.0 at any parameter setting: a feedback loop at
+    // 95 % has a gain of at most 1 / (1 - 0.95) = 20; the others follow from their gain limits.
+    let bound = |kind: &str| match kind {
+        k if k == delay::KIND || k == flanger::KIND || k == phaser::KIND => 20.5,
+        k if k == chorus::KIND => 2.0,
+        k if k == saturation::KIND => 6.0,
+        k if k == filter::KIND => 30.0,
+        k if k == utility::KIND => 50.0,
+        _ => 1.01,
+    };
     for kind in KINDS {
         let info = find(kind).expect("registered");
         let input = noise(48_000, 7, 1.0);
@@ -148,7 +158,7 @@ fn effects_suite_defaults_are_finite_and_loud_input_stays_bounded() {
             let (l, r) = run(&mut *device, &input, &input);
             for s in l.iter().chain(&r) {
                 assert!(
-                    s.is_finite() && s.abs() < 100.0,
+                    s.is_finite() && s.abs() < bound(kind),
                     "{kind} variant {variant}: {s}"
                 );
             }
@@ -554,7 +564,7 @@ fn effects_gate_hold_keeps_it_open_after_the_signal_drops() {
 fn effects_gate_lookahead_opens_before_the_transient_and_reports_latency() {
     let mut input = vec![0.0; 9_600];
     input[4_800..4_810].fill(0.5);
-    let mut ahead = make(gate::KIND, &[(gate::PARAM_LOOKAHEAD, 0.005)]);
+    let mut ahead = make(gate::KIND, &[(gate::PARAM_LOOKAHEAD, 3.0)]);
     assert_eq!(ahead.latency_frames(), 240);
     let (out, _) = run(&mut *ahead, &input, &input);
     assert!(out[4_800 + 240 + 5] > 0.45, "{}", out[4_800 + 240 + 5]);
@@ -643,22 +653,19 @@ fn effects_flanger_negative_feedback_flips_the_repeat_and_stays_stable() {
     );
     let loud = noise(96_000, 9, 1.0);
     let (l, r) = run(&mut *hot, &loud, &loud);
-    assert!(l.iter().chain(&r).all(|s| s.abs() < 100.0));
+    let peak = l.iter().chain(&r).fold(0.0_f32, |m, s| m.max(s.abs()));
+    assert!(peak < 20.5, "{peak}");
 }
 
 #[test]
-fn effects_phaser_stages_set_the_number_of_notches() {
-    // An all-pass chain keeps the level; the notch depth appears when mixed 50/50. With the
-    // sweep off (depth 0) the response is static: count dips across the spectrum with sines.
+fn effects_phaser_has_one_notch_per_pair_of_stages() {
+    // The all-pass chain turns 180 degrees per stage by Nyquist; mixed 50/50 with the input,
+    // every odd multiple of 180 degrees is a notch, so N stages make N / 2 of them. With the
+    // sweep off the response is static: sweep sines and count the dips.
     let dips = |stage_index: f64| {
-        let mut count = 0;
-        let mut previous = [0.0; 2];
-        let mut level = Vec::new();
-        for step in 0..80 {
-            let freq = 100.0 * 1.06_f64.powi(step);
-            if freq > 20_000.0 {
-                break;
-            }
+        let mut levels = Vec::new();
+        let mut freq = 40.0_f64;
+        while freq < 22_000.0 {
             let mut device = make(
                 phaser::KIND,
                 &[
@@ -668,22 +675,19 @@ fn effects_phaser_stages_set_the_number_of_notches() {
                     (phaser::PARAM_STAGES, stage_index),
                 ],
             );
-            level.push(gain_db(&mut *device, freq, RATE));
+            let input = sine(freq, 0.1, 9_600, RATE);
+            let (out, _) = run(&mut *device, &input, &input);
+            levels.push(db(rms(&out[4_800..]) / rms(&input[4_800..])));
+            freq *= 1.01;
         }
-        for &value in &level {
-            if previous[1] < previous[0] && value > previous[1] && previous[1] < -6.0 {
-                count += 1;
-            }
-            previous = [previous[1], value];
-        }
-        count
+        levels
+            .windows(3)
+            .filter(|w| w[1] < w[0] && w[1] < w[2] && w[1] < -10.0)
+            .count()
     };
-    let two = dips(0.0);
-    let eight = dips(3.0);
-    let twelve = dips(4.0);
-    assert!(two <= 1, "{two}");
-    assert!(eight > two, "{eight} vs {two}");
-    assert!(twelve >= eight, "{twelve} vs {eight}");
+    for (index, stages) in [(0.0, 2), (1.0, 4), (3.0, 8), (4.0, 12)] {
+        assert_eq!(dips(index), stages / 2, "{stages} stages");
+    }
 }
 
 // ----- saturation -----
@@ -966,4 +970,173 @@ fn effects_bitcrusher_holds_samples_and_is_transparent_at_full_resolution() {
     let (out, _) = run(&mut *fractional, &input, &input);
     let changes = out.windows(2).filter(|w| w[0] != w[1]).count();
     assert!((1_550..=1_650).contains(&changes), "{changes}");
+}
+
+// ----- review round: threshold, lookahead switching, bad input, other sample rates -----
+
+#[test]
+fn effects_gate_expands_from_the_threshold_not_the_closing_level() {
+    // Hysteresis 3 dB, threshold -40 dB: a tone at -41.5 dB sits inside the hysteresis band
+    // (it never opens the gate) and must be attenuated by (ratio - 1) * 1.5 dB = 13.5 dB or
+    // more, not passed through; a tone at -38.5 dB is above the threshold and passes.
+    let level = |db_level: f64| {
+        let amplitude = 10.0_f64.powf(db_level / 20.0);
+        // The detector follows the peak, so the tone's amplitude is the level.
+        let input = sine(300.0, amplitude, 48_000, RATE);
+        let mut device = make(
+            gate::KIND,
+            &[
+                (gate::PARAM_THRESHOLD, -40.0),
+                (gate::PARAM_HYSTERESIS, 3.0),
+                (gate::PARAM_RATIO, 10.0),
+                (gate::PARAM_RANGE, 60.0),
+            ],
+        );
+        let (out, _) = run(&mut *device, &input, &input);
+        db(rms(&out[24_000..]) / rms(&input[24_000..]))
+    };
+    let below = level(-41.5);
+    assert!(below < -10.0, "-41.5 dB tone: {below} dB");
+    let above = level(-38.5);
+    assert!(above > -0.5, "-38.5 dB tone: {above} dB");
+}
+
+#[test]
+fn effects_gate_lookahead_switched_on_later_never_replays_stale_audio() {
+    let mut device = make(gate::KIND, &[(gate::PARAM_THRESHOLD, -80.0)]);
+    let loud = noise(4_800, 41, 0.5);
+    run(&mut *device, &loud, &loud);
+    device.set_param(gate::PARAM_LOOKAHEAD, 4.0); // 10 ms = 480 frames
+    assert_eq!(device.latency_frames(), 480);
+    let silence = vec![0.0; 960];
+    let (l, _) = run(&mut *device, &silence, &silence);
+    // The delayed signal is the last 480 frames of the loud block (what was just heard), then
+    // silence: never audio from before that.
+    assert!(l[..480].iter().any(|s| *s != 0.0));
+    assert!(l[480..].iter().all(|s| *s == 0.0));
+}
+
+#[test]
+fn effects_suite_a_non_finite_input_cannot_poison_the_state() {
+    for kind in KINDS {
+        let mut device = make(kind, &[]);
+        let mut left = vec![0.0; 288_000];
+        let mut right = vec![0.0; 288_000];
+        left[..64].copy_from_slice(&noise(64, 1, 0.5));
+        right[..64].copy_from_slice(&noise(64, 2, 0.5));
+        left[10] = f32::NAN;
+        right[11] = f32::INFINITY;
+        left[12] = f32::NEG_INFINITY;
+        right[13] = f32::NAN;
+        device.process(&mut [&mut left, &mut right], &[]);
+        assert!(
+            left.iter().chain(&right).all(|s| s.is_finite()),
+            "{kind} stays finite"
+        );
+        let tail = &left[left.len() - 24_000..];
+        assert!(
+            tail.iter().all(|s| s.abs() < 1.0e-3),
+            "{kind} decays to silence"
+        );
+    }
+}
+
+#[test]
+fn effects_suite_core_behaviour_holds_at_44100_and_96000() {
+    for rate in [44_100.0_f32, 96_000.0] {
+        let per_ms = f64::from(rate) / 1000.0;
+        // Delay: free and synced repeats land on the exact frame.
+        let frames = (100.0 * per_ms) as usize;
+        let mut free = make_at(
+            delay::KIND,
+            &[
+                (delay::PARAM_TIME, 0.1),
+                (delay::PARAM_FEEDBACK, 0.0),
+                (delay::PARAM_MIX, 100.0),
+            ],
+            rate,
+        );
+        let (l, _) = run(
+            &mut *free,
+            &impulse(frames * 2, 1.0),
+            &vec![0.0; frames * 2],
+        );
+        assert_eq!(l[frames], 1.0, "delay at {rate}");
+        let mut synced = make_at(
+            delay::KIND,
+            &[
+                (delay::PARAM_MODE, 1.0),
+                (delay::PARAM_NOTE, 7.0),
+                (delay::PARAM_FEEDBACK, 0.0),
+                (delay::PARAM_MIX, 100.0),
+            ],
+            rate,
+        );
+        synced.set_transport(90.0, true);
+        synced.reset();
+        let eighth = (f64::from(rate) / 3.0).round() as usize; // 1/8 at 90 BPM = 1/3 s
+        let (l, _) = run(
+            &mut *synced,
+            &impulse(eighth + 10, 1.0),
+            &vec![0.0; eighth + 10],
+        );
+        assert_eq!(peak_at(&l), eighth, "synced at {rate}");
+
+        // Gate: closes on a quiet tone, passes a loud one, reports lookahead frames.
+        let quiet = sine(300.0, 0.001, rate as usize, rate);
+        let mut closed = make_at(gate::KIND, &[], rate);
+        let (out, _) = run(&mut *closed, &quiet, &quiet);
+        let half = quiet.len() / 2;
+        assert!(
+            rms(&out[half..]) < 0.02 * rms(&quiet[half..]),
+            "gate at {rate}"
+        );
+        let loud = sine(300.0, 0.1, rate as usize, rate);
+        let mut open = make_at(gate::KIND, &[], rate);
+        let (out, _) = run(&mut *open, &loud, &loud);
+        assert!((rms(&out[half..]) / rms(&loud[half..]) - 1.0).abs() < 0.01);
+        let ahead = make_at(gate::KIND, &[(gate::PARAM_LOOKAHEAD, 3.0)], rate);
+        assert_eq!(ahead.latency_frames(), (5.0 * per_ms).round() as u32);
+
+        // Modulation: the wet signal differs, a dry mix is exact, output stays sane.
+        let input = sine(1_000.0, 0.3, rate as usize, rate);
+        for (kind, mix) in [
+            (chorus::KIND, chorus::PARAM_MIX),
+            (flanger::KIND, flanger::PARAM_MIX),
+            (phaser::KIND, phaser::PARAM_MIX),
+        ] {
+            let mut wet = make_at(kind, &[], rate);
+            let (l, _) = run(&mut *wet, &input, &input);
+            assert_ne!(l, input, "{kind} at {rate}");
+            assert!(l.iter().all(|s| s.abs() < 2.0));
+            let mut dry = make_at(kind, &[(mix, 0.0)], rate);
+            let (l, _) = run(&mut *dry, &input, &input);
+            assert_eq!(l, input, "{kind} dry at {rate}");
+        }
+
+        // Filter: -3 dB at the cutoff.
+        let mut low = make_at(filter::KIND, &[(filter::PARAM_CUTOFF, 2_000.0)], rate);
+        assert!(
+            (gain_db(&mut *low, 2_000.0, rate) + 3.01).abs() < 0.15,
+            "filter at {rate}"
+        );
+
+        // Bitcrusher: grid and hold are in frames, not time.
+        let mut crush = make_at(
+            bitcrusher::KIND,
+            &[
+                (bitcrusher::PARAM_BITS, 4.0),
+                (bitcrusher::PARAM_DOWNSAMPLE, 4.0),
+            ],
+            rate,
+        );
+        let (out, _) = run(&mut *crush, &input, &input);
+        for (i, s) in out.iter().enumerate() {
+            assert!(
+                (f64::from(*s) / 0.125).fract().abs() < 1.0e-5,
+                "grid at {rate}"
+            );
+            assert_eq!(*s, out[i - i % 4], "hold at {rate}");
+        }
+    }
 }

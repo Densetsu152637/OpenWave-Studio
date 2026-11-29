@@ -7,7 +7,7 @@
 //! the mix at 0 the output is the input exactly.
 
 use crate::device::{Device, DeviceInfo, Event, ParamDescriptor, Unit};
-use crate::effects::util::{DelayLine, Lfo, Smooth, flush, sane_rate};
+use crate::effects::util::{DelayLine, Lfo, Smooth, flush, sane_rate, sanitize};
 
 /// The `Device::kind` of the chorus.
 pub const KIND: &str = "builtin.chorus";
@@ -122,6 +122,7 @@ impl Device for Chorus {
     }
 
     fn process(&mut self, audio: &mut [&mut [f32]; 2], _events: &[Event]) {
+        sanitize(audio);
         let [left, right] = audio;
         let increment = self.rate / self.sample_rate;
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {

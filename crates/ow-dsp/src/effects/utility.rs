@@ -9,7 +9,7 @@
 //! its range mutes.
 
 use crate::device::{Device, DeviceInfo, Event, ParamDescriptor, Unit};
-use crate::effects::util::{DcBlock, Smooth, db_to_gain, dc_pole, sane_rate};
+use crate::effects::util::{DcBlock, Smooth, db_to_gain, dc_pole, sane_rate, sanitize};
 
 /// The `Device::kind` of the utility.
 pub const KIND: &str = "builtin.utility";
@@ -137,6 +137,7 @@ impl Device for Utility {
     }
 
     fn process(&mut self, audio: &mut [&mut [f32]; 2], _events: &[Event]) {
+        sanitize(audio);
         let [left, right] = audio;
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             let gain = self.gain.next() as f32;

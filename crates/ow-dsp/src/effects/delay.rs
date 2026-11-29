@@ -17,7 +17,9 @@
 //! Mix crossfades: the dry level is `1 - mix` and the repeats come in at `mix`.
 
 use crate::device::{Device, DeviceInfo, Event, ParamDescriptor, Unit};
-use crate::effects::util::{DelayLine, OnePole, Smooth, flush, one_pole_cutoff, sane_rate};
+use crate::effects::util::{
+    DelayLine, OnePole, Smooth, flush, one_pole_cutoff, sane_rate, sanitize,
+};
 
 /// The `Device::kind` of the delay.
 pub const KIND: &str = "builtin.delay";
@@ -39,7 +41,9 @@ pub const PARAM_HIGH_CUT: u32 = 6;
 /// Parameter id: dry/wet mix in percent.
 pub const PARAM_MIX: u32 = 7;
 
-/// The synced note values, shortest first; `T` is a triplet and a trailing dot a dotted note.
+/// The synced note values, grouped by base note from 1/32 up to a bar and, within a group,
+/// triplet (`T`), straight, dotted (trailing dot). Lengths are therefore not strictly ascending
+/// across groups (a dotted 1/32 is longer than a 1/16 triplet).
 pub const NOTES: &[&str] = &[
     "1/32T", "1/32", "1/32.", "1/16T", "1/16", "1/16.", "1/8T", "1/8", "1/8.", "1/4T", "1/4",
     "1/4.", "1/2T", "1/2", "1/2.", "1 bar",
@@ -127,8 +131,8 @@ pub struct Delay {
 }
 
 impl Delay {
-    /// A delay with the default settings at 48 kHz. It passes audio through, unprepared, until
-    /// [`Device::prepare`] has sized its lines.
+    /// A delay with the default settings at 48 kHz. Its lines are empty (so there are no
+    /// repeats) until [`Device::prepare`] has sized them.
     pub fn new() -> Self {
         Self {
             sample_rate: 48_000.0,
@@ -268,6 +272,7 @@ impl Device for Delay {
     }
 
     fn process(&mut self, audio: &mut [&mut [f32]; 2], _events: &[Event]) {
+        sanitize(audio);
         let [left, right] = audio;
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             let length = self.length.next();

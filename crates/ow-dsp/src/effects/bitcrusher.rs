@@ -8,7 +8,7 @@
 //! effect at once; the mix glides over 20 ms. With the mix at 0 the output is the input exactly.
 
 use crate::device::{Device, DeviceInfo, Event, ParamDescriptor, Unit};
-use crate::effects::util::{Smooth, sane_rate};
+use crate::effects::util::{Smooth, sane_rate, sanitize};
 
 /// The `Device::kind` of the bitcrusher.
 pub const KIND: &str = "builtin.bitcrusher";
@@ -120,6 +120,7 @@ impl Device for Bitcrusher {
     }
 
     fn process(&mut self, audio: &mut [&mut [f32]; 2], _events: &[Event]) {
+        sanitize(audio);
         let [left, right] = audio;
         self.fresh = false;
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
