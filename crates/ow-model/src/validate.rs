@@ -8,8 +8,8 @@ use std::fmt;
 
 use crate::model::{
     AutomationLane, AutomationTarget, AuxSend, Bus, Clip, ClipContent, Device, InputChannels,
-    Marker, MediaItem, Note, Output, Pattern, Project, ProjectSettings, Strip, Track, TrackKind,
-    Warp, WarpMarker,
+    Marker, MediaItem, MidiMapping, Note, Output, Pattern, Project, ProjectSettings, Strip, Track,
+    TrackKind, Warp, WarpMarker,
 };
 use crate::routing;
 
@@ -278,6 +278,29 @@ fn check_warp(warp: &Warp) -> Result {
     Ok(())
 }
 
+/// Most MIDI learn mappings a project may hold.
+pub const MAX_MIDI_MAPPINGS: usize = 1024;
+
+/// MIDI learn mappings: in-range channel and controller numbers and finite bounds. Targets are
+/// not checked: a mapping whose target is gone does nothing.
+pub fn check_midi_mappings(mappings: &[MidiMapping]) -> Result {
+    if mappings.len() > MAX_MIDI_MAPPINGS {
+        return bad("", format!("at most {MAX_MIDI_MAPPINGS} mappings"));
+    }
+    for (index, mapping) in mappings.iter().enumerate() {
+        let path = format!("[{index}]");
+        if mapping.channel.is_some_and(|c| c > 15) {
+            return bad(format!("{path}.channel"), "must be 0 to 15");
+        }
+        if mapping.controller > 127 {
+            return bad(format!("{path}.controller"), "must be 0 to 127");
+        }
+        ranged(&format!("{path}.min"), mapping.min, -1.0e12, 1.0e12)?;
+        ranged(&format!("{path}.max"), mapping.max, -1.0e12, 1.0e12)?;
+    }
+    Ok(())
+}
+
 impl Project {
     /// Checks every invariant: finite, in-range values; unique ids below `next_id`; references
     /// that resolve; clip content matching its track; every device in exactly one slot; no
@@ -317,6 +340,7 @@ impl Project {
         for marker in self.markers.values() {
             check_marker(marker).map_err(|e| prefix(&format!("markers[{}]", marker.id.0), e))?;
         }
+        check_midi_mappings(&self.midi_mappings).map_err(|e| prefix("midi_mappings", e))?;
         self.check_device_ownership()?;
         if let Some(cycle) = self.routing_cycle() {
             return bad("routing", format!("signal flows in a loop: {cycle}"));
@@ -539,6 +563,9 @@ impl Project {
         Ok(())
     }
 
+    /// A lane's target must exist (a send target names a bus, which need not exist: a lane for
+    /// the sends to a bus that is gone does nothing), and its points must be ordered, finite and
+    /// in range.
     pub(crate) fn check_lane(&self, lane: &AutomationLane) -> Result {
         match lane.target {
             AutomationTarget::Device { device, .. } => {

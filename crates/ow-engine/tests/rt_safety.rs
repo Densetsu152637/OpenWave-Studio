@@ -1006,6 +1006,7 @@ fn the_mix_stages_and_the_limiter_are_allocation_free() {
                     name: "Bus".into(),
                     color: 0,
                     strip: Strip {
+                        automation: Default::default(),
                         settings: ow_model::StripSettings {
                             pan: -0.3,
                             ..Default::default()
@@ -1708,4 +1709,176 @@ fn ordering_a_full_block_of_events_is_allocation_free() {
     let mut expected = arrival;
     expected.sort_by_key(|e| e.offset); // stable
     assert_eq!(sorted, expected);
+}
+
+/// Automation playback and recording are allocation-free in the cycle: lanes on a synth's and an
+/// insert's parameters (sub-blocks), on the fader, mute, pan and a send (per sample), across loop
+/// wraps, a locate and a stop, while the control thread holds and releases live values (the
+/// recording path) between cycles.
+#[test]
+fn automation_playback_and_live_values_are_allocation_free() {
+    use ow_model::{
+        AutomationLane, AutomationMode, AutomationPoint, AutomationTarget, AuxSend, Bus,
+        CurveShape, DeviceId, StripParam,
+    };
+    let mut editor = Editor::new(Project::new("automation"));
+    let track = editor.alloc_id().unwrap();
+    let synth: DeviceId = editor.alloc_id().unwrap();
+    let utility: DeviceId = editor.alloc_id().unwrap();
+    let bus = editor.alloc_id().unwrap();
+    editor
+        .apply(EditCommand::InsertBus {
+            index: 0,
+            bundle: Box::new(Owned::new(Bus {
+                id: bus,
+                name: "fx".into(),
+                color: 0,
+                strip: Strip::default(),
+            })),
+        })
+        .unwrap();
+    let device = |id: DeviceId, kind: &str| ow_model::Device {
+        id,
+        kind: kind.into(),
+        name: kind.into(),
+        enabled: true,
+        params: Default::default(),
+        state: vec![],
+        sidechain: None,
+    };
+    editor
+        .apply(EditCommand::InsertTrack {
+            index: 0,
+            bundle: Box::new(Owned {
+                item: Track {
+                    id: track,
+                    name: "Keys".into(),
+                    color: 0,
+                    kind: TrackKind::Midi,
+                    strip: Strip {
+                        sends: vec![AuxSend {
+                            target: bus,
+                            level_db: -6.0,
+                            pre_fader: false,
+                        }],
+                        inserts: vec![utility],
+                        automation: AutomationMode::Touch,
+                        ..Strip::default()
+                    },
+                    instrument: Some(synth),
+                    input: None,
+                    monitor: Default::default(),
+                },
+                clips: vec![],
+                devices: vec![
+                    device(synth, "builtin.synth"),
+                    device(utility, "builtin.utility"),
+                ],
+                lanes: vec![],
+            }),
+        })
+        .unwrap();
+    let strip = MixerRef::Track(track);
+    let synth_info = ow_dsp::find("builtin.synth").unwrap();
+    let mut targets: Vec<(AutomationTarget, (f64, f64))> = synth_info
+        .params
+        .iter()
+        .take(4)
+        .map(|p| {
+            (
+                AutomationTarget::Device {
+                    device: synth,
+                    param: p.id,
+                },
+                (p.min, p.max),
+            )
+        })
+        .collect();
+    targets.push((
+        AutomationTarget::Device {
+            device: utility,
+            param: 0,
+        },
+        (-24.0, 6.0),
+    ));
+    for param in [
+        StripParam::Gain,
+        StripParam::Pan,
+        StripParam::Mute,
+        StripParam::Send(bus),
+    ] {
+        targets.push((AutomationTarget::Strip { strip, param }, param.range()));
+    }
+    for (index, (target, (min, max))) in targets.iter().enumerate() {
+        let id = editor.alloc_id().unwrap();
+        // Many short segments of every shape, so breakpoints fall inside blocks.
+        let points = (0..64_u32)
+            .map(|i| AutomationPoint {
+                beat: f64::from(i) * 0.0625,
+                value: if (i as usize + index).is_multiple_of(2) {
+                    *min
+                } else {
+                    *max
+                },
+                curve: f64::from(i % 5) * 0.4 - 0.8,
+                shape: [CurveShape::Curve, CurveShape::SCurve, CurveShape::Hold][i as usize % 3],
+            })
+            .collect();
+        editor
+            .apply(EditCommand::AddLane {
+                lane: AutomationLane {
+                    id,
+                    target: *target,
+                    points,
+                    enabled: true,
+                },
+            })
+            .unwrap();
+    }
+    let ctx = CompileContext::default();
+    let held = AutomationTarget::Strip {
+        strip,
+        param: StripParam::Pan,
+    };
+    // The slot exists before the compile, so the plan listens to it.
+    ctx.automation.hold(held, 0.5).unwrap();
+    ctx.automation.release(held);
+    let compiled =
+        compile_project_metered(editor.project(), &ctx, SAMPLE_RATE, MAX_BLOCK, None).unwrap();
+    let (mut link, mut core) = builder().build();
+    link.swap_timeline(compiled.timeline).unwrap();
+    link.swap_plan(compiled.plan).unwrap();
+    assert!(link.send(Message::Transport(TransportCommand::SetLoop {
+        enabled: true,
+        start_beats: 0.5,
+        end_beats: 3.25,
+    })));
+    assert!(link.send(Message::Transport(TransportCommand::Play)));
+    let mut buffer = vec![0.0_f32; 96 * 2];
+    for cycle in 0..3000_u32 {
+        // The control thread holds, moves and releases the pan while the cycles run.
+        match cycle % 50 {
+            10 => {
+                ctx.automation.hold(held, -0.5).unwrap();
+            }
+            20..=29 => {
+                ctx.automation
+                    .hold(held, f64::from(cycle % 10) / 10.0)
+                    .unwrap();
+            }
+            30 => ctx.automation.release(held),
+            _ => {}
+        }
+        if cycle == 1000 {
+            assert!(link.send(Message::Transport(TransportCommand::LocateBeats(2.9))));
+        }
+        if cycle == 2000 {
+            assert!(link.send(Message::Transport(TransportCommand::Stop)));
+        }
+        if cycle == 2100 {
+            assert!(link.send(Message::Transport(TransportCommand::Play)));
+        }
+        core.process(&mut buffer, 2, None);
+        assert!(buffer.iter().all(|s| s.is_finite()), "cycle {cycle}");
+    }
 }

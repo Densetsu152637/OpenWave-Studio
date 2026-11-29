@@ -19,7 +19,7 @@ pub const FIRST_VERSION: u32 = 1;
 
 /// The steps from [`FIRST_VERSION`] up to [`FORMAT_VERSION`]: entry `i` migrates version
 /// `FIRST_VERSION + i`.
-pub const CHAIN: &[Migration] = &[v1_to_v2, v2_to_v3, v3_to_v4];
+pub const CHAIN: &[Migration] = &[v1_to_v2, v2_to_v3, v3_to_v4, v4_to_v5];
 
 /// Version 2 adds the recording fields: a track's `input` and `monitor`, a clip's `take` and
 /// the settings' `punch_range` and `punch_enabled`. All have serde defaults that mean what a
@@ -71,6 +71,51 @@ fn v3_to_v4(doc: &mut Value) -> Result<(), String> {
             }
         }
     }
+    Ok(())
+}
+
+/// Version 5 adds automation (stage 21): a breakpoint's `shape`, a strip's `automation` mode,
+/// the project's `midi_mappings`, and the strip parameters `mute` and `send`.
+///
+/// Up to version 4 every segment was a `curve` segment, every lane played (the read mode) and
+/// there were no mappings, so the step writes exactly that: `shape: "curve"` on every point of
+/// every lane, `automation: "read"` on every strip, and an empty mapping list. The serde
+/// defaults agree; writing the values keeps the step correct should a default change. Like the
+/// other steps it works on the JSON tree alone, so later model changes cannot break it; an entry
+/// that is not an object is left for deserialization to reject.
+fn v4_to_v5(doc: &mut Value) -> Result<(), String> {
+    let object = doc.as_object_mut().ok_or("not an object")?;
+    let read_mode = |strip: &mut Value| {
+        if let Some(strip) = strip.as_object_mut() {
+            strip
+                .entry("automation")
+                .or_insert_with(|| Value::from("read"));
+        }
+    };
+    for list in ["tracks", "buses"] {
+        if let Some(items) = object.get_mut(list).and_then(Value::as_array_mut) {
+            for item in items.iter_mut().filter_map(Value::as_object_mut) {
+                if let Some(strip) = item.get_mut("strip") {
+                    read_mode(strip);
+                }
+            }
+        }
+    }
+    if let Some(master) = object.get_mut("master") {
+        read_mode(master);
+    }
+    if let Some(lanes) = object.get_mut("automation").and_then(Value::as_array_mut) {
+        for lane in lanes.iter_mut().filter_map(Value::as_object_mut) {
+            if let Some(points) = lane.get_mut("points").and_then(Value::as_array_mut) {
+                for point in points.iter_mut().filter_map(Value::as_object_mut) {
+                    point.entry("shape").or_insert_with(|| Value::from("curve"));
+                }
+            }
+        }
+    }
+    object
+        .entry("midi_mappings")
+        .or_insert_with(|| Value::Array(Vec::new()));
     Ok(())
 }
 

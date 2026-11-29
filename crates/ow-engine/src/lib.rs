@@ -9,6 +9,7 @@
 //! tempo map and sample-accurate block timing live in [`transport`]. [`compile`] turns an
 //! `ow-model` project into a plan and timeline.
 
+pub mod automation;
 pub mod clips;
 pub mod compile;
 pub mod device;
@@ -42,6 +43,7 @@ use ow_model::{MediaId, Project, TrackId};
 
 use crate::midi_hub::MidiRings;
 
+pub use automation::{AutomationControls, ControlsFull};
 pub use clips::{LoadedMedia, SourceCache};
 pub use compile::{
     Carry, CompileContext, CompileError, Compiled, NodeDiff, NodeKey, NodeMap, compile_project,

@@ -381,6 +381,7 @@ fn build(
                         param: StripParam::Pan,
                     },
                     points: vec![AutomationPoint {
+                        shape: Default::default(),
                         beat: 0.0,
                         value: 0.0,
                         curve: 0.0,
@@ -425,6 +426,7 @@ fn build(
                         TrackKind::Midi
                     },
                     strip: Strip {
+                        automation: Default::default(),
                         settings: StripSettings::default(),
                         sends: vec![],
                         inserts: vec![device.into()],
@@ -496,6 +498,7 @@ fn build(
                             param: 1,
                         },
                         points: vec![AutomationPoint {
+                            shape: Default::default(),
                             beat: 0.0,
                             value: 0.5,
                             curve: 0.0,
@@ -686,6 +689,7 @@ fn build(
             Some(id) => {
                 let mut lane = project.automation[&id].clone();
                 lane.points = vec![AutomationPoint {
+                    shape: Default::default(),
                     beat: 1.0,
                     value: f64::from(*value),
                     curve: 0.5,

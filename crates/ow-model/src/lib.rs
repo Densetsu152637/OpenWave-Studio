@@ -9,6 +9,8 @@
 //!   devices, automation, markers), with typed [`ids`] and the invariants in [`validate`].
 //! * [`command`] and [`history`]: every change is an [`EditCommand`] that returns its inverse; the
 //!   [`Editor`] keeps undo and redo and groups gestures into transactions.
+//! * [`automation`]: breakpoint curves, automation modes, recording with thinning and MIDI learn
+//!   mappings.
 //! * [`routing`]: the pan law, signal-flow cycles and solo.
 //! * [`format`](mod@format), [`migrate`], [`bundle`] and [`owz`]: the versioned `project.json`, forward
 //!   migration, the `.owave` bundle with atomic save and rotating autosave, and `.owz` archives.
@@ -21,6 +23,7 @@
 //! newer builds migrate older ones, keeping a copy of the pre-migration file in `backups/` before
 //! the first save over it.
 
+pub mod automation;
 pub mod bundle;
 pub mod command;
 pub mod format;

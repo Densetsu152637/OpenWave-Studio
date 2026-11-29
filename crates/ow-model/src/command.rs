@@ -17,9 +17,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{BusId, ClipId, DeviceId, LaneId, MarkerId, MediaId, PatternId, TrackId};
 use crate::model::{
-    AutomationLane, AutomationTarget, AuxSend, Bus, Clip, ClipContent, Device, Marker, MediaItem,
-    MixerRef, MonitorMode, Pattern, Project, ProjectSettings, StateChunk, Strip, StripSettings,
-    Track, TrackInput, TrackKind,
+    AutomationLane, AutomationMode, AutomationTarget, AuxSend, Bus, Clip, ClipContent, Device,
+    Marker, MediaItem, MidiMapping, MixerRef, MonitorMode, Pattern, Project, ProjectSettings,
+    StateChunk, Strip, StripSettings, Track, TrackInput, TrackKind,
 };
 use crate::time::{TempoMap, TimeSignatureMap};
 use crate::validate::{ValidationError, check_marker, check_media, check_pattern, check_settings};
@@ -394,6 +394,18 @@ pub enum EditCommand {
         /// The new lane.
         lane: AutomationLane,
     },
+    /// Sets how a strip's lanes (and those of its devices) play and record.
+    SetAutomationMode {
+        /// The strip.
+        target: MixerRef,
+        /// The mode.
+        mode: AutomationMode,
+    },
+    /// Replaces the MIDI learn mappings.
+    SetMidiMappings {
+        /// Every mapping, in order.
+        mappings: Vec<MidiMapping>,
+    },
     /// Adds a marker.
     AddMarker {
         /// The marker.
@@ -455,6 +467,8 @@ impl EditCommand {
             Self::AddLane { .. } => "Add automation",
             Self::RemoveLane { .. } => "Delete automation",
             Self::ReplaceLane { .. } => "Edit automation",
+            Self::SetAutomationMode { .. } => "Change automation mode",
+            Self::SetMidiMappings { .. } => "Change MIDI mappings",
             Self::AddMarker { .. } => "Add marker",
             Self::RemoveMarker { .. } => "Delete marker",
             Self::ReplaceMarker { .. } => "Edit marker",
@@ -892,6 +906,18 @@ impl Project {
                 self.check_lane(&lane)?;
                 let old = self.automation.insert(id, lane).expect("checked above");
                 Ok(C::ReplaceLane { lane: old })
+            }
+            C::SetAutomationMode { target, mode } => {
+                let old = self.replace_strip(target, |strip| strip.automation = mode)?;
+                Ok(C::SetAutomationMode {
+                    target,
+                    mode: old.automation,
+                })
+            }
+            C::SetMidiMappings { mappings } => {
+                crate::validate::check_midi_mappings(&mappings)?;
+                let old = std::mem::replace(&mut self.midi_mappings, mappings);
+                Ok(C::SetMidiMappings { mappings: old })
             }
             C::AddMarker { marker } => {
                 let id = marker.id;

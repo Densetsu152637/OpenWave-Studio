@@ -42,6 +42,13 @@
 //! * inserts are stereo-in, stereo-out [`DeviceNode`]s in chain order after the source, created
 //!   from the registry the same way. A disabled insert, or one whose kind the registry does not
 //!   know (no effect is built in yet), is a unity [`GainNode`] pass-through under the same key;
+//! * automation ([`crate::automation`]): a strip whose mode reads plays its enabled lanes, and
+//!   one whose mode records also follows the live values the control thread holds in
+//!   [`CompileContext::automation`]. An automated fader or send is a
+//!   [`StripGainNode`](crate::automation::StripGainNode) (gain and mute per sample), an automated
+//!   pan a [`AutoPanNode`](crate::automation::AutoPanNode) (present even at the centre), and an
+//!   automated device parameter is set by its [`DeviceNode`] in sub-blocks. Lanes of a strip in
+//!   [`AutomationMode::Off`](ow_model::AutomationMode::Off) compile as if absent;
 //! * a device of kind `clap:<id>` is a hosted plugin: the node wraps the instance that
 //!   [`CompileContext::plugins`] holds for the device id (created on the first compile, reused by
 //!   every later one, so a recompile never re-instantiates it), with the model's parameters and
@@ -71,12 +78,14 @@ use ow_dsp::DeviceInfo;
 use ow_media::MemorySource;
 use ow_model::{
     BusId, Clip, ClipContent, ClipId, Device, DeviceId, InputChannels, MediaId, MixerRef,
-    MonitorMode, Output, Project, Strip, Track, TrackId, TrackKind, ValidationError,
+    MonitorMode, Output, Project, Strip, StripParam, Track, TrackId, TrackKind, ValidationError,
 };
 use ow_plugin_host::{PluginCache, PluginDevice, decode_state, is_plugin_kind};
 
 use ow_ipc::TelemetryBank;
 
+use crate::automation::AutoPanNode;
+use crate::automation::{AutoParam, AutomationControls, ProjectAutomation, StripGainNode};
 use crate::clips::midi::{MidiClipPlayer, schedule, schedule_controllers};
 use crate::clips::{SourceCache, warp};
 use crate::device::{DeviceNode, LiveGate};
@@ -110,6 +119,9 @@ pub struct CompileContext {
     /// The master loudness meter of metered compiles, shared by every compile with this context
     /// (and its clones), so the measurement survives the plan swap of an edit.
     pub loudness: Arc<LoudnessState>,
+    /// The live values of touched controls (see [`crate::automation`]), shared by every compile
+    /// with this context. An offline render gets an empty table, so it plays the lanes alone.
+    pub automation: Arc<AutomationControls>,
 }
 
 impl CompileContext {
@@ -123,6 +135,7 @@ impl CompileContext {
             armed: ArmedTracks::default(),
             metronome: false,
             loudness: Arc::default(),
+            automation: Arc::default(),
         }
     }
 
@@ -154,6 +167,7 @@ impl CompileContext {
             armed: ArmedTracks::default(),
             metronome: false,
             loudness: Arc::default(),
+            automation: Arc::default(),
         }
     }
 }
@@ -413,6 +427,7 @@ fn compile_inner(
     };
 
     let mix = MixState::new(project);
+    let auto = ProjectAutomation::new(project, &timeline, sample_rate, Some(&ctx.automation));
     // Strips some device takes its key from: they need a pre-fader node to tap.
     let keys: BTreeSet<MixerRef> = project
         .devices
@@ -426,6 +441,7 @@ fn compile_inner(
         plugins: ctx.plugins.as_ref(),
         mix: &mix,
         keys: &keys,
+        auto: &auto,
     };
     let mut graph = Graph::new();
     let mut nodes = NodeMap::default();
@@ -532,11 +548,27 @@ fn compile_inner(
                 nth: *nth,
             };
             *nth += 1;
-            let node = add(
-                &mut graph,
-                key,
-                Box::new(GainNode::new(2, mix.send_gain(*target, send))),
-            );
+            let level = auto.strip(*target, StripParam::Send(send.target), send.level_db);
+            let mute = auto.strip(*target, StripParam::Mute, mute_value(strip));
+            let node: Box<dyn crate::Node> = if level.is_some() || mute.is_some() {
+                // The send follows the strip's mute and solo like the fader does; a static mute
+                // stays in the factor.
+                let audible = if mute.is_some() {
+                    mix.solo_cleared(*target)
+                } else {
+                    mix.audible(*target)
+                };
+                Box::new(StripGainNode::new(
+                    2,
+                    send.level_db,
+                    level,
+                    mute,
+                    if audible { 1.0 } else { 0.0 },
+                ))
+            } else {
+                Box::new(GainNode::new(2, mix.send_gain(*target, send)))
+            };
+            let node = add(&mut graph, key, node);
             let post = nodes_of.fader;
             let tap = if send.pre_fader {
                 nodes_of.pre.unwrap_or(post)
@@ -583,6 +615,8 @@ struct Shared<'a> {
     mix: &'a MixState<'a>,
     /// Strips that are some device's sidechain source.
     keys: &'a BTreeSet<MixerRef>,
+    /// The project's lanes and live slots.
+    auto: &'a ProjectAutomation<'a>,
 }
 
 /// What `build_strip` needs to compile a track's audio clips.
@@ -837,6 +871,53 @@ fn monitor_node(env: &ClipEnv<'_>, track: &Track) -> Option<(Box<dyn crate::Node
 
 type AddNode<'a> = dyn FnMut(&mut Graph, NodeKey, Box<dyn crate::Node>) -> NodeId + 'a;
 
+/// A strip's static mute as a lane value.
+fn mute_value(strip: &Strip) -> f64 {
+    if strip.settings.mute { 1.0 } else { 0.0 }
+}
+
+/// The automated parameters of `device`: for a built-in (`info`), each descriptor's parameter
+/// that has a playing lane or a live slot, within the descriptor's range; for a hosted plugin,
+/// the parameter ids its lanes and live slots name, unbounded (the plugin clamps).
+fn device_automation(
+    auto: &ProjectAutomation<'_>,
+    device: &Device,
+    info: Option<&'static DeviceInfo>,
+) -> Vec<(u32, AutoParam)> {
+    let target = |param: u32| ow_model::AutomationTarget::Device {
+        device: device.id,
+        param,
+    };
+    match info {
+        Some(info) => info
+            .params
+            .iter()
+            .filter_map(|descriptor| {
+                let value = device
+                    .params
+                    .get(&descriptor.id)
+                    .copied()
+                    .unwrap_or(descriptor.default);
+                auto.param(
+                    target(descriptor.id),
+                    (descriptor.min, descriptor.max),
+                    value,
+                )
+                .map(|param| (descriptor.id, param))
+            })
+            .collect(),
+        None => auto
+            .device_params(device.id)
+            .into_iter()
+            .filter_map(|id| {
+                let value = device.params.get(&id).copied().unwrap_or(0.0);
+                auto.param(target(id), (-1.0e12, 1.0e12), value)
+                    .map(|param| (id, param))
+            })
+            .collect(),
+    }
+}
+
 /// The device `device` of the model as an `ow-dsp` instance: every parameter at the value the
 /// model holds (clamped to the descriptor's range) or the default.
 fn make_device(
@@ -911,6 +992,7 @@ fn add_instrument(
     project: &Project,
     track: &Track,
     instrument: DeviceId,
+    auto: &ProjectAutomation<'_>,
 ) -> Option<NodeId> {
     let device = project.devices.get(&instrument).filter(|d| d.enabled)?;
     let events = || {
@@ -944,6 +1026,7 @@ fn add_instrument(
             hosted,
             MidiClipPlayer::new(events()).with_controllers(controllers()),
         )
+        .with_automation(device_automation(auto, device, None))
     } else {
         let info = ow_dsp::find(&device.kind).filter(|info| info.instrument)?;
         DeviceNode::instrument(
@@ -951,6 +1034,7 @@ fn add_instrument(
             make_device(info, device, env.sample_rate, env.max_block),
             MidiClipPlayer::new(events()).with_controllers(controllers()),
         )
+        .with_automation(device_automation(auto, device, Some(info)))
     }
     .with_live_input(gate);
     Some(add(graph, NodeKey::Device(instrument), Box::new(node)))
@@ -977,23 +1061,32 @@ fn add_insert(
     let node: Box<dyn crate::Node> = match enabled {
         Some(device) if is_plugin_kind(&device.kind) => {
             match hosted_device(plugins, device, false, sample_rate, max_block) {
-                Some(hosted) => Box::new(DeviceNode::hosted_effect(hosted)),
+                Some(hosted) => Box::new(
+                    DeviceNode::hosted_effect(hosted).with_automation(device_automation(
+                        shared.auto,
+                        device,
+                        None,
+                    )),
+                ),
                 None => Box::new(GainNode::new(2, 1.0)),
             }
         }
         Some(device) => match ow_dsp::find(&device.kind).filter(|info| !info.instrument) {
             Some(info) => {
                 let made = make_device(info, device, sample_rate, max_block);
+                let automation = device_automation(shared.auto, device, Some(info));
                 match device.sidechain.filter(|_| info.sidechain) {
                     Some(source) => {
                         let node = add(
                             graph,
                             NodeKey::Device(id),
-                            Box::new(DeviceNode::keyed_effect(info, made)),
+                            Box::new(
+                                DeviceNode::keyed_effect(info, made).with_automation(automation),
+                            ),
                         );
                         return (node, Some(source));
                     }
-                    None => Box::new(DeviceNode::effect(info, made)),
+                    None => Box::new(DeviceNode::effect(info, made).with_automation(automation)),
                 }
             }
             None => Box::new(GainNode::new(2, 1.0)),
@@ -1026,7 +1119,7 @@ fn build_strip(
         && let Some(env) = clips
     {
         if let Some(instrument) = track.instrument {
-            source = add_instrument(graph, add, env, project, track, instrument);
+            source = add_instrument(graph, add, env, project, track, instrument, shared.auto);
         } else {
             let own: Vec<&Clip> = project
                 .clips
@@ -1055,7 +1148,10 @@ fn build_strip(
 
     // The stage that follows the inserts: pan or balance, when it would change the signal.
     let pan = pan_gains(strip.settings.pan, mono_source, project.settings.pan_law);
-    let needs_pan = pan != [1.0, 1.0];
+    let pan_auto = shared
+        .auto
+        .strip(target, StripParam::Pan, strip.settings.pan);
+    let needs_pan = pan != [1.0, 1.0] || pan_auto.is_some();
     // Pre-fader sends and sidechain keys both tap the signal before the fader.
     let pre_taps = strip.sends.iter().any(|send| send.pre_fader) || keys.contains(&target);
 
@@ -1090,20 +1186,59 @@ fn build_strip(
     }
 
     if needs_pan && let Some(from) = previous {
-        let node = add(graph, NodeKey::Pan(target), Box::new(PanNode::new(pan)));
+        let stage: Box<dyn crate::Node> = match pan_auto {
+            Some(param) => Box::new(AutoPanNode::new(
+                param,
+                mono_source,
+                project.settings.pan_law,
+            )),
+            None => Box::new(PanNode::new(pan)),
+        };
+        let node = add(graph, NodeKey::Pan(target), stage);
         entry.get_or_insert(node);
         wire.push((from, node));
         previous = Some(node);
     }
 
     // The master's fader is a plain stereo gain too: its two outputs are the plan's output.
-    let mut fader_node = GainNode::new(2, mix.fader_gain(target));
-    if let Some(bank) = meters
-        && let Some(slot) = ow_ipc::meter_slot(project, target)
-    {
-        fader_node = fader_node.with_meter(Arc::clone(bank), slot);
-    }
-    let fader = add(graph, NodeKey::Fader(target), Box::new(fader_node));
+    let gain_auto = shared
+        .auto
+        .strip(target, StripParam::Gain, strip.settings.gain_db);
+    let mute_auto = shared
+        .auto
+        .strip(target, StripParam::Mute, mute_value(strip));
+    let meter = meters
+        .and_then(|bank| ow_ipc::meter_slot(project, target).map(|slot| (Arc::clone(bank), slot)));
+    let fader_node: Box<dyn crate::Node> = if gain_auto.is_some() || mute_auto.is_some() {
+        let audible = if mute_auto.is_some() {
+            mix.solo_cleared(target)
+        } else {
+            mix.audible(target)
+        };
+        let polarity = if strip.settings.invert_phase {
+            -1.0
+        } else {
+            1.0
+        };
+        let mut node = StripGainNode::new(
+            2,
+            strip.settings.gain_db,
+            gain_auto,
+            mute_auto,
+            if audible { polarity } else { 0.0 },
+        );
+        if let Some((bank, slot)) = meter {
+            node = node.with_meter(bank, slot);
+        }
+        Box::new(node)
+    } else {
+        let mut node = GainNode::new(2, mix.fader_gain(target));
+        if let Some((bank, slot)) = meter {
+            node = node.with_meter(bank, slot);
+        }
+        Box::new(node)
+    };
+    let fader = add(graph, NodeKey::Fader(target), fader_node);
     let entry = entry.unwrap_or(fader);
     if let Some(from) = previous {
         wire.push((from, fader));

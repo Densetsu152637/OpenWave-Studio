@@ -8,8 +8,8 @@
 
 use ow_model::ids::{BusId, ClipId, DeviceId, LaneId, MarkerId, MediaId, PatternId, TrackId};
 use ow_model::{
-    AutomationLane, Bus, Clip, Device, EditCommand, KeyInfo, Marker, MediaItem, Pattern, Project,
-    ProjectSettings, Strip, Track,
+    AutomationLane, Bus, Clip, Device, EditCommand, KeyInfo, Marker, MediaItem, MidiMapping,
+    Pattern, Project, ProjectSettings, Strip, Track,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -221,6 +221,11 @@ pub enum PatchOp {
     RemoveMarker {
         /// The marker.
         id: MarkerId,
+    },
+    /// Replaces the MIDI learn mappings.
+    SetMidiMappings {
+        /// Every mapping, in order.
+        mappings: Vec<MidiMapping>,
     },
 }
 

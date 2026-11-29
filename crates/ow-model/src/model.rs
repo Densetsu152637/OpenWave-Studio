@@ -12,6 +12,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::automation::{
+    AutomationLane, AutomationMode, AutomationPoint, AutomationTarget, CurveShape, MidiMapping,
+    StripParam,
+};
 use crate::ids::{BusId, ClipId, DeviceId, LaneId, MarkerId, MediaId, PatternId, TrackId};
 use crate::keyed;
 use crate::routing::PanLaw;
@@ -114,6 +118,10 @@ pub struct Strip {
     /// Insert effects in signal order. Each device appears in exactly one slot in the project.
     #[serde(default)]
     pub inserts: Vec<DeviceId>,
+    /// How the strip's automation lanes, and those of the devices in its slots, play and record
+    /// (format version 5; absent means [`AutomationMode::Read`]).
+    #[serde(default)]
+    pub automation: AutomationMode,
 }
 
 /// What a track carries.
@@ -524,68 +532,6 @@ where
     Ok(map.into_iter().map(|(key, value)| (key.0, value)).collect())
 }
 
-/// Which strip parameter an automation lane drives.
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StripParam {
-    /// Fader gain (dB).
-    Gain,
-    /// Pan.
-    Pan,
-}
-
-/// What an automation lane drives.
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum AutomationTarget {
-    /// A device parameter.
-    Device {
-        /// The device.
-        device: DeviceId,
-        /// Parameter id.
-        param: u32,
-    },
-    /// A strip parameter.
-    Strip {
-        /// The strip.
-        strip: MixerRef,
-        /// The parameter.
-        param: StripParam,
-    },
-}
-
-/// A breakpoint of an automation lane.
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct AutomationPoint {
-    /// Position in beats.
-    pub beat: f64,
-    /// Value in the target's units.
-    pub value: f64,
-    /// Curve toward the next point: `-1.0` to `1.0`, `0.0` linear.
-    pub curve: f64,
-}
-
-/// An automation lane: a breakpoint envelope over the timeline.
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AutomationLane {
-    /// Id.
-    pub id: LaneId,
-    /// What it drives.
-    pub target: AutomationTarget,
-    /// Breakpoints ordered by position.
-    pub points: Vec<AutomationPoint>,
-    /// Whether the lane is applied.
-    pub enabled: bool,
-}
-
 /// A named position on the timeline.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -730,6 +676,10 @@ pub struct Project {
     #[serde(default, with = "keyed")]
     #[cfg_attr(feature = "ts", ts(as = "Vec<Marker>"))]
     pub markers: BTreeMap<MarkerId, Marker>,
+    /// MIDI learn mappings, in the order they were made (format version 5). A control change
+    /// drives every mapping it matches.
+    #[serde(default)]
+    pub midi_mappings: Vec<MidiMapping>,
     /// Next id [`alloc_id`](Self::alloc_id) hands out; above every id in use.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub next_id: u64,
@@ -758,6 +708,7 @@ impl Project {
             devices: BTreeMap::new(),
             automation: BTreeMap::new(),
             markers: BTreeMap::new(),
+            midi_mappings: Vec::new(),
             next_id: 1,
         }
     }

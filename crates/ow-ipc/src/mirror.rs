@@ -100,6 +100,11 @@ pub fn diff(before: &Project, after: &Project) -> Vec<PatchOp> {
         |marker| PatchOp::UpsertMarker { marker },
         |id| PatchOp::RemoveMarker { id },
     );
+    if before.midi_mappings != after.midi_mappings {
+        ops.push(PatchOp::SetMidiMappings {
+            mappings: after.midi_mappings.clone(),
+        });
+    }
     if before.next_id != after.next_id {
         ops.push(PatchOp::SetNextId {
             next_id: after.next_id,
@@ -304,6 +309,7 @@ fn apply_op(project: &mut Project, op: &PatchOp) {
         PatchOp::RemoveLane { id } => {
             project.automation.remove(id);
         }
+        PatchOp::SetMidiMappings { mappings } => project.midi_mappings.clone_from(mappings),
         PatchOp::UpsertMarker { marker } => upsert_keyed(&mut project.markers, marker),
         PatchOp::RemoveMarker { id } => {
             project.markers.remove(id);

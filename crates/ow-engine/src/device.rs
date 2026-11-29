@@ -26,6 +26,14 @@
 //! forwards a live value (clamped to the descriptor's range) for callers that want to change one
 //! without a recompile.
 //!
+//! Automation. A node built [`with_automation`](DeviceNode::with_automation) renders its block
+//! in sub-blocks of at most [`DEVICE_GRAIN`] frames, also cut at every breakpoint of its lanes
+//! and at every jump of the position (a loop wrap), and before each sub-block sets every
+//! automated parameter to its lane's value (or the held live value) at the sub-block's first
+//! frame, clamped to the descriptor's range. Events are handed to the sub-block they fall in
+//! with their offsets rebased. The device sees nothing but `set_param` and shorter `process`
+//! calls, so `ow-dsp` stays free of engine and app types (see [`crate::automation`]).
+//!
 //! A hosted third-party plugin is a device too (`ow_plugin_host::PluginDevice`), so it runs in
 //! the same node, built with [`DeviceNode::hosted_instrument`] or [`DeviceNode::hosted_effect`].
 //! It has no static descriptor, and its live parameter edits do not pass through the node: they
@@ -37,6 +45,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ow_dsp::{Device, DeviceInfo, Event, EventKind};
 
+use crate::automation::{AutoParam, DEVICE_GRAIN};
 use crate::clips::midi::MidiClipPlayer;
 use crate::graph::{MidiMessage, Node, ProcessContext};
 
@@ -99,6 +108,10 @@ pub struct DeviceNode {
     live_deferred: [bool; 128],
     /// Deferred offs that were set in an earlier block and go out in this one.
     live_due: [bool; 128],
+    /// Automated parameters by parameter id.
+    automation: Vec<(u32, AutoParam)>,
+    /// The events of one sub-block, rebased.
+    sub_events: Vec<Event>,
 }
 
 impl DeviceNode {
@@ -156,6 +169,33 @@ impl DeviceNode {
             live_pedal: false,
             live_deferred: [false; 128],
             live_due: [false; 128],
+            automation: Vec::new(),
+            sub_events: Vec::new(),
+        }
+    }
+
+    /// Makes the node follow automation for these parameters (by parameter id).
+    pub fn with_automation(mut self, params: Vec<(u32, AutoParam)>) -> Self {
+        self.automation = params;
+        self
+    }
+
+    /// Runs the device over block frames `range` of the prepared buffers, with the block's
+    /// events (or, for a sub-block, the rebased ones in `sub_events`).
+    fn render(&mut self, range: std::ops::Range<usize>, keyed: bool, sub: bool) {
+        let events = if sub { &self.sub_events } else { &self.events };
+        let audio = &mut [
+            &mut self.left[range.clone()],
+            &mut self.right[range.clone()],
+        ];
+        if keyed {
+            self.device.process_sidechain(
+                audio,
+                &[&self.key_left[range.clone()], &self.key_right[range]],
+                events,
+            );
+        } else {
+            self.device.process(audio, events);
         }
     }
 
@@ -287,6 +327,9 @@ impl Node for DeviceNode {
         }
         self.events = Vec::with_capacity(MAX_EVENTS_PER_BLOCK);
         self.sort_scratch = Vec::with_capacity(self.events.capacity());
+        if !self.automation.is_empty() {
+            self.sub_events = Vec::with_capacity(MAX_EVENTS_PER_BLOCK + MAX_LIVE_EVENTS);
+        }
         self.live_events = Vec::with_capacity(MAX_LIVE_EVENTS);
         self.device.prepare(sample_rate as f32, max_block);
     }
@@ -397,7 +440,8 @@ impl Node for DeviceNode {
             self.left[..frames].fill(0.0);
             self.right[..frames].fill(0.0);
         }
-        if self.inputs == 4 {
+        let keyed = self.inputs == 4;
+        if keyed {
             for (dst, src) in self.key_left[..frames]
                 .iter_mut()
                 .zip(ctx.inputs.channel(2))
@@ -410,16 +454,40 @@ impl Node for DeviceNode {
             {
                 *dst = finite(src);
             }
-            self.device.process_sidechain(
-                &mut [&mut self.left[..frames], &mut self.right[..frames]],
-                &[&self.key_left[..frames], &self.key_right[..frames]],
-                &self.events,
-            );
+        }
+        if self.automation.is_empty() {
+            self.render(0..frames, keyed, false);
         } else {
-            self.device.process(
-                &mut [&mut self.left[..frames], &mut self.right[..frames]],
-                &self.events,
-            );
+            let mut start = 0;
+            let mut next_event = 0;
+            while start < frames {
+                let mut end = (start + DEVICE_GRAIN).min(frames);
+                for (id, param) in &mut self.automation {
+                    let (value, run) = param.value_for_sub_block(&ctx.timing, start, end - start);
+                    end = end.min(start + run);
+                    if let Some(value) = value {
+                        let value = match self.info.and_then(|info| info.param(*id)) {
+                            Some(descriptor) => descriptor.clamp(value),
+                            None => value,
+                        };
+                        self.device.set_param(*id, value);
+                    }
+                }
+                self.sub_events.clear();
+                while let Some(event) = self.events.get(next_event)
+                    && (event.offset as usize) < end
+                {
+                    if self.sub_events.len() < self.sub_events.capacity() {
+                        self.sub_events.push(Event {
+                            offset: (event.offset as usize).saturating_sub(start) as u32,
+                            kind: event.kind,
+                        });
+                    }
+                    next_event += 1;
+                }
+                self.render(start..end, keyed, true);
+                start = end;
+            }
         }
         ctx.outputs
             .channel_mut(0)
