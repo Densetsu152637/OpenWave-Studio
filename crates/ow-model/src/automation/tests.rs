@@ -187,6 +187,26 @@ fn automation_a_locate_ends_the_segment_without_drawing_across_the_jump() {
 }
 
 #[test]
+fn automation_values_from_a_lagging_clock_after_a_locate_land_at_the_new_position() {
+    let mut recorder = Recorder::new(AutomationMode::Latch, 0.0, None, None);
+    recorder.touch(2.0, 0.5);
+    recorder.locate(3.0, 10.0);
+    // The published position has not caught up: these stamps are still from before the jump.
+    recorder.move_to(3.05, 0.6);
+    recorder.move_to(3.1, 0.65);
+    recorder.move_to(10.2, 0.7);
+    let segments = recorder.finish(11.0);
+    assert_eq!(segments.len(), 2);
+    assert_eq!((segments[0].from, segments[0].to), (2.0, 3.0));
+    assert_eq!(segments[0].values, vec![(2.0, 0.5), (3.0, 0.5)]);
+    assert_eq!(segments[1].from, 10.0);
+    assert_eq!(
+        segments[1].values,
+        vec![(10.0, 0.65), (10.2, 0.7), (11.0, 0.7)]
+    );
+}
+
+#[test]
 fn automation_controller_bursts_coalesce_into_one_undo_step() {
     use crate::{EditCommand, Editor, Project};
     let mut editor = Editor::new(Project::new("p"));
@@ -207,6 +227,16 @@ fn automation_controller_bursts_coalesce_into_one_undo_step() {
     assert_eq!(editor.project().name, "p");
     editor.redo().unwrap();
     assert_eq!(editor.project().name, "c");
+    // A long burst stays one flat step: undo and redo it whole.
+    for i in 0..10_000 {
+        editor.apply_coalesced(set(&format!("n{i}")), 9).unwrap();
+    }
+    assert_eq!(editor.project().name, "n9999");
+    editor.undo().unwrap();
+    assert_eq!(editor.project().name, "c");
+    editor.redo().unwrap();
+    assert_eq!(editor.project().name, "n9999");
+    editor.undo().unwrap();
     // Inside a transaction it joins the transaction like any edit.
     editor.begin("t");
     editor.apply_coalesced(set("g"), 3).unwrap();

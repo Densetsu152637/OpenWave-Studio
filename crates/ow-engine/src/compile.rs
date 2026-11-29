@@ -902,6 +902,7 @@ fn device_automation(
                     target(descriptor.id),
                     (descriptor.min, descriptor.max),
                     value,
+                    matches!(descriptor.kind, ow_dsp::ParamKind::Choice(_)),
                 )
                 .map(|param| (descriptor.id, param))
             })
@@ -911,7 +912,7 @@ fn device_automation(
             .into_iter()
             .filter_map(|id| {
                 let value = device.params.get(&id).copied().unwrap_or(0.0);
-                auto.param(target(id), (-1.0e12, 1.0e12), value)
+                auto.param(target(id), (-1.0e12, 1.0e12), value, false)
                     .map(|param| (id, param))
             })
             .collect(),

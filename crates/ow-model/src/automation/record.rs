@@ -32,6 +32,10 @@ pub const TOUCH_RETURN_BEATS: f64 = 0.25;
 /// changes are joined by a straight line, like a hand moving a fader.
 pub const HOLD_GAP_BEATS: f64 = 0.25;
 
+/// After a reported locate, a value stamped farther than this from the landing beat came from a
+/// clock that had not caught up yet: it is placed at the landing beat instead.
+pub const LOCATE_CATCH_UP_BEATS: f64 = 0.5;
+
 /// How far before a change after a hold the held value is written, in beats.
 pub const HOLD_EDGE_BEATS: f64 = 1.0 / 128.0;
 
@@ -73,6 +77,8 @@ pub struct Recorder {
     last_value: Option<f64>,
     /// A touch is held.
     touching: bool,
+    /// The landing beat of a reported locate the stamps have not caught up with yet.
+    landing: Option<f64>,
 }
 
 impl Recorder {
@@ -93,6 +99,7 @@ impl Recorder {
             last_beat: start,
             last_value: initial,
             touching: false,
+            landing: None,
         };
         if mode == AutomationMode::Write
             && let Some(value) = initial
@@ -188,6 +195,20 @@ impl Recorder {
             }
         }
         self.last_beat = to;
+        self.landing = Some(to);
+    }
+
+    /// The beat a value stamped `beat` belongs to: until the stamps reach a reported locate's
+    /// landing, a stamp from before the jump is moved to the landing beat.
+    fn stamp(&mut self, beat: f64) -> f64 {
+        match self.landing {
+            Some(to) if (beat - to).abs() <= LOCATE_CATCH_UP_BEATS => {
+                self.landing = None;
+                beat
+            }
+            Some(to) => to,
+            None => beat,
+        }
     }
 
     /// The control was grabbed at `beat` with `value`.
@@ -195,6 +216,7 @@ impl Recorder {
         if !beat.is_finite() || !value.is_finite() || self.mode == AutomationMode::Read {
             return;
         }
+        let beat = self.stamp(beat);
         self.follow(beat);
         self.touching = true;
         if self.open.is_none() && self.mode.records() {
@@ -214,6 +236,7 @@ impl Recorder {
             self.touch(beat, value);
             return;
         }
+        let beat = self.stamp(beat);
         self.follow(beat);
         self.push(beat, value);
     }
@@ -223,6 +246,7 @@ impl Recorder {
         if !beat.is_finite() {
             return;
         }
+        let beat = self.stamp(beat);
         self.follow(beat);
         self.touching = false;
         if self.mode == AutomationMode::Touch {

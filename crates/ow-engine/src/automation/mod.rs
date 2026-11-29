@@ -365,12 +365,17 @@ struct Glide {
     done: usize,
     /// Its length in frames ([`TOUCH_RETURN_BEATS`] at the release position).
     len: usize,
+    /// A switch or choice: it holds `from` and steps at the end, as the recording does.
+    step: bool,
 }
 
 impl Glide {
     /// Blends `target` toward it at the glide's progress after `advance` more frames.
     fn blend(&self, target: f64, advance: usize) -> f64 {
         let t = ((self.done + advance) as f64 / self.len.max(1) as f64).min(1.0);
+        if self.step {
+            return if t >= 1.0 { target } else { self.from };
+        }
         self.from + (target - self.from) * t
     }
 }
@@ -388,6 +393,8 @@ pub struct AutoParam {
     live: Option<LiveValue>,
     static_value: f64,
     sample_rate: u32,
+    /// A switch or a choice: never interpolated by a glide.
+    toggle: bool,
     cursor: usize,
     /// The value applied at the end of the last block (or sub-block).
     last: Option<f64>,
@@ -410,11 +417,19 @@ impl AutoParam {
             live,
             static_value,
             sample_rate,
+            toggle: false,
             cursor: 0,
             last: None,
             was_held: false,
             glide: None,
         }
+    }
+
+    /// Marks the parameter as a switch or choice: a release returns to the lane with a step at
+    /// the end of the return instead of a ramp.
+    pub fn toggle(mut self, toggle: bool) -> Self {
+        self.toggle = toggle;
+        self
     }
 
     /// Whether anything can move the parameter (an envelope or a live slot).
@@ -457,6 +472,7 @@ impl AutoParam {
                     from,
                     done: 0,
                     len: self.glide_frames(timing),
+                    step: self.toggle,
                 });
             }
         }
@@ -633,6 +649,7 @@ impl<'a> ProjectAutomation<'a> {
         target: AutomationTarget,
         bounds: (f64, f64),
         static_value: f64,
+        toggle: bool,
     ) -> Option<AutoParam> {
         let mode = self.mode(target);
         let envelope = if mode.reads() {
@@ -652,7 +669,8 @@ impl<'a> ProjectAutomation<'a> {
             live,
             static_value.clamp(bounds.0, bounds.1),
             self.sample_rate,
-        );
+        )
+        .toggle(toggle);
         param.is_dynamic().then_some(param)
     }
 
@@ -667,6 +685,7 @@ impl<'a> ProjectAutomation<'a> {
             AutomationTarget::Strip { strip, param },
             param.bounds(),
             static_value,
+            param.is_toggle(),
         )
     }
 }
