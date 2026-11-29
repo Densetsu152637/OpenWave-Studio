@@ -296,7 +296,8 @@ impl AppBackend {
 
     /// What the measuring devices hear (tuner, spectrum analyzer, EQ analyzer).
     fn read_device_readout(&self, device: Option<u64>) -> ToolOutput {
-        let readouts = self.ipc().device_readouts(device);
+        // A device nobody looked at lately is switched on and read ~200 ms later.
+        let readouts = self.ipc().device_readouts_warm(device);
         let lines: Vec<String> = readouts
             .iter()
             .map(|readout| match (&readout.tuner, &readout.spectrum) {

@@ -181,6 +181,23 @@ impl IpcState {
             .collect()
     }
 
+    /// Like [`device_readouts`](Self::device_readouts) for a one-off reader (MCP): a device
+    /// nobody has read in the last second is switched on and read about 200 ms later, so the
+    /// answer holds current values. Blocks for that long when it has to.
+    pub fn device_readouts_warm(&self, device: Option<u64>) -> Vec<ow_ipc::DeviceReadout> {
+        let devices = match device {
+            Some(device) => vec![device],
+            None => self.readouts.devices(),
+        };
+        self.readouts
+            .read_warm(&devices, ow_engine::readout::WARM_UP)
+            .into_iter()
+            .map(|(device, read)| {
+                ow_ipc::readout::decode(device, read.kind, read.generation, read.values)
+            })
+            .collect()
+    }
+
     /// Runs `work` with the control locked: every command inside is ordered after the previous
     /// one with nothing from the UI in between (the MCP `edit` tool applies a list this way).
     pub fn with_control<R>(&self, work: impl FnOnce(&mut Control) -> R) -> R {

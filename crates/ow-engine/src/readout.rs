@@ -24,7 +24,17 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering, fence};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// Milliseconds since the first call (a process-wide epoch for request times).
+fn now_ms() -> u64 {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// How long [`ReadoutBank::read_warm`] lets an idle device analyse before it reads.
+pub const WARM_UP: Duration = Duration::from_millis(200);
 
 /// One device's published readout.
 #[derive(Debug)]
@@ -33,6 +43,10 @@ pub struct Readout {
     seq: AtomicU32,
     /// Bumped by every read: someone wants the readout.
     requests: AtomicU32,
+    /// When the last request was made, in milliseconds since a process-wide epoch; `u64::MAX`
+    /// for never.
+    /// Control threads only.
+    last_request_ms: std::sync::atomic::AtomicU64,
     words: Box<[AtomicU32]>,
 }
 
@@ -60,6 +74,7 @@ impl Readout {
             kind,
             seq: AtomicU32::new(0),
             requests: AtomicU32::new(0),
+            last_request_ms: std::sync::atomic::AtomicU64::new(u64::MAX),
             words: (0..len).map(|_| AtomicU32::new(0)).collect(),
         }
     }
@@ -95,6 +110,14 @@ impl Readout {
     /// read does). Wait-free.
     pub fn request(&self) {
         self.requests.fetch_add(1, Ordering::Relaxed);
+        self.last_request_ms.store(now_ms(), Ordering::Relaxed);
+    }
+
+    /// True when nobody requested the readout in the last [`WANTED_SECONDS`]: the device is not
+    /// analysing, so a read now returns stale or empty values.
+    pub fn idle(&self) -> bool {
+        let last = self.last_request_ms.load(Ordering::Relaxed);
+        last == u64::MAX || now_ms().saturating_sub(last) as f64 >= WANTED_SECONDS * 1000.0
     }
 
     /// The request counter (the node compares it with the value it saw last).
@@ -169,6 +192,35 @@ impl ReadoutBank {
         slot.read()
     }
 
+    /// Like [`read`](Self::read) for every device of `devices`, but a device whose readout
+    /// nobody requested in the last [`WANTED_SECONDS`] is asked first and read after `settle`
+    /// (one wait for all of them), so a one-off reader (an MCP call) gets current values instead
+    /// of what was there when analysis stopped. Blocks the calling (control) thread for `settle`
+    /// at most. Devices without a slot are left out.
+    pub fn read_warm(&self, devices: &[u64], settle: Duration) -> Vec<(u64, ReadoutValues)> {
+        let slots: Vec<(u64, Arc<Readout>)> = {
+            let map = self.lock();
+            devices
+                .iter()
+                .filter_map(|id| map.get(id).map(|slot| (*id, Arc::clone(slot))))
+                .collect()
+        };
+        let mut waited = false;
+        for (_, slot) in &slots {
+            if slot.idle() {
+                slot.request();
+                waited = true;
+            }
+        }
+        if waited {
+            std::thread::sleep(settle);
+        }
+        slots
+            .into_iter()
+            .filter_map(|(id, slot)| slot.read().map(|values| (id, values)))
+            .collect()
+    }
+
     /// The device ids that have a slot, ascending.
     pub fn devices(&self) -> Vec<u64> {
         self.lock().keys().copied().collect()
@@ -225,6 +277,11 @@ mod tests {
         assert!(!Arc::ptr_eq(&a, &b));
         a.publish(&[1.0]);
         assert_eq!(bank.read(7).unwrap().kind, "builtin.spectrum");
+        // A slot read just now is not idle; one never read is.
+        assert!(!b.idle());
+        assert!(Readout::new("test.meter", 1).idle());
+        let warm = bank.read_warm(&[7, 99], Duration::from_millis(1));
+        assert_eq!(warm.len(), 1);
         bank.retain(&[8].into_iter().collect());
         assert!(bank.read(7).is_none());
         assert!(bank.devices().is_empty());

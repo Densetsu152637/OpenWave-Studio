@@ -6,7 +6,8 @@
 //! ([`PARAM_RESOLUTION`]). The magnitudes are folded into [`BANDS`] bands spaced evenly in log
 //! frequency from 20 Hz to 20 kHz: a band at least one bin wide takes its loudest bin, and a band
 //! narrower than one bin reads the spectrum at its centre, interpolated with a parabola through
-//! the decibels of the three nearest bins (so a tone peaks in its own band). Levels are dB relative to full scale,
+//! the decibels of three bins centred on the louder of the two bins around the band centre (so
+//! a tone peaks in its own band). Levels are dB relative to full scale,
 //! scaled so a full-scale sine reads 0 dB in the band holding its frequency, and never below
 //! [`FLOOR_DB`]. A level rises at once and falls with the release time constant
 //! ([`PARAM_RELEASE`]), as a meter does.
@@ -230,12 +231,19 @@ impl Analyzer {
             (re[bin] * re[bin] + im[bin] * im[bin]).sqrt() * scale
         };
         let db_of = |bin: usize| 20.0 * magnitude(bin).max(1.0e-12).log10();
-        // The magnitude at a fractional bin: a parabola through the dB of the three nearest
-        // bins (a Hann main lobe is close to one), so it peaks at a tone's true frequency.
+        // The magnitude at a fractional bin: a parabola through the dB of three bins centred on
+        // the louder of the two bins either side of `position` (a Hann main lobe is close to a
+        // parabola there), so it peaks at a tone's true frequency.
         let interpolated = |position: f64| -> f64 {
-            let centre = position.round().clamp(1.0, nyquist_bin as f64 - 1.0) as usize;
+            let below = (position.floor().max(0.0) as usize).min(nyquist_bin - 1);
+            let louder = if db_of(below + 1) > db_of(below) {
+                below + 1
+            } else {
+                below
+            };
+            let centre = louder.clamp(1, nyquist_bin - 1);
             let (a, b, c) = (db_of(centre - 1), db_of(centre), db_of(centre + 1));
-            let x = position - centre as f64;
+            let x = (position - centre as f64).clamp(-1.0, 1.0);
             let db = b + 0.5 * x * (c - a) + 0.5 * x * x * (a - 2.0 * b + c);
             10.0_f64.powf(db.min(b.max(a).max(c) + 6.0) / 20.0)
         };

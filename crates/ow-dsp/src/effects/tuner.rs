@@ -11,11 +11,12 @@
 //! half window (about 60 times a second). A window quieter than [`GATE_DB`], or one without a
 //! clear dip, detects nothing.
 //!
-//! Above [`MAX_ANALYSIS_RATE`] the mono sum is first decimated by the smallest whole factor that
-//! brings it to that rate or below (the mean of each group of frames: 88.2 and 96 kHz by 2,
-//! 176.4 and 192 kHz by 4), so the window, the lags and the FFT (4096 points at 44.1 and 48 kHz)
-//! stay the same size at any rate and one analysis costs the same in a 64-frame block at
-//! 192 kHz as at 48 kHz. Each instance analyses at its own point of the hop, so several tuners do
+//! The mono sum is decimated by the largest whole factor that keeps the analysis rate at
+//! [`MIN_ANALYSIS_RATE`] or above (the mean of each group of frames): rates below 88.2 kHz are
+//! not decimated, 88.2 and 96 kHz are decimated by 2, 176.4 and 192 kHz by 4. The analysis
+//! therefore runs at 44.1 to 88.2 kHz whatever the host rate: the FFT is 4096 points at 44.1 and
+//! 48 kHz and at most 8192 (host rates from 65.5 to 88.2 kHz), so one analysis costs no more in
+//! a 64-frame block at 192 kHz than at 48 kHz. Each instance analyses at its own point of the hop, so several tuners do
 //! not compute in the same block, and while the host says nobody reads the readout
 //! ([`Device::set_analysis`]) nothing is analysed.
 //!
@@ -61,8 +62,9 @@ pub const MAX_HZ: f64 = 4_200.0;
 pub const THRESHOLD: f64 = 0.1;
 /// Windows quieter than this (RMS, dBFS) detect nothing.
 pub const GATE_DB: f64 = -60.0;
-/// The highest rate the analysis runs at; faster input is decimated.
-pub const MAX_ANALYSIS_RATE: f64 = 48_000.0;
+/// The lowest rate the analysis runs at: input is decimated only by factors that keep it at
+/// this rate or above.
+pub const MIN_ANALYSIS_RATE: f64 = 44_100.0;
 /// A dip that never goes below [`THRESHOLD`] still counts when it goes below this.
 const FALLBACK: f64 = 0.35;
 
@@ -314,7 +316,7 @@ impl Default for Tuner {
 impl Device for Tuner {
     fn prepare(&mut self, sample_rate: f32, _max_block: usize) {
         let host = sane_rate(sample_rate);
-        self.decimation = (host / MAX_ANALYSIS_RATE).ceil().max(1.0) as usize;
+        self.decimation = ((host / MIN_ANALYSIS_RATE).floor() as usize).clamp(1, 8);
         self.sample_rate = host / self.decimation as f64;
         let window = (self.sample_rate / MIN_HZ).ceil() as usize + 2;
         let len = 2 * window;

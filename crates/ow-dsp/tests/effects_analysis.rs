@@ -362,7 +362,7 @@ fn cents_between(a: f64, b: f64) -> f64 {
 
 #[test]
 fn effects_tuner_is_within_a_cent_on_sines_across_its_range() {
-    for rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+    for rate in [44_100.0, 48_000.0, 50_000.0, 88_200.0, 96_000.0, 192_000.0] {
         // E1 to C7, off-grid frequencies included.
         for hz in [
             41.2034, 55.0, 82.41, 110.0, 146.83, 220.0, 329.63, 440.0, 445.3, 523.25, 987.77,
