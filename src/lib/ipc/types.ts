@@ -58,6 +58,7 @@ export type { NormalizationReport } from "./generated/NormalizationReport";
 export type { NormalizeOptions } from "./generated/NormalizeOptions";
 export type { Note } from "./generated/Note";
 export type { Output } from "./generated/Output";
+export type { PanLaw } from "./generated/PanLaw";
 export type { Owned } from "./generated/Owned";
 export type { PatchOp } from "./generated/PatchOp";
 export type { ParamDescriptorDto } from "./generated/ParamDescriptorDto";

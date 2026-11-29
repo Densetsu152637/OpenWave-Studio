@@ -8,7 +8,8 @@
         "loop_range": null,
         "count_in_bars": 0,
         "punch_range": null,
-        "punch_enabled": false
+        "punch_enabled": false,
+        "pan_law": "constant_power_3db"
       },
       "tempo_map": [
         {
@@ -1264,7 +1265,8 @@
             "loop_range": null,
             "count_in_bars": 6,
             "punch_range": null,
-            "punch_enabled": false
+            "punch_enabled": false,
+            "pan_law": "constant_power_3db"
           }
         }
       ],
@@ -3089,7 +3091,8 @@
             "loop_range": null,
             "count_in_bars": 1,
             "punch_range": null,
-            "punch_enabled": false
+            "punch_enabled": false,
+            "pan_law": "constant_power_3db"
           }
         }
       ],
@@ -3151,7 +3154,8 @@
             "loop_range": null,
             "count_in_bars": 0,
             "punch_range": null,
-            "punch_enabled": false
+            "punch_enabled": false,
+            "pan_law": "constant_power_3db"
           }
         },
         {
@@ -4646,7 +4650,8 @@
             "loop_range": null,
             "count_in_bars": 13,
             "punch_range": null,
-            "punch_enabled": false
+            "punch_enabled": false,
+            "pan_law": "constant_power_3db"
           }
         }
       ],
@@ -7911,7 +7916,8 @@
           "loop_range": null,
           "count_in_bars": 0,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -7978,7 +7984,8 @@
           "loop_range": null,
           "count_in_bars": 0,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -8064,7 +8071,8 @@
           "loop_range": null,
           "count_in_bars": 0,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -8233,7 +8241,8 @@
           "loop_range": null,
           "count_in_bars": 0,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -8479,7 +8488,8 @@
           "loop_range": null,
           "count_in_bars": 0,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -8740,7 +8750,8 @@
           "loop_range": null,
           "count_in_bars": 6,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -9001,7 +9012,8 @@
           "loop_range": null,
           "count_in_bars": 6,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -9262,7 +9274,8 @@
           "loop_range": null,
           "count_in_bars": 6,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -9532,7 +9545,8 @@
           "loop_range": null,
           "count_in_bars": 6,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -9780,7 +9794,8 @@
           "loop_range": null,
           "count_in_bars": 6,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -10028,7 +10043,8 @@
           "loop_range": null,
           "count_in_bars": 6,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -10376,7 +10392,8 @@
           "loop_range": null,
           "count_in_bars": 6,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -10716,7 +10733,8 @@
           "loop_range": null,
           "count_in_bars": 6,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -11054,7 +11072,8 @@
           "loop_range": null,
           "count_in_bars": 0,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -11223,7 +11242,8 @@
           "loop_range": null,
           "count_in_bars": 0,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -11414,7 +11434,8 @@
           "loop_range": null,
           "count_in_bars": 0,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -11611,7 +11632,8 @@
           "loop_range": null,
           "count_in_bars": 0,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -11786,7 +11808,8 @@
           "loop_range": null,
           "count_in_bars": 0,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -11951,7 +11974,8 @@
           "loop_range": null,
           "count_in_bars": 0,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -12116,7 +12140,8 @@
           "loop_range": null,
           "count_in_bars": 13,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -12287,7 +12312,8 @@
           "loop_range": null,
           "count_in_bars": 13,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -12465,7 +12491,8 @@
           "loop_range": null,
           "count_in_bars": 13,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -12643,7 +12670,8 @@
           "loop_range": null,
           "count_in_bars": 13,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -12812,7 +12840,8 @@
           "loop_range": null,
           "count_in_bars": 13,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -12981,7 +13010,8 @@
           "loop_range": null,
           "count_in_bars": 13,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -13172,7 +13202,8 @@
           "loop_range": null,
           "count_in_bars": 13,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -13391,7 +13422,8 @@
           "loop_range": null,
           "count_in_bars": 13,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -13638,7 +13670,8 @@
           "loop_range": null,
           "count_in_bars": 13,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -13917,7 +13950,8 @@
           "loop_range": null,
           "count_in_bars": 13,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -14190,7 +14224,8 @@
           "loop_range": null,
           "count_in_bars": 13,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -14491,7 +14526,8 @@
           "loop_range": null,
           "count_in_bars": 13,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -14788,7 +14824,8 @@
           "loop_range": null,
           "count_in_bars": 13,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -15107,7 +15144,8 @@
           "loop_range": null,
           "count_in_bars": 13,
           "punch_range": null,
-          "punch_enabled": false
+          "punch_enabled": false,
+          "pan_law": "constant_power_3db"
         },
         "tempo_map": [
           {
@@ -15405,7 +15443,8 @@
         "loop_range": null,
         "count_in_bars": 13,
         "punch_range": null,
-        "punch_enabled": false
+        "punch_enabled": false,
+        "pan_law": "constant_power_3db"
       },
       "tempo_map": [
         {

@@ -340,7 +340,7 @@ fn undo_routing_cycles_are_refused() {
             }],
         },
     ] {
-        assert_eq!(ed.apply(command), Err(EditError::RoutingCycle));
+        assert!(matches!(ed.apply(command), Err(EditError::RoutingCycle(_))));
         assert!(ed.project().same_content(&before));
     }
 }

@@ -1235,7 +1235,7 @@
                 onVolume={(gain_db) => run(() => setTrackStrip(commandsApi, track, { gain_db }))}
                 onPan={(pan) => run(() => setTrackStrip(commandsApi, track, { pan }))}
                 onOutput={(output) => run(() => setTrackStrip(commandsApi, track, { output }))}
-                onDelete={() => run(() => removeTrack(commandsApi, track.id))}
+                onDelete={() => run(async () => project && (await removeTrack(commandsApi, project, track.id)))}
                 onColor={(color) => run(() => setTrackColor(commandsApi, track, color))}
                 canMoveUp={reorderTarget(trackIds, track.id, -1) !== null}
                 canMoveDown={reorderTarget(trackIds, track.id, 1) !== null}

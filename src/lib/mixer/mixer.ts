@@ -1,13 +1,16 @@
 import type { ArrangeApi } from "../arrange/edits";
-import { TRACK_COLORS, inTransaction, validName } from "../arrange/edits";
+import { TRACK_COLORS, inTransaction, unkeyCommands, validName } from "../arrange/edits";
 import type { MirrorProject } from "../stores/apply";
 import type {
   AuxSend,
   Bus,
+  Device,
   EditCommand,
   MixerRef,
   Output,
   Owned,
+  PanLaw,
+  ProjectSettings,
   Strip,
   StripSettings,
 } from "../ipc/types";
@@ -80,46 +83,15 @@ export function setStripCommand(
 // Routing
 // ---------------------------------------------------------------------------------------------
 
-/** The buses a strip feeds directly: its output bus, if any, and its send targets. */
-function feeds(strip: Strip): number[] {
-  const targets = strip.sends.map((s) => s.target);
-  if (strip.settings.output !== "master") targets.push(strip.settings.output.bus);
-  return targets;
-}
-
 /**
- * True when audio leaving bus `from` (through its output or sends, to any depth) reaches bus
- * `to`, or when they are the same bus.
+ * The buses `strip` could be routed or sent to without a cycle: every bus whose signal does not
+ * already reach the strip, following outputs, sends and sidechain keys (the same edges the model
+ * checks, see [`flowReaches`]). So a bus never feeds itself, and a track whose device is keyed
+ * from a bus is not offered that bus. The master has no destinations.
  */
-export function busReaches(
-  project: Pick<MirrorProject, "buses">,
-  from: number,
-  to: number,
-): boolean {
-  const seen = new Set<number>();
-  const stack = [from];
-  while (stack.length > 0) {
-    const id = stack.pop()!;
-    if (id === to) return true;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const bus = project.buses.find((b) => b.id === id);
-    if (bus) stack.push(...feeds(bus.strip));
-  }
-  return false;
-}
-
-/**
- * The buses `strip` could be routed or sent to without a cycle: every bus for a track, and for a
- * bus every other bus that does not (directly or not) feed it. The master has no destinations.
- */
-export function routeTargets(
-  project: Pick<MirrorProject, "buses">,
-  strip: MixerRef,
-): Bus[] {
+export function routeTargets(project: FlowProject, strip: MixerRef): Bus[] {
   if (strip === "master") return [];
-  if ("track" in strip) return [...project.buses];
-  return project.buses.filter((bus) => !busReaches(project, bus.id, strip.bus));
+  return project.buses.filter((bus) => !flowReaches(project, { bus: bus.id }, strip));
 }
 
 /** `SetStripSettings` routing a strip's output to the master or to a bus. */
@@ -221,15 +193,15 @@ export function busUsers(
 
 /**
  * Deletes a bus after rerouting what feeds it: every strip that outputs to it goes to the
- * master instead, and every send to it is removed, all inside one undo step. The bus's own
- * inserts go with it (the model removes what a bus owns).
+ * master instead, every send to it is removed and every device keyed from it loses its key, all
+ * inside one undo step. The bus's own inserts go with it (the model removes what a bus owns).
  */
 export async function removeBus(
   api: ArrangeApi,
-  project: Pick<MirrorProject, "tracks" | "buses">,
+  project: Pick<MirrorProject, "tracks" | "buses"> & { devices?: ReadonlyMap<number, Device> },
   id: number,
 ): Promise<void> {
-  const edits: EditCommand[] = [];
+  const edits: EditCommand[] = unkeyCommands(project.devices, { bus: id });
   const strips: [MixerRef, Strip][] = [
     ...project.tracks.map((t): [MixerRef, Strip] => [{ track: t.id }, t.strip]),
     ...project.buses.filter((b) => b.id !== id).map((b): [MixerRef, Strip] => [{ bus: b.id }, b.strip]),
@@ -291,3 +263,199 @@ export const withoutSend = (sends: readonly AuxSend[], index: number): AuxSend[]
  * the strip's own output is still allowed (a send alongside the output is legitimate).
  */
 export const sendTargets = routeTargets;
+
+// ---------------------------------------------------------------------------------------------
+// Mixer view (stage 19)
+// ---------------------------------------------------------------------------------------------
+
+/** The pan laws in menu order, with their labels (the law sets a centred mono source's level). */
+export const PAN_LAWS: readonly { law: PanLaw; label: string }[] = [
+  { law: "linear_0db", label: "0 dB (linear)" },
+  { law: "constant_power_3db", label: "-3 dB (constant power)" },
+  { law: "compromise_4_5db", label: "-4.5 dB" },
+  { law: "linear_6db", label: "-6 dB (linear)" },
+];
+
+/** `SetSettings` changing only the pan law; null when it is already that law. */
+export function setPanLawCommand(settings: ProjectSettings, law: PanLaw): EditCommand | null {
+  if (settings.pan_law === law) return null;
+  return { command: "set_settings", settings: { ...settings, pan_law: law } };
+}
+
+/** One column of the mixer view. */
+export interface MixerColumn {
+  ref: MixerRef;
+  /** Stable key for keyed lists: "t12", "b7" or "master". */
+  key: string;
+  name: string;
+  color: number;
+  kind: "track" | "bus" | "master";
+  strip: Strip;
+  /** For a bus: how many strips route their output into it (a bus with members is a group). */
+  members: number;
+}
+
+/** A stable string key of a strip reference. */
+export const refKey = (ref: MixerRef): string =>
+  ref === "master" ? "master" : "track" in ref ? `t${ref.track}` : `b${ref.bus}`;
+
+/** The mixer's columns: tracks in display order, then buses, then the master. */
+export function mixerColumns(
+  project: Pick<MirrorProject, "tracks" | "buses" | "master">,
+): MixerColumn[] {
+  const strips = [...project.tracks.map((t) => t.strip), ...project.buses.map((b) => b.strip)];
+  const routedInto = (id: number) =>
+    strips.filter((s) => s.settings.output !== "master" && s.settings.output.bus === id).length;
+  return [
+    ...project.tracks.map(
+      (t): MixerColumn => ({
+        ref: { track: t.id },
+        key: `t${t.id}`,
+        name: t.name,
+        color: t.color,
+        kind: "track",
+        strip: t.strip,
+        members: 0,
+      }),
+    ),
+    ...project.buses.map(
+      (b): MixerColumn => ({
+        ref: { bus: b.id },
+        key: `b${b.id}`,
+        name: b.name,
+        color: b.color,
+        kind: "bus",
+        strip: b.strip,
+        members: routedInto(b.id),
+      }),
+    ),
+    {
+      ref: "master",
+      key: "master",
+      name: "Master",
+      color: 0x808080,
+      kind: "master",
+      strip: project.master,
+      members: 0,
+    },
+  ];
+}
+
+/** What the routing questions read; without `devices` there are no sidechain edges. */
+type FlowProject = Pick<MirrorProject, "tracks" | "buses" | "master"> & {
+  readonly devices?: ReadonlyMap<number, Device>;
+};
+
+/**
+ * Where each strip's signal goes directly: its output, its sends and, for a sidechain source, the
+ * strip holding the keyed device. The same edges the model checks for cycles.
+ */
+function flowEdges(project: FlowProject): Map<string, string[]> {
+  const edges = new Map<string, string[]>();
+  const push = (from: string, to: string) => {
+    const list = edges.get(from) ?? [];
+    list.push(to);
+    edges.set(from, list);
+  };
+  type Entry = [MixerRef, Strip, number | null];
+  const strips: Entry[] = [
+    ...project.tracks.map((t): Entry => [{ track: t.id }, t.strip, t.instrument]),
+    ...project.buses.map((b): Entry => [{ bus: b.id }, b.strip, null]),
+    ["master", project.master, null],
+  ];
+  for (const [ref, strip, instrument] of strips) {
+    const at = refKey(ref);
+    if (ref !== "master") {
+      const output = strip.settings.output;
+      push(at, output === "master" ? "master" : `b${output.bus}`);
+      for (const send of strip.sends) push(at, `b${send.target}`);
+    }
+    const devices = instrument == null ? strip.inserts : [...strip.inserts, instrument];
+    for (const id of devices) {
+      const source = project.devices?.get(id)?.sidechain;
+      if (source != null) push(refKey(source), at);
+    }
+  }
+  return edges;
+}
+
+/** True when signal leaving `from` reaches `to` (or they are the same strip). */
+export function flowReaches(project: FlowProject, from: MixerRef, to: MixerRef): boolean {
+  const edges = flowEdges(project);
+  const target = refKey(to);
+  const seen = new Set<string>();
+  const stack = [refKey(from)];
+  while (stack.length > 0) {
+    const at = stack.pop()!;
+    if (at === target) return true;
+    if (seen.has(at)) continue;
+    seen.add(at);
+    stack.push(...(edges.get(at) ?? []));
+  }
+  return false;
+}
+
+/**
+ * The strips a device on `owner` may take its sidechain key from: every track and bus that the
+ * owner's signal does not reach (a key from downstream would feed back), never the owner itself
+ * or the master. The device's current source is ignored while testing, so it stays listed.
+ */
+export function sidechainSources(
+  project: FlowProject,
+  owner: MixerRef,
+  device: Pick<Device, "id">,
+): MixerColumn[] {
+  const devices = new Map(project.devices ?? []);
+  const current = devices.get(device.id);
+  if (current) devices.set(device.id, { ...current, sidechain: null });
+  const view = { ...project, devices };
+  return mixerColumns(project).filter(
+    (column) => column.kind !== "master" && !flowReaches(view, owner, column.ref),
+  );
+}
+
+/** `SetDeviceSidechain`: the key source, or null to disconnect. */
+export const setSidechainCommand = (
+  device: Pick<Device, "id">,
+  source: MixerRef | null,
+): EditCommand => ({
+  command: "set_device_sidechain",
+  device: device.id,
+  source,
+});
+
+/** A sidechain source as a `<select>` value ("" for none). */
+export const sourceValue = (source: MixerRef | null | undefined): string =>
+  source == null ? "" : refKey(source);
+
+/** The inverse of [`sourceValue`]: a track or bus, or null for "none" and anything else. */
+export function parseSource(value: string): MixerRef | null {
+  const match = /^([tb])(\d+)$/.exec(value);
+  if (!match) return null;
+  const id = Number(match[2]);
+  if (!Number.isSafeInteger(id)) return null;
+  return match[1] === "t" ? { track: id } : { bus: id };
+}
+
+/** A linear meter level in dBFS (-Infinity for silence). */
+export const levelDb = (linear: number): number =>
+  linear > 0 && Number.isFinite(linear) ? 20 * Math.log10(linear) : Number.NEGATIVE_INFINITY;
+
+/** The lowest level a meter shows, in dBFS. */
+export const METER_FLOOR_DB = -60;
+
+/** How full a meter bar is, 0 to 1, for a level in dB between the floor and 0 dB (above is 1). */
+export function meterFraction(db: number): number {
+  if (!(db > METER_FLOOR_DB)) return 0;
+  return Math.min(1, (db - METER_FLOOR_DB) / -METER_FLOOR_DB);
+}
+
+/** A loudness or level readout: one decimal and the unit, or "-inf" for silence. */
+export const readout = (value: number, unit: string): string =>
+  Number.isFinite(value) ? `${value.toFixed(1)} ${unit}` : `-inf ${unit}`;
+
+/** Peak hold that decays: the peak to show given the one held and a new frame's peak. */
+export function holdPeak(held: number, next: number, decay = 0.9): number {
+  const value = Number.isFinite(next) && next > 0 ? next : 0;
+  return Math.max(value, held * decay);
+}

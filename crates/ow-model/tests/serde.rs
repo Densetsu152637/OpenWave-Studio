@@ -5,7 +5,7 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::{make_command, ops, reference_project, reference_project_v3};
+use common::{make_command, ops, reference_project, reference_project_v3, reference_project_v4};
 use ow_model::migrate::{Migration, migrate_chain};
 use ow_model::*;
 use proptest::prelude::*;
@@ -74,29 +74,91 @@ fn serde_golden_v2_loads_through_migration() {
     );
 }
 
-/// `OW_UPDATE_GOLDEN=1 cargo test -p ow-model serde_golden_v3` rewrites the fixture. Never do
-/// that for a version that has shipped: the file is what old projects look like.
+/// The v3 file is what projects looked like before stage 19: it loads through the v3 to v4
+/// migration, which writes in the -3 dB constant-power pan law every earlier version used, and
+/// equals the v3 reference. Never rewrite it.
 #[test]
-fn serde_golden_v3_loads_and_rewrites_identically() {
-    if std::env::var_os("OW_UPDATE_GOLDEN").is_some() {
-        let path = golden_path(3);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, to_json(&reference_project_v3()).unwrap()).unwrap();
-    }
+fn serde_golden_v3_loads_through_migration() {
     let bytes = golden(3);
+    let doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(
+        doc["settings"].get("pan_law").is_none(),
+        "v3 has no pan law"
+    );
     let loaded = from_json(&bytes).expect("the committed v3 file loads");
     assert_eq!(loaded, reference_project_v3());
+    assert_eq!(loaded.settings.pan_law, PanLaw::ConstantPower3Db);
+    // The step itself writes the law, and clears the drum bus compressor's key from the master
+    // (which the bus feeds: a loop once sidechains are connected).
+    let mut migrated = doc.clone();
+    let keyed = |doc: &Value| {
+        doc["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["sidechain"] == json!("master"))
+            .count()
+    };
+    assert_eq!(keyed(&migrated), 1);
+    migrate_chain(&mut migrated, 3, 4, 1, migrate::CHAIN).unwrap();
+    assert_eq!(migrated["settings"]["pan_law"], json!("constant_power_3db"));
+    assert_eq!(migrated["format_version"], json!(4));
+    assert_eq!(keyed(&migrated), 0);
+    // A valid v3 key (the drum bus compressor keyed from the vocal track, no loop) is cleared
+    // too: it was never connected before version 4, so clearing it keeps the sound.
+    let mut valid = doc.clone();
+    let vocals = valid["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == json!("Vocals"))
+        .unwrap()["id"]
+        .clone();
+    for device in valid["devices"].as_array_mut().unwrap() {
+        if device["sidechain"] == json!("master") {
+            device["sidechain"] = json!({ "track": vocals });
+        }
+    }
+    let loaded_valid = from_json(valid.to_string().as_bytes()).expect("loads");
+    assert!(loaded_valid.devices.values().all(|d| d.sidechain.is_none()));
+    assert_eq!(loaded_valid, reference_project_v3());
+    // Saving it writes the current version, and loads back equal.
+    let saved = to_json(&loaded).unwrap();
+    assert_eq!(from_json(&saved).unwrap(), loaded);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&saved).unwrap()["format_version"],
+        json!(FORMAT_VERSION)
+    );
+}
+
+/// `OW_UPDATE_GOLDEN=1 cargo test -p ow-model serde_golden_v4` rewrites the fixture. Never do
+/// that for a version that has shipped: the file is what old projects look like.
+#[test]
+fn serde_golden_v4_loads_and_rewrites_identically() {
+    if std::env::var_os("OW_UPDATE_GOLDEN").is_some() {
+        let path = golden_path(4);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, to_json(&reference_project_v4()).unwrap()).unwrap();
+    }
+    let bytes = golden(4);
+    let loaded = from_json(&bytes).expect("the committed v4 file loads");
+    assert_eq!(loaded, reference_project_v4());
+    assert_eq!(loaded.settings.pan_law, PanLaw::Compromise4_5Db);
     assert_eq!(to_json(&loaded).unwrap(), bytes);
     // A file the next version wrote is refused, not read with fields dropped.
     let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
-    doc["format_version"] = json!(4);
+    doc["format_version"] = json!(5);
     assert!(matches!(
         from_json(doc.to_string().as_bytes()),
         Err(FormatError::TooNew {
-            found: 4,
-            supported: 3
+            found: 5,
+            supported: 4
         })
     ));
+    // An unknown pan law is refused.
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    doc["settings"]["pan_law"] = json!("minus_twelve");
+    assert!(from_json(doc.to_string().as_bytes()).is_err());
 }
 
 /// Warp settings and detected analysis are validated like every other field.

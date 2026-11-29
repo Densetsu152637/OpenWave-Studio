@@ -3,7 +3,7 @@ import type { IpcTransport } from "../ipc/transport";
 import { TelemetryStore } from "./telemetry";
 
 function frame(counter: number, slots: number[]): ArrayBuffer {
-  const words = [1, counter, 0, 480, 0.25, 0, 0, 0, slots.length];
+  const words = [2, counter, 0, 480, 0.25, 0, 0, 0, slots.length, -14, -15, -16];
   for (const slot of slots) words.push(slot, 0.5, 0.5, 0.1, 0.1);
   const bytes = new ArrayBuffer(words.length * 4);
   const view = new DataView(bytes);

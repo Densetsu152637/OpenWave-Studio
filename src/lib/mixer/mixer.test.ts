@@ -4,7 +4,6 @@ import { addStripInsertCommand, stripChainOf } from "../devices/chain";
 import type { Bus, Device, DeviceDescriptor, EditCommand, Strip, StripSettings, Track } from "../ipc/types";
 import {
   addBus,
-  busReaches,
   busUsers,
   changeSend,
   dbLabel,
@@ -24,7 +23,21 @@ import {
   stripOf,
   withSend,
   withoutSend,
+  PAN_LAWS,
+  flowReaches,
+  holdPeak,
+  levelDb,
+  meterFraction,
+  mixerColumns,
+  parseSource,
+  readout,
+  refKey,
+  setPanLawCommand,
+  setSidechainCommand,
+  sidechainSources,
+  sourceValue,
 } from "./mixer";
+import type { MixerRef, ProjectSettings } from "../ipc/types";
 
 const settings = (change: Partial<StripSettings> = {}): StripSettings => ({
   gain_db: 0,
@@ -147,13 +160,13 @@ describe("routing", () => {
   const project = mixer(buses);
 
   it("follows outputs and sends to any depth", () => {
-    expect(busReaches(project, 10, 11)).toBe(true);
-    expect(busReaches(project, 10, 12)).toBe(true);
-    expect(busReaches(project, 11, 10)).toBe(false);
-    expect(busReaches(project, 10, 10)).toBe(true);
+    expect(flowReaches(project, { bus: 10 }, { bus: 11 })).toBe(true);
+    expect(flowReaches(project, { bus: 10 }, { bus: 12 })).toBe(true);
+    expect(flowReaches(project, { bus: 11 }, { bus: 10 })).toBe(false);
+    expect(flowReaches(project, { bus: 10 }, { bus: 10 })).toBe(true);
     // A cycle already in the data does not loop forever.
     const loop = mixer([bus(1, strip({ output: { bus: 2 } })), bus(2, strip({ output: { bus: 1 } }))]);
-    expect(busReaches(loop, 1, 3)).toBe(false);
+    expect(flowReaches(loop, { bus: 1 }, { bus: 3 })).toBe(false);
   });
 
   it("offers every bus to a track and only cycle-free ones to a bus", () => {
@@ -164,6 +177,32 @@ describe("routing", () => {
     expect(routeTargets(project, { bus: 11 }).map((b) => b.id)).toEqual([12]);
     expect(routeTargets(project, { bus: 12 }).map((b) => b.id)).toEqual([11]);
     expect(routeTargets(project, "master")).toEqual([]);
+  });
+
+  it("never offers a target that a sidechain key would turn into a loop", () => {
+    // A compressor on track 1 keyed from bus 11: bus 11 already feeds track 1.
+    const keyed = {
+      ...mixer([bus(10), bus(11)], [track(1, strip({}, [], [50])), track(2)]),
+      devices: new Map([
+        [
+          50,
+          {
+            id: 50,
+            kind: "builtin.compressor",
+            name: "Compressor",
+            enabled: true,
+            params: {},
+            state: [],
+            sidechain: { bus: 11 },
+          } satisfies Device,
+        ],
+      ]),
+    };
+    expect(routeTargets(keyed, { track: 1 }).map((b) => b.id)).toEqual([10]);
+    expect(routeTargets(keyed, { track: 2 }).map((b) => b.id)).toEqual([10, 11]);
+    // Bus 10 may not go to 11 once track 1 routes into 10 (11 -> track 1 -> 10 -> 11).
+    const routed = { ...keyed, tracks: [track(1, strip({ output: { bus: 10 } }, [], [50])), track(2)] };
+    expect(routeTargets(routed, { bus: 10 }).map((b) => b.id)).toEqual([]);
   });
 
   it("converts an output to a select value and back", () => {
@@ -234,6 +273,33 @@ describe("buses", () => {
       setOutputCommand({ track: 1 }, settings({ output: { bus: 10 }, gain_db: -4 }), "master"),
       setOutputCommand({ bus: 11 }, settings({ output: { bus: 10 } }), "master"),
       setSendsCommand({ bus: 12 }, [newSend(11)]),
+      { command: "remove_bus", id: 10 },
+    ]);
+  });
+
+  it("disconnects devices keyed from the bus in the same undo step", async () => {
+    const project = {
+      ...mixer([bus(10), bus(11, strip({}, [], [60]))]),
+      devices: new Map<number, Device>([
+        [
+          60,
+          {
+            id: 60,
+            kind: "builtin.compressor",
+            name: "Compressor",
+            enabled: true,
+            params: {},
+            state: [],
+            sidechain: { bus: 10 },
+          },
+        ],
+      ]),
+    };
+    const { api, log, edits } = recorder();
+    await removeBus(api, project, 10);
+    expect(log[0]).toBe("begin:Delete bus");
+    expect(edits).toEqual([
+      { command: "set_device_sidechain", device: 60, source: null },
       { command: "remove_bus", id: 10 },
     ]);
   });
@@ -316,5 +382,111 @@ describe("master and bus effects", () => {
     expect(addStripInsertCommand({ bus: 10 }, strip(), limiter, 9)).toMatchObject({
       slot: { strip: { bus: 10 }, index: 0 },
     });
+  });
+});
+
+describe("mixer view", () => {
+  const keyDevice = (id: number, sidechain: MixerRef | null = null): Device => ({
+    id,
+    kind: "builtin.compressor",
+    name: "Compressor",
+    enabled: true,
+    params: {},
+    state: [],
+    sidechain,
+  });
+  /** Tracks 1 (to group 10) and 2 (to master); bus 10 to master, bus 11 to bus 10. */
+  const project = (devices: Device[] = []) => ({
+    tracks: [track(1, strip({ output: { bus: 10 } }, [], [50])), track(2)],
+    buses: [bus(10), bus(11, strip({ output: { bus: 10 } }))],
+    master: strip(),
+    devices: new Map(devices.map((d) => [d.id, d])),
+  });
+
+  it("lists tracks, then buses with their member count, then the master", () => {
+    const columns = mixerColumns(project());
+    expect(columns.map((c) => c.key)).toEqual(["t1", "t2", "b10", "b11", "master"]);
+    expect(columns.map((c) => c.kind)).toEqual(["track", "track", "bus", "bus", "master"]);
+    expect(columns.find((c) => c.key === "b10")?.members).toBe(2);
+    expect(columns.find((c) => c.key === "b11")?.members).toBe(0);
+    expect(refKey({ track: 3 })).toBe("t3");
+    expect(refKey("master")).toBe("master");
+  });
+
+  it("offers every pan law and changes only the law", () => {
+    expect(PAN_LAWS.map((p) => p.law)).toEqual([
+      "linear_0db",
+      "constant_power_3db",
+      "compromise_4_5db",
+      "linear_6db",
+    ]);
+    const settings: ProjectSettings = {
+      sample_rate: 48000,
+      loop_range: null,
+      count_in_bars: 2,
+      punch_range: null,
+      punch_enabled: false,
+      pan_law: "constant_power_3db",
+    };
+    expect(setPanLawCommand(settings, "constant_power_3db")).toBeNull();
+    expect(setPanLawCommand(settings, "linear_6db")).toEqual({
+      command: "set_settings",
+      settings: { ...settings, pan_law: "linear_6db" },
+    });
+  });
+
+  it("follows outputs, sends and sidechain edges", () => {
+    const p = project();
+    expect(flowReaches(p, { track: 1 }, { bus: 10 })).toBe(true);
+    expect(flowReaches(p, { bus: 11 }, "master")).toBe(true);
+    expect(flowReaches(p, { bus: 10 }, { bus: 11 })).toBe(false);
+    // Track 1's compressor keyed from bus 11: bus 11 now reaches track 1.
+    const keyed = project([keyDevice(50, { bus: 11 })]);
+    expect(flowReaches(keyed, { bus: 11 }, { track: 1 })).toBe(true);
+  });
+
+  it("offers only sidechain sources that cannot feed back", () => {
+    // A compressor on track 1, which feeds bus 10: bus 10 and the master are downstream.
+    const p = project([keyDevice(50)]);
+    const offered = sidechainSources(p, { track: 1 }, { id: 50 }).map((c) => c.key);
+    expect(offered).toEqual(["t2", "b11"]);
+    // A device on bus 10: its members (track 1, bus 11) and track 2 can key it; itself cannot.
+    const onBus = sidechainSources(p, { bus: 10 }, { id: 99 }).map((c) => c.key);
+    expect(onBus).toEqual(["t1", "t2", "b11"]);
+    // The device's current key does not hide itself.
+    const keyed = project([keyDevice(50, { track: 2 })]);
+    expect(sidechainSources(keyed, { track: 1 }, { id: 50 }).map((c) => c.key)).toContain("t2");
+  });
+
+  it("builds sidechain edits and select values", () => {
+    expect(setSidechainCommand({ id: 5 }, { bus: 3 })).toEqual({
+      command: "set_device_sidechain",
+      device: 5,
+      source: { bus: 3 },
+    });
+    expect(setSidechainCommand({ id: 5 }, null)).toMatchObject({ source: null });
+    expect(sourceValue(null)).toBe("");
+    expect(sourceValue({ track: 4 })).toBe("t4");
+    expect(parseSource("t4")).toEqual({ track: 4 });
+    expect(parseSource("b12")).toEqual({ bus: 12 });
+    expect(parseSource("")).toBeNull();
+    expect(parseSource("master")).toBeNull();
+    expect(parseSource("t1e9x")).toBeNull();
+  });
+
+  it("scales meters and readouts", () => {
+    expect(levelDb(1)).toBe(0);
+    expect(levelDb(0.5)).toBeCloseTo(-6.0206, 3);
+    expect(levelDb(0)).toBe(Number.NEGATIVE_INFINITY);
+    expect(meterFraction(0)).toBe(1);
+    expect(meterFraction(6)).toBe(1);
+    expect(meterFraction(-30)).toBeCloseTo(0.5);
+    expect(meterFraction(-90)).toBe(0);
+    expect(meterFraction(Number.NEGATIVE_INFINITY)).toBe(0);
+    expect(readout(-14.04, "LUFS")).toBe("-14.0 LUFS");
+    expect(readout(Number.NEGATIVE_INFINITY, "LUFS")).toBe("-inf LUFS");
+    expect(holdPeak(0.5, 0.8)).toBe(0.8);
+    expect(holdPeak(0.5, 0.1)).toBeCloseTo(0.45);
+    expect(holdPeak(0.5, Number.NaN)).toBeCloseTo(0.45);
   });
 });

@@ -7,7 +7,8 @@
 //! # Realtime contract
 //!
 //! [`Device::process`], [`Device::process_sidechain`], [`Device::set_param`],
-//! [`Device::reset`] and [`Device::swap_program`] run on the audio thread: they must not allocate, lock, block or perform I/O.
+//! [`Device::reset`] and [`Device::swap_program`] run on the audio thread: they must not
+//! allocate, lock, block or perform I/O.
 //! Everything is preallocated in [`DeviceInfo::create`] or [`Device::prepare`], both called on a
 //! control thread, as are [`Device::save_state`] and [`Device::load_state`].
 //!

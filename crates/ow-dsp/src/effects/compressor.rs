@@ -5,8 +5,12 @@
 //! above the threshold the output rises `1/ratio` decibels per input decibel. The reduction is
 //! smoothed in the decibel domain by a one-pole filter that uses the attack time while the
 //! reduction deepens and the release time while it recovers, then the makeup gain is added and
-//! both channels are scaled by the same factor. There is no sidechain input and no lookahead, so
-//! the device adds no latency.
+//! both channels are scaled by the same factor. There is no lookahead, so the device adds no
+//! latency.
+//!
+//! Sidechain: the compressor takes a key input ([`INFO`] is built `with_sidechain`). When the host
+//! connects one ([`Device::process_sidechain`]) the detector follows the key instead of the
+//! compressed signal (ducking a bass from the kick); without one it follows its own input.
 
 use crate::device::{Device, DeviceInfo, Event, ParamDescriptor, Unit};
 
@@ -42,7 +46,8 @@ const PARAMS: &[ParamDescriptor] = &[
 /// Static description and constructor of the compressor.
 pub const INFO: DeviceInfo = DeviceInfo::new(KIND, "Compressor", false, PARAMS, || {
     Box::new(Compressor::new())
-});
+})
+.with_sidechain();
 
 /// Levels below this magnitude (-180 dB) are treated as silence by the detector.
 const FLOOR: f32 = 1.0e-9;
@@ -87,6 +92,38 @@ impl Compressor {
         self.attack_coef = coef(self.attack);
         self.release_coef = coef(self.release);
     }
+
+    /// Compresses `audio` in place; the detector reads `key` when given (same length), else the
+    /// audio itself.
+    fn run(&mut self, audio: &mut [&mut [f32]; 2], key: Option<&[&[f32]; 2]>) {
+        let [left, right] = audio;
+        let slope = 1.0 - 1.0 / self.ratio;
+        for (index, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+            let (kl, kr) = match key {
+                Some([key_left, key_right]) => (
+                    key_left.get(index).copied().unwrap_or(0.0),
+                    key_right.get(index).copied().unwrap_or(0.0),
+                ),
+                None => (*l, *r),
+            };
+            let level = kl.abs().max(kr.abs()).max(FLOOR);
+            let level_db = 20.0 * f64::from(level).log10();
+            let over = level_db - self.threshold;
+            let target = if over > 0.0 { -over * slope } else { 0.0 };
+            let coef = if target < self.reduction {
+                self.attack_coef
+            } else {
+                self.release_coef
+            };
+            self.reduction = target + coef * (self.reduction - target);
+            if self.reduction > -1.0e-9 {
+                self.reduction = 0.0;
+            }
+            let gain = ((self.reduction + self.makeup) * DB_TO_LN).exp() as f32;
+            *l *= gain;
+            *r *= gain;
+        }
+    }
 }
 
 impl Default for Compressor {
@@ -127,25 +164,15 @@ impl Device for Compressor {
     }
 
     fn process(&mut self, audio: &mut [&mut [f32]; 2], _events: &[Event]) {
-        let [left, right] = audio;
-        let slope = 1.0 - 1.0 / self.ratio;
-        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-            let level = l.abs().max(r.abs()).max(FLOOR);
-            let level_db = 20.0 * f64::from(level).log10();
-            let over = level_db - self.threshold;
-            let target = if over > 0.0 { -over * slope } else { 0.0 };
-            let coef = if target < self.reduction {
-                self.attack_coef
-            } else {
-                self.release_coef
-            };
-            self.reduction = target + coef * (self.reduction - target);
-            if self.reduction > -1.0e-9 {
-                self.reduction = 0.0;
-            }
-            let gain = ((self.reduction + self.makeup) * DB_TO_LN).exp() as f32;
-            *l *= gain;
-            *r *= gain;
-        }
+        self.run(audio, None);
+    }
+
+    fn process_sidechain(
+        &mut self,
+        audio: &mut [&mut [f32]; 2],
+        sidechain: &[&[f32]; 2],
+        _events: &[Event],
+    ) {
+        self.run(audio, Some(sidechain));
     }
 }

@@ -6,12 +6,12 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use crate::ids::DeviceId;
 use crate::model::{
     AutomationLane, AutomationTarget, AuxSend, Bus, Clip, ClipContent, Device, InputChannels,
-    Marker, MediaItem, MixerRef, Note, Output, Pattern, Project, ProjectSettings, Strip, Track,
-    TrackKind, Warp, WarpMarker,
+    Marker, MediaItem, Note, Output, Pattern, Project, ProjectSettings, Strip, Track, TrackKind,
+    Warp, WarpMarker,
 };
+use crate::routing;
 
 /// Longest name, in characters.
 pub const MAX_NAME_CHARS: usize = 256;
@@ -318,8 +318,8 @@ impl Project {
             check_marker(marker).map_err(|e| prefix(&format!("markers[{}]", marker.id.0), e))?;
         }
         self.check_device_ownership()?;
-        if !self.routing_is_acyclic() {
-            return bad("routing", "buses route into each other in a cycle");
+        if let Some(cycle) = self.routing_cycle() {
+            return bad("routing", format!("signal flows in a loop: {cycle}"));
         }
         Ok(())
     }
@@ -593,76 +593,10 @@ impl Project {
         Ok(())
     }
 
-    /// True when signal flow never returns to a strip: following outputs, sends and sidechain
-    /// sources (a source feeds the strip holding the device) finds no cycle. Iterative, so a long
-    /// chain in a hostile file cannot overflow the stack.
-    pub(crate) fn routing_is_acyclic(&self) -> bool {
-        let mut edges: HashMap<MixerRef, Vec<MixerRef>> = HashMap::new();
-        let mut nodes: Vec<MixerRef> = vec![MixerRef::Master];
-        let mut add_strip = |at: MixerRef, strip: &Strip, instrument: Option<DeviceId>| {
-            nodes.push(at);
-            let targets = edges.entry(at).or_default();
-            if let Output::Bus(target) = strip.settings.output {
-                targets.push(MixerRef::Bus(target));
-            }
-            targets.extend(strip.sends.iter().map(|s| MixerRef::Bus(s.target)));
-            let devices = strip.inserts.iter().copied().chain(instrument);
-            let mut sources = Vec::new();
-            for device in devices {
-                if let Some(source) = self.devices.get(&device).and_then(|d| d.sidechain) {
-                    sources.push(source);
-                }
-            }
-            sources
-        };
-        let mut sidechains: Vec<(MixerRef, MixerRef)> = Vec::new();
-        for track in &self.tracks {
-            let at = MixerRef::Track(track.id);
-            for source in add_strip(at, &track.strip, track.instrument) {
-                sidechains.push((source, at));
-            }
-        }
-        for bus in &self.buses {
-            let at = MixerRef::Bus(bus.id);
-            for source in add_strip(at, &bus.strip, None) {
-                sidechains.push((source, at));
-            }
-        }
-        for source in add_strip(MixerRef::Master, &self.master, None) {
-            sidechains.push((source, MixerRef::Master));
-        }
-        for (source, owner) in sidechains {
-            edges.entry(source).or_default().push(owner);
-        }
-        // 0 = unvisited, 1 = on the current path, 2 = done.
-        let mut state: HashMap<MixerRef, u8> = HashMap::new();
-        for start in nodes {
-            if state.get(&start).copied().unwrap_or(0) != 0 {
-                continue;
-            }
-            let mut stack = vec![(start, 0_usize)];
-            state.insert(start, 1);
-            while let Some((node, next)) = stack.last().copied() {
-                let targets = edges.get(&node).map(Vec::as_slice).unwrap_or(&[]);
-                if let Some(&target) = targets.get(next) {
-                    if let Some(top) = stack.last_mut() {
-                        top.1 += 1;
-                    }
-                    match state.get(&target).copied().unwrap_or(0) {
-                        1 => return false,
-                        0 => {
-                            state.insert(target, 1);
-                            stack.push((target, 0));
-                        }
-                        _ => {}
-                    }
-                } else {
-                    state.insert(node, 2);
-                    stack.pop();
-                }
-            }
-        }
-        true
+    /// The loop in the signal flow, named for an error message, if there is one (see
+    /// [`routing::find_cycle`]).
+    pub(crate) fn routing_cycle(&self) -> Option<String> {
+        routing::find_cycle(self).map(|cycle| routing::describe_cycle(self, &cycle))
     }
 }
 
