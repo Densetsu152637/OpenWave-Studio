@@ -2,6 +2,8 @@
   import { formatParam, panelGroups, positionToValue } from "./params";
   import type { PanelControl } from "./params";
   import type { Device, DeviceDescriptor, ParamDescriptorDto } from "../ipc/types";
+  import SamplerPanel from "./sampler/SamplerPanel.svelte";
+  import { SAMPLER_KIND } from "./sampler/state";
 
   /**
    * The generic panel of one device: a slider per continuous parameter and a selector per choice
@@ -9,18 +11,21 @@
    * name sections gets one collapsible section each (the first three open). It edits nothing
    * itself; `onParam` is called with the new value (once, when a slider is released). A plugin
    * whose editor this platform can show also gets an "Open editor" button, which calls
-   * `onEditor`.
+   * `onEditor`. A sampler also gets its program controls (`SamplerPanel`); `missingMedia` (the
+   * project's missing media ids) marks the samples whose files are gone.
    */
   let {
     device,
     descriptor,
     onParam,
     onEditor,
+    missingMedia,
   }: {
     device: Device;
     descriptor: DeviceDescriptor;
     onParam: (param: ParamDescriptorDto, value: number) => void;
     onEditor?: () => void;
+    missingMedia?: ReadonlySet<number>;
   } = $props();
 
   /** The slider being dragged and the value it shows meanwhile. */
@@ -92,6 +97,9 @@
   <h3>{device.name}</h3>
   {#if descriptor.editor && onEditor}
     <button type="button" class="editor" onclick={() => onEditor()}>Open editor</button>
+  {/if}
+  {#if device.kind === SAMPLER_KIND}
+    <SamplerPanel {device} {missingMedia} />
   {/if}
   {#if sectioned}
     {#each groups as group, index (group.name)}

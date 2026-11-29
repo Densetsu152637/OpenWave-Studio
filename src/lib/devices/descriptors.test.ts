@@ -4,6 +4,7 @@ import {
   deviceLabel,
   instrumentDescriptors,
   loadDescriptors,
+  otherInstruments,
   pluginDescriptors,
   resetDescriptors,
   watchPlugins,
@@ -28,6 +29,14 @@ describe("device descriptors", () => {
     expect(deviceLabel(plugin)).toBe("Pad (Vendor)");
     expect(deviceLabel(effect)).toBe("EQ");
     expect(deviceLabel({ name: "Anon", vendor: "" })).toBe("Anon");
+  });
+
+  it("offers every instrument but the default synth for a new MIDI track", () => {
+    const sampler: DeviceDescriptor = { kind: "builtin.sampler", name: "Sampler", instrument: true, params: [] };
+    expect(otherInstruments([builtin, sampler, effect, plugin]).map((d) => d.kind)).toEqual([
+      "builtin.sampler",
+      "clap:com.vendor.pad",
+    ]);
   });
 
   it("fetches once and again after a reset, and forgets a failed fetch", async () => {

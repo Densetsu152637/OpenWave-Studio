@@ -25,6 +25,8 @@ const RIGHT_HZ: f64 = 330.0;
 #[derive(Default)]
 pub(super) struct CompilingTarget {
     pub(super) applied: RefCell<Vec<Vec<u64>>>,
+    /// What `sample_rate` answers (the rate it compiles at is the project's).
+    pub(super) rate: Option<u32>,
 }
 
 impl PlanTarget for CompilingTarget {
@@ -34,6 +36,10 @@ impl PlanTarget for CompilingTarget {
         let missing: Vec<u64> = compiled.missing_media.iter().map(|id| id.0).collect();
         self.applied.borrow_mut().push(missing.clone());
         Ok(missing)
+    }
+
+    fn sample_rate(&self) -> Option<u32> {
+        self.rate
     }
 }
 

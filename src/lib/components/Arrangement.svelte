@@ -56,9 +56,8 @@
   } from "../mixer/mixer";
   import {
     deviceLabel,
-    instrumentDescriptors,
+    otherInstruments,
     loadDescriptors,
-    pluginDescriptors,
     resetDescriptors,
     watchPlugins,
   } from "../devices/descriptors";
@@ -746,8 +745,11 @@
       selection = new Set([result.clipId]);
     });
 
-  /** Plugin instruments, which the instrument picker offers next to the built-in synth. */
-  const pluginInstruments = $derived(instrumentDescriptors(pluginDescriptors(descriptors)));
+  /**
+   * The other built-in instruments (FM synth, sampler) and the plugin instruments, which the
+   * instrument picker offers next to the default synth.
+   */
+  const pluginInstruments = $derived(otherInstruments(descriptors));
 
   const addInstrumentTrack = (instrument?: DeviceDescriptor) =>
     run(async () => {
@@ -949,7 +951,7 @@
     </button>
     {#if pluginInstruments.length > 0}
       <select
-        aria-label="Add MIDI track with a plugin instrument"
+        aria-label="Add MIDI track with another instrument"
         value=""
         disabled={!project}
         onchange={(event) => {
@@ -959,7 +961,7 @@
           if (instrument) addInstrumentTrack(instrument);
         }}
       >
-        <option value="" disabled>MIDI track with plugin&hellip;</option>
+        <option value="" disabled>MIDI track with&hellip;</option>
         {#each pluginInstruments as instrument (instrument.kind)}
           <option value={instrument.kind}>{deviceLabel(instrument)}</option>
         {/each}
@@ -1431,6 +1433,7 @@
           <DevicePanel
             device={dockDevice}
             descriptor={dockDescriptor}
+            missingMedia={missing}
             onParam={(param, value) => setParam(dockDevice, param, value)}
             onEditor={() => run(() => pluginEditorOpen(dockDevice.id))}
           />

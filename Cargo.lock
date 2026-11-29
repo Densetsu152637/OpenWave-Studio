@@ -3170,6 +3170,7 @@ version = "0.1.0"
 dependencies = [
  "hound",
  "libloading 0.8.9",
+ "ow-dsp",
  "ow-engine",
  "ow-io",
  "ow-ipc",

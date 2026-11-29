@@ -15,7 +15,8 @@ use ow_ipc::{
     AnalysisReport, AnalysisRequest, CommandReply, DeviceDescriptor, ExportOptions, ExportResult,
     HistoryState, LibraryEntryInfo, LibraryPreviewReply, LibraryQuery, LibraryScanAction,
     LibraryScanStatus, LibrarySearchReply, MediaImportReply, MidiEditReply, MidiExportReply,
-    MidiImportReply, ModelPatch, PatchOp, PluginScanSummary, Project, Session, Snapshot, UiCommand,
+    MidiImportReply, ModelPatch, PatchOp, PluginScanSummary, Project, SamplerLoad,
+    SamplerLoadReply, Session, Snapshot, UiCommand,
 };
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
@@ -48,6 +49,8 @@ fn export_bindings() {
     CommandReply::export_all(&cfg).unwrap();
     MediaImportReply::export_all(&cfg).unwrap();
     MidiImportReply::export_all(&cfg).unwrap();
+    SamplerLoad::export_all(&cfg).unwrap();
+    SamplerLoadReply::export_all(&cfg).unwrap();
     MidiExportReply::export_all(&cfg).unwrap();
     MidiEditReply::export_all(&cfg).unwrap();
     ow_model::midi::MidiEdit::export_all(&cfg).unwrap();

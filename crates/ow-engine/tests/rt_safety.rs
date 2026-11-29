@@ -37,6 +37,9 @@ use ow_model::{
     TrackKind,
 };
 
+#[path = "support/sampler.rs"]
+mod sampler_support;
+
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
 
@@ -1708,4 +1711,44 @@ fn ordering_a_full_block_of_events_is_allocation_free() {
     let mut expected = arrival;
     expected.sort_by_key(|e| e.offset); // stable
     assert_eq!(sorted, expected);
+}
+
+/// A sampler with an installed program plays MIDI clips under the allocation guard, and plans
+/// recompiled mid-playback, each carrying the program into a new sampler device, swap in and
+/// retire without the audio thread allocating or freeing (the program arrives inside the plan
+/// and leaves with the retired plan, freed here on the control thread).
+#[test]
+fn a_sampler_program_installs_and_retires_with_plans_allocation_free() {
+    let dir = tempfile::tempdir().unwrap();
+    let notes: Vec<(f64, u8)> = (0..64)
+        .map(|i| (f64::from(i) * 0.25, 30 + (i * 7 % 80) as u8))
+        .collect();
+    let setup = sampler_support::setup(dir.path(), &notes);
+    let ctx = CompileContext::new(dir.path());
+    let compile =
+        || compile_project_metered(&setup.project, &ctx, SAMPLE_RATE, MAX_BLOCK, None).unwrap();
+    let compiled = compile();
+    let (mut link, mut core) = builder().build();
+    link.swap_timeline(compiled.timeline).unwrap();
+    link.swap_plan(compiled.plan).unwrap();
+    assert!(link.send(Message::Transport(TransportCommand::Play)));
+    let mut buffer = vec![0.0_f32; 64 * 2];
+    let mut heard = 0.0_f32;
+    let mut swaps = 0;
+    for cycle in 0..3000_u32 {
+        if cycle % 200 == 100 {
+            link.swap_plan(compile().plan).unwrap();
+            swaps += 1;
+        }
+        core.process(&mut buffer, 2, None);
+        heard = buffer.iter().fold(heard, |m, s| m.max(s.abs()));
+        assert!(buffer.iter().all(|s| s.is_finite()), "cycle {cycle}");
+        if cycle % 20 == 0 {
+            link.collect_retired();
+        }
+    }
+    link.collect_retired();
+    assert!(swaps >= 10);
+    assert!(heard > 0.1, "the sampler played: {heard}");
+    assert_eq!(ctx.programs.report(setup.device).unwrap().zones, 2);
 }

@@ -246,6 +246,40 @@ pub struct ImportMidiArgs {
     pub apply_tempo: bool,
 }
 
+/// What `sampler` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SamplerAction {
+    /// Load an SFZ file (`path`); its samples are imported into the media pool.
+    LoadSfz,
+    /// Load one audio file (`path`) across the keyboard from `root_key`.
+    LoadSample,
+    /// Remove the program; the sampler is silent.
+    Clear,
+}
+
+/// Arguments of `sampler`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SamplerArgs {
+    /// The sampler device: a device of kind `builtin.sampler` (for example a MIDI track's
+    /// instrument).
+    pub device: u64,
+    /// What to do.
+    pub action: SamplerAction,
+    /// Absolute path of the `.sfz` file (`load_sfz`) or the audio file (`load_sample`).
+    #[serde(default)]
+    pub path: Option<String>,
+    /// `load_sample`: the key the sample plays at its recorded pitch (0 to 127). Omitted, the
+    /// root key stored in the file (a WAV `smpl` chunk), else 60 (middle C).
+    #[serde(default)]
+    pub root_key: Option<u8>,
+    /// `load_sample`: play to the end whatever the key does (drum hits). Otherwise the
+    /// note-off releases the sample and a loop stored in the file sustains it.
+    #[serde(default)]
+    pub one_shot: bool,
+}
+
 /// Arguments of `export_midi`.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -489,6 +523,8 @@ tools! {
         "Scan for third-party CLAP and VST3 plugins: the standard plugin folders of this OS, the CLAP_PATH folders and the extra plugin folders of the preferences (audio_settings set `{\"paths\":{\"pluginDirs\":[\"/absolute/folder\"]}}`). Each plugin file is loaded in a separate process, so a plugin that crashes or hangs is skipped and reported, not fatal; files that did not change are answered from the cache unless force is true. Answers the usable plugins (their `kind` is what a device's kind is set to) and the files that failed.";
     ListPlugins(NoArgs) = "list_plugins",
         "List the plugins the last scan found and the plugin files it had to skip (crashed, timed out or failed to load), without scanning again.";
+    Sampler(SamplerArgs) = "sampler",
+        "Give a sampler device (kind `builtin.sampler`, a MIDI track's instrument added with the edit tool) something to play: `load_sfz` reads an SFZ instrument file (the SFZ subset the sampler supports: key and velocity zones, round robin, loops, envelopes, choke groups) and imports every sample it names into the media pool (relative sample paths, after the file's default_path, are resolved from the folder the .sfz file is in; backslashes work); `load_sample` maps one audio file across the keyboard from `root_key` (`one_shot` for drum hits); `clear` removes the program. One undo step; the program is saved with the project, and its media cannot be removed from the pool while it uses them. Answers the count of zones that play (regions whose sample is missing are left out), the sample count, the key range, the samples that could not be found (their zones are silent) and what the SFZ reader skipped. Reads files with the user's own file access. The sampler's Attack, Decay, Sustain and Release parameters shape single samples, not SFZ programs, which carry their own envelopes.";
     PluginEditor(PluginEditorArgs) = "plugin_editor",
         "Open or close a hosted plugin's own editor window (CLAP and VST3; Windows and macOS). `device` is the id of a plugin device in the project. Changes made in the window arrive as set_device_param edits (one undo step per gesture). On Linux the answer says the editor is unavailable; set the plugin's parameters with the edit tool instead.";
 }
