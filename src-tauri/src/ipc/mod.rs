@@ -41,6 +41,7 @@ pub mod midi;
 pub mod peaks;
 pub mod project;
 pub mod record;
+pub mod sampler;
 
 #[cfg(test)]
 mod mix;

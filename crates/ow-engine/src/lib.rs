@@ -22,6 +22,7 @@ pub mod plan;
 pub mod preview;
 pub mod record;
 pub mod rings;
+pub mod sampler;
 pub mod sched;
 pub mod transport;
 pub mod workgroup;
@@ -73,6 +74,7 @@ pub use record::{
     TakeFailure, TrackTakes,
 };
 pub use rings::{ProducerRing, RingSender, producer_ring};
+pub use sampler::{ProgramCache, ProgramReport};
 pub use transport::{
     BlockTiming, Click, MetronomeNode, Span, Spans, Timeline, TimelineSwapError, Transport,
     TransportCommand,

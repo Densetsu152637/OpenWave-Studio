@@ -13,6 +13,8 @@
 //!   thread fills lock-free blocks ahead of the playhead; an underrun yields silence and bumps
 //!   a counter).
 //! * [`record`]: [`RecordWriter`], a hound-based writer fed from a lock-free ring.
+//! * [`sampler`]: the saved form of a sampler program (SFZ text plus media references), the
+//!   `smpl` chunk reader and the program builder the engine uses.
 //! * [`library`]: the loop and sample browser's index (recursive folder scan, tempo and key
 //!   detection, tags from names, a versioned JSON cache, search) and in-tempo previews.
 //!
@@ -27,6 +29,7 @@ pub mod import;
 pub mod library;
 pub mod peaks;
 pub mod record;
+pub mod sampler;
 pub mod source;
 pub mod stream;
 mod wav;
