@@ -347,6 +347,11 @@ impl Control {
         target: &dyn PlanTarget,
         keep_patch: bool,
     ) -> (Result<CommandReply, String>, Option<ModelPatch>) {
+        if let UiCommand::Edit { edit } = &command
+            && let Some(reason) = super::sampler::media_still_used(self.session.project(), edit)
+        {
+            return (Err(reason), None);
+        }
         let outcome = self.session.handle(command);
         // A hosted plugin's parameter edit goes straight to the running instance; anything else
         // that changes the sound recompiles.

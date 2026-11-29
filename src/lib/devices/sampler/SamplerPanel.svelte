@@ -1,7 +1,7 @@
 <script lang="ts">
   import { clearProgram, loadSample, loadSfz, nativeSamplerDialogs } from "./actions";
   import type { SamplerDialogs, SamplerLoader } from "./actions";
-  import { samplerState, summarize } from "./state";
+  import { samplerState, summarize, unsupportedVersion } from "./state";
   import { samplerLoad } from "../../ipc/commands";
   import type { Device, SamplerLoad, SamplerLoadReply } from "../../ipc/types";
 
@@ -24,6 +24,7 @@
   } = $props();
 
   const program = $derived(samplerState(device));
+  const newer = $derived(unsupportedVersion(device));
   const summary = $derived(program ? summarize(program, missingMedia) : null);
 
   let busy = $state(false);
@@ -59,7 +60,7 @@
     >
       Load sample…
     </button>
-    {#if program}
+    {#if program || newer !== null}
       <button type="button" disabled={busy} onclick={() => act(() => clearProgram(device.id, load))}>Clear</button>
     {/if}
   </div>
@@ -105,6 +106,11 @@
         affect it (Tune, Fine and Gain do).
       </p>
     {/if}
+  {:else if newer !== null}
+    <p class="error" role="alert">
+      Unsupported program version {newer}: it was saved by a newer OpenWave and does not play here.
+      Load another program to replace it.
+    </p>
   {:else}
     <p class="note">No program: the sampler is silent. Load an SFZ instrument or a sample.</p>
   {/if}

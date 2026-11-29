@@ -9,7 +9,8 @@ export type SamplerLoadReply = {
  */
 name: string, 
 /**
- * Zones the program maps.
+ * Zones that play: the SFZ regions whose sample was imported (regions of missing samples
+ * are left out; silent choke regions count).
  */
 zones: number, 
 /**

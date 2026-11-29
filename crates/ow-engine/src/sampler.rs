@@ -32,12 +32,26 @@ struct Entry {
     chunk: String,
     rate: u32,
     root: PathBuf,
-    /// The files the program read, in [`SamplerState::samples`] order (`None` for a media id the
-    /// pool did not have).
+    /// The media items of [`SamplerState::samples`], in order.
+    media: Vec<u64>,
+    /// Their files when the program was built (`None` for a media id the pool did not have).
     files: Vec<Option<PathBuf>>,
     program: Arc<Program>,
     warnings: Vec<String>,
     failed: Vec<MediaId>,
+}
+
+impl Entry {
+    /// True when a sample that failed to load has a file again (restored, or copied back), so
+    /// the program is worth building again.
+    fn restored(&self, project: &Project, root: &Path) -> bool {
+        self.failed.iter().any(|id| {
+            project
+                .media_pool
+                .get(id)
+                .is_some_and(|item| root.join(&item.path).is_file())
+        })
+    }
 }
 
 /// What [`ProgramCache::report`] tells about a device's program.
@@ -84,30 +98,41 @@ impl ProgramCache {
             lock(&self.entries).remove(&device.id);
             return None;
         };
+        let files_of = |media: &[u64]| -> Vec<Option<PathBuf>> {
+            media
+                .iter()
+                .map(|id| {
+                    project
+                        .media_pool
+                        .get(&MediaId(*id))
+                        .map(|item| root.join(&item.path))
+                })
+                .collect()
+        };
+        // The cheap checks first, on the raw chunk text: an unchanged chunk needs no decoding.
+        if let Some(entry) = lock(&self.entries).get(&device.id)
+            && entry.chunk == chunk.data
+            && entry.rate == rate
+            && entry.root == root
+            && entry.files == files_of(&entry.media)
+            && !entry.restored(project, root)
+        {
+            return Some((Arc::clone(&entry.program), entry.failed.clone()));
+        }
         let state = decode_state(&chunk.data).and_then(|bytes| SamplerState::from_bytes(&bytes));
         let Some(state) = state else {
             lock(&self.entries).remove(&device.id);
             return None;
         };
-        let files: Vec<Option<PathBuf>> = state
-            .samples
-            .iter()
-            .map(|s| {
-                project
-                    .media_pool
-                    .get(&MediaId(s.media))
-                    .map(|item| root.join(&item.path))
-            })
-            .collect();
-        if let Some(entry) = lock(&self.entries).get(&device.id)
-            && entry.chunk == chunk.data
-            && entry.rate == rate
-            && entry.root == root
-            && entry.files == files
-        {
-            return Some((Arc::clone(&entry.program), entry.failed.clone()));
-        }
-        let (program, warnings, failed) = build_program(&state, |sample| {
+        let media: Vec<u64> = state.media().collect();
+        let files = files_of(&media);
+        let media_rate = |sample: &ow_media::sampler::SampleRef| {
+            project
+                .media_pool
+                .get(&MediaId(sample.media))
+                .map(|item| item.sample_rate)
+        };
+        let (program, warnings, failed) = build_program(&state, rate, media_rate, |sample| {
             let index = state
                 .samples
                 .iter()
@@ -140,6 +165,7 @@ impl ProgramCache {
                 chunk: chunk.data.clone(),
                 rate,
                 root: root.to_path_buf(),
+                media,
                 files,
                 program: Arc::clone(&program),
                 warnings,
@@ -156,6 +182,13 @@ impl ProgramCache {
             warnings: entry.warnings.clone(),
             failed: entry.failed.clone(),
         })
+    }
+
+    /// The latest program built for `device` (shared; reading it allocates nothing).
+    pub fn built(&self, device: DeviceId) -> Option<Arc<Program>> {
+        lock(&self.entries)
+            .get(&device)
+            .map(|entry| Arc::clone(&entry.program))
     }
 
     /// Forgets the programs of devices `keep` rejects (devices that left the project).

@@ -65,12 +65,19 @@ pub struct SampleRef {
     /// item's sample rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loop_points: Option<[u64; 2]>,
+    /// The sample rate of the original file. The SFZ's frame opcodes (`offset`, `end`,
+    /// `loop_start`, `loop_end`) count frames of that file, so a program played at another
+    /// rate scales them. `None` (older states, or an unreadable header): the media item's
+    /// rate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_rate: Option<u32>,
 }
 
 /// The zones at a glance, for panels and tools.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SamplerSummary {
-    /// Zones in the program.
+    /// Zones that play: regions whose sample was imported (regions of missing samples are
+    /// left out).
     pub zones: usize,
     /// Lowest and highest key any zone covers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,7 +117,9 @@ impl SamplerState {
     /// Reads [`to_bytes`](Self::to_bytes); `None` for damaged bytes or a newer version.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let state: Self = serde_json::from_slice(bytes).ok()?;
-        (state.version >= 1 && state.version <= STATE_VERSION).then_some(state)
+        (1..=STATE_VERSION)
+            .contains(&state.version)
+            .then_some(state)
     }
 
     /// The media item ids the program uses.
@@ -119,10 +128,16 @@ impl SamplerState {
     }
 }
 
-/// The summary of the zones `text` maps (parsed without loading anything).
-pub fn summarize(text: &str) -> SamplerSummary {
+/// The summary of the zones `text` maps whose sample `available` accepts (by the path the SFZ
+/// map lists), parsed without loading anything. Silent regions (`end=0`) count: they choke.
+pub fn summarize(text: &str, available: impl Fn(&str) -> bool) -> SamplerSummary {
     let map = sfz::parse(text);
-    let keys = map.regions.iter().fold(None, |acc: Option<[u8; 2]>, r| {
+    let playing: Vec<_> = map
+        .regions
+        .iter()
+        .filter(|r| r.zone.silent || r.sample.starts_with('*') || available(&r.sample))
+        .collect();
+    let keys = playing.iter().fold(None, |acc: Option<[u8; 2]>, r| {
         let (lo, hi) = (
             r.zone.lokey.min(r.zone.hikey),
             r.zone.hikey.max(r.zone.lokey),
@@ -130,7 +145,7 @@ pub fn summarize(text: &str) -> SamplerSummary {
         Some(acc.map_or([lo, hi], |[a, b]| [a.min(lo), b.max(hi)]))
     });
     SamplerSummary {
-        zones: map.regions.len(),
+        zones: playing.len(),
         keys,
     }
 }
@@ -148,19 +163,36 @@ pub fn single_sample_sfz(path: &str, root_key: u8, one_shot: bool) -> String {
     )
 }
 
-/// Builds the program `state` describes. `load` returns a sample's audio (already at the
-/// engine's rate, with its loop applied) or why it cannot. Returns the program, every warning
-/// and the media items that failed to load (their zones are dropped; the rest plays).
-pub fn build_program<F>(state: &SamplerState, mut load: F) -> (Program, Vec<String>, Vec<u64>)
+/// Builds the program `state` describes for playback at `rate`. `load` returns a sample's
+/// audio (already at `rate`, with its loop applied) or why it cannot. The SFZ's frame opcodes
+/// are scaled from each sample's [`SampleRef::source_rate`] (else `media_rate(sample)`, the
+/// rate its media item stores) to `rate`. Returns the program, every warning and the media
+/// items that failed to load (their zones are dropped; the rest plays).
+pub fn build_program<F, R>(
+    state: &SamplerState,
+    rate: u32,
+    media_rate: R,
+    mut load: F,
+) -> (Program, Vec<String>, Vec<u64>)
 where
     F: FnMut(&SampleRef) -> Result<Arc<SampleData>, String>,
+    R: Fn(&SampleRef) -> Option<u32>,
 {
     let mut failed = Vec::new();
     let mut map = sfz::parse(&state.sfz);
-    if matches!(state.source, SamplerSource::Sample { .. }) {
-        // A single sample follows the device's Attack, Decay, Sustain and Release.
-        for region in &mut map.regions {
+    let single = matches!(state.source, SamplerSource::Sample { .. });
+    for region in &mut map.regions {
+        if single {
+            // A single sample follows the device's Attack, Decay, Sustain and Release.
             region.zone.envelope = ZoneEnvelope::default();
+        }
+        let from = state
+            .samples
+            .iter()
+            .find(|s| s.path == region.sample)
+            .and_then(|s| s.source_rate.or_else(|| media_rate(s)));
+        if let Some(from) = from {
+            scale_frames(&mut region.zone, from, rate);
         }
     }
     let built = map.into_program(|path| {
@@ -196,6 +228,21 @@ pub fn sample_data(
         Some([start, end]) => data.with_loop(start, end),
         None => data,
     })
+}
+
+/// Scales `zone`'s frame positions (`offset`, `end`, `loop_start`, `loop_end`; ends inclusive)
+/// from `from` frames per second to `to`.
+fn scale_frames(zone: &mut ow_dsp::instruments::sampler::Zone, from: u32, to: u32) {
+    if from == to || from == 0 {
+        return;
+    }
+    let ratio = f64::from(to) / f64::from(from);
+    let start = |frame: u64| (frame as f64 * ratio).round() as u64;
+    let last = |frame: u64| ((frame as f64 + 1.0) * ratio).round().max(1.0) as u64 - 1;
+    zone.offset = start(zone.offset);
+    zone.end = zone.end.map(last);
+    zone.loop_start = zone.loop_start.map(start);
+    zone.loop_end = zone.loop_end.map(last);
 }
 
 /// Scales a loop from one sample rate to another (an import resamples the audio).
@@ -288,7 +335,7 @@ mod tests {
             samples,
             missing: vec![],
             warnings: vec![],
-            summary: summarize(sfz),
+            summary: summarize(sfz, |_| true),
         }
     }
 
@@ -298,6 +345,7 @@ mod tests {
             media,
             name: path.into(),
             loop_points: None,
+            source_rate: None,
         }
     }
 
@@ -323,15 +371,20 @@ mod tests {
             "<region> sample=a.wav key=60 <region> sample=b.wav key=62 <region> sample=c.wav key=64",
             vec![sample("a.wav", 1), sample("b.wav", 2)],
         );
-        let (program, warnings, failed) = build_program(&s, |r| {
-            if r.media == 1 {
-                Ok(Arc::new(
-                    sample_data(&[vec![0.5; 10]], 48_000, None).unwrap(),
-                ))
-            } else {
-                Err("gone".into())
-            }
-        });
+        let (program, warnings, failed) = build_program(
+            &s,
+            48_000,
+            |_| None,
+            |r| {
+                if r.media == 1 {
+                    Ok(Arc::new(
+                        sample_data(&[vec![0.5; 10]], 48_000, None).unwrap(),
+                    ))
+                } else {
+                    Err("gone".into())
+                }
+            },
+        );
         assert_eq!(program.zones().len(), 1);
         assert_eq!(failed, [2]);
         assert_eq!(warnings.len(), 2, "{warnings:?}");
@@ -340,6 +393,53 @@ mod tests {
                 .iter()
                 .any(|w| w.contains("c.wav") && w.contains("not imported"))
         );
+    }
+
+    #[test]
+    fn sampler_frame_opcodes_scale_from_the_file_rate_to_the_engine_rate() {
+        // An SFZ written for a 44.1 kHz file, played from a 48 kHz project at 48 kHz.
+        let mut low = sample("a.wav", 1);
+        low.source_rate = Some(44_100);
+        let s = state(
+            "<region> sample=a.wav loop_mode=loop_continuous loop_start=441 loop_end=44099 \
+             offset=4410 end=44099",
+            vec![low],
+        );
+        let (program, warnings, _) = build_program(
+            &s,
+            48_000,
+            |_| Some(48_000),
+            |_| {
+                Ok(Arc::new(
+                    sample_data(&[vec![0.0; 48_000]], 48_000, None).unwrap(),
+                ))
+            },
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let zone = program.zones()[0];
+        assert_eq!((zone.loop_start, zone.loop_end), (Some(480), Some(47_999)));
+        assert_eq!((zone.offset, zone.end), (4_800, Some(47_999)));
+        // Without a recorded file rate the media item's rate counts: here the same, no change.
+        let s = state("<region> sample=a.wav offset=441", vec![sample("a.wav", 1)]);
+        let (program, _, _) = build_program(
+            &s,
+            48_000,
+            |_| Some(48_000),
+            |_| {
+                Ok(Arc::new(
+                    sample_data(&[vec![0.0; 1000]], 48_000, None).unwrap(),
+                ))
+            },
+        );
+        assert_eq!(program.zones()[0].offset, 441);
+    }
+
+    #[test]
+    fn sampler_summary_counts_only_zones_whose_sample_is_there() {
+        let text = "<region> sample=a.wav key=40 <region> sample=b.wav key=70 \
+                    <region> sample=*silence key=50 end=-1";
+        let summary = summarize(text, |path| path == "a.wav");
+        assert_eq!((summary.zones, summary.keys), (2, Some([40, 50])));
     }
 
     #[test]
@@ -367,11 +467,16 @@ mod tests {
                 vec![sample("pad.wav", 1)],
             )
         };
-        let (program, _, _) = build_program(&single, |_| {
-            Ok(Arc::new(
-                sample_data(&[vec![0.5; 10]], 48_000, None).unwrap(),
-            ))
-        });
+        let (program, _, _) = build_program(
+            &single,
+            48_000,
+            |_| None,
+            |_| {
+                Ok(Arc::new(
+                    sample_data(&[vec![0.5; 10]], 48_000, None).unwrap(),
+                ))
+            },
+        );
         assert_eq!(program.zones()[0].envelope, ZoneEnvelope::default());
     }
 

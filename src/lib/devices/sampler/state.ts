@@ -42,23 +42,47 @@ function decodeBase64(text: string): Uint8Array | null {
   }
 }
 
-/** The program a sampler device carries; `null` without one (or with an unreadable chunk). */
-export function samplerState(device: Pick<Device, "state">): SamplerState | null {
+/** The newest program version this UI (and the engine it ships with) reads. */
+export const SAMPLER_STATE_VERSION = 1;
+
+/** The parsed chunk of `device`, whatever its version; `null` without a readable one. */
+function rawState(device: Pick<Device, "state">): SamplerState | null {
   const chunk = device.state.find((c) => c.format === SAMPLER_STATE_FORMAT);
   const bytes = chunk ? decodeBase64(chunk.data) : null;
   if (!bytes) return null;
   try {
     const state = JSON.parse(new TextDecoder().decode(bytes)) as SamplerState;
     if (typeof state !== "object" || state === null || !Array.isArray(state.samples)) return null;
-    return {
-      ...state,
-      missing: state.missing ?? [],
-      warnings: state.warnings ?? [],
-      summary: state.summary ?? { zones: 0 },
-    };
+    return state;
   } catch {
     return null;
   }
+}
+
+/**
+ * The version of a program the engine refuses (written by a newer OpenWave), or `null`. The
+ * panel says so instead of showing a program that does not play.
+ */
+export function unsupportedVersion(device: Pick<Device, "state">): number | null {
+  const state = rawState(device);
+  if (!state) return null;
+  const supported = Number.isInteger(state.version) && state.version >= 1 && state.version <= SAMPLER_STATE_VERSION;
+  return supported ? null : state.version;
+}
+
+/**
+ * The program a sampler device carries; `null` without one, with an unreadable chunk, or with
+ * a version this build does not read (see `unsupportedVersion`).
+ */
+export function samplerState(device: Pick<Device, "state">): SamplerState | null {
+  const state = rawState(device);
+  if (!state || unsupportedVersion(device) !== null) return null;
+  return {
+    ...state,
+    missing: state.missing ?? [],
+    warnings: state.warnings ?? [],
+    summary: state.summary ?? { zones: 0 },
+  };
 }
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];

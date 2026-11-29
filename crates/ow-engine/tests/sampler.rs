@@ -9,7 +9,7 @@ use ow_engine::{
     CompileContext, MAX_BLOCK, Message, OfflineRenderer, TransportCommand, compile_project,
 };
 use ow_model::{EditCommand, Editor, Project};
-use support::{BEAT, RATE, setup};
+use support::{BEAT, RATE, setup, write_sine};
 
 /// The left channel of `frames` frames rendered from the start.
 fn render(project: &Project, ctx: &CompileContext, frames: usize) -> Vec<f32> {
@@ -141,6 +141,12 @@ fn a_missing_sample_is_reported_and_the_other_zones_still_play() {
         (1, &[s.media[1]][..])
     );
     assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+
+    // The file comes back: the next compile rebuilds the program and the zone plays again.
+    write_sine(&dir.path().join("audio/bbb2.wav"), 330.0);
+    let compiled = compile_project(&s.project, &ctx, RATE, MAX_BLOCK).unwrap();
+    assert!(compiled.missing_media.is_empty());
+    assert_eq!(ctx.programs.report(s.device).unwrap().zones, 2);
 }
 
 #[test]

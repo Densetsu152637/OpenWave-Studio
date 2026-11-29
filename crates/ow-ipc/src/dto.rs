@@ -310,7 +310,8 @@ pub enum SamplerLoad {
 pub struct SamplerLoadReply {
     /// Display name of the program (the file name); empty after `clear`.
     pub name: String,
-    /// Zones the program maps.
+    /// Zones that play: the SFZ regions whose sample was imported (regions of missing samples
+    /// are left out; silent choke regions count).
     pub zones: u32,
     /// Samples imported into the media pool (or found there).
     pub samples: u32,

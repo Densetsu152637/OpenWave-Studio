@@ -48,11 +48,12 @@ pub fn chunk(sfz: &str, samples: &[(&str, u64)]) -> StateChunk {
                 media: *media,
                 name: (*path).into(),
                 loop_points: None,
+                source_rate: None,
             })
             .collect(),
         missing: vec![],
         warnings: vec![],
-        summary: ow_media::sampler::summarize(sfz),
+        summary: ow_media::sampler::summarize(sfz, |_| true),
     };
     StateChunk {
         format: STATE_FORMAT.into(),

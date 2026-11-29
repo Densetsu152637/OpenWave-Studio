@@ -2198,7 +2198,10 @@ mod tests {
                     json!({"device": sampler, "action": "load_sfz", "path": sfz.to_string_lossy()}),
                 )
                 .await;
-            assert_eq!(loaded["zones"], 4);
+            assert_eq!(
+                loaded["zones"], 3,
+                "the zone of the missing sample does not count"
+            );
             assert_eq!(loaded["samples"], 3);
             assert_eq!(loaded["missing"], json!(["samples/not_here.wav"]));
             assert_eq!(loaded["keys"], json!([0, 127]));

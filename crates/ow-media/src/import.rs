@@ -100,6 +100,31 @@ pub fn decode_file(path: &Path, limits: &ImportLimits) -> Result<Pcm, ImportErro
         .unwrap_or_else(|_| Err(ImportError::Decode("decoder panicked".into())))
 }
 
+/// The sample rate the audio file at `path` declares, read from its headers without decoding;
+/// `None` when it cannot be read or says none.
+pub fn probe_rate(path: &Path) -> Option<u32> {
+    let file = File::open(path).ok()?;
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let mss = MediaSourceStream::new(Box::new(file), Default::default());
+        let format = symphonia::default::get_probe()
+            .probe(
+                &hint,
+                mss,
+                FormatOptions::default(),
+                MetadataOptions::default(),
+            )
+            .ok()?;
+        let track = format.default_track(TrackType::Audio)?;
+        track.codec_params.as_ref()?.audio()?.sample_rate
+    }))
+    .ok()
+    .flatten()
+}
+
 fn decode_inner(file: File, hint: Hint, limits: &ImportLimits) -> Result<Pcm, ImportError> {
     let dec = |e: SymError| ImportError::Decode(e.to_string());
     let mss = MediaSourceStream::new(Box::new(file), Default::default());

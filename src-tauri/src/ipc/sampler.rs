@@ -17,14 +17,14 @@ use std::path::{Path, PathBuf};
 
 use ow_dsp::instruments::sampler::sfz;
 use ow_ipc::{EditCommand, SamplerLoad, SamplerLoadReply, UiCommand};
-use ow_media::import::Imported;
+use ow_media::import::{Imported, probe_rate};
 use ow_media::peaks::Pyramid;
 use ow_media::sampler::{
     MAX_SFZ_BYTES, STATE_FORMAT, STATE_VERSION, SampleRef, SamplerSource, SamplerState,
     read_wav_sampler_info, scale_loop, single_sample_sfz, summarize,
 };
-use ow_model::{DeviceId, MediaId, MediaItem, StateChunk};
-use ow_plugin_host::encode_state;
+use ow_model::{DeviceId, MediaId, MediaItem, Project, StateChunk};
+use ow_plugin_host::{decode_state, encode_state};
 use tauri::{AppHandle, Manager};
 
 use super::control::PlanTarget;
@@ -41,10 +41,48 @@ struct Prepared {
     name: String,
     source: SamplerSource,
     sfz: String,
-    /// The SFZ path of each sample, its import and the loop stored in its file.
-    files: Vec<(String, Imported, Option<[u64; 2]>)>,
+    files: Vec<PreparedFile>,
     missing: Vec<String>,
     warnings: Vec<String>,
+}
+
+/// One imported sample, ready to register.
+struct PreparedFile {
+    /// The path as the SFZ map lists it.
+    path: String,
+    imported: Imported,
+    /// The loop stored in the original file, at the import's rate.
+    loop_points: Option<[u64; 2]>,
+    /// The original file's rate (the SFZ's frame opcodes count its frames).
+    source_rate: Option<u32>,
+    /// Its waveform file, built here (before the control lock is taken).
+    peaks: PathBuf,
+}
+
+/// Imports `file` into `root` at `rate`, builds its waveform and reads what the sampler needs
+/// from the original (its rate, the `smpl` loop). Answers the file's stored root key too.
+fn import_sample(
+    root: &Path,
+    rate: u32,
+    path: String,
+    file: &Path,
+) -> Result<(PreparedFile, Option<u8>), String> {
+    let imported = import_into(root, file, rate)?;
+    let peaks = peak_path(root, &imported.hash);
+    if !peaks.exists() {
+        Pyramid::from_wav(&root.join(&imported.path))
+            .and_then(|pyramid| pyramid.write(&peaks))
+            .map_err(|error| format!("could not build the waveform: {error}"))?;
+    }
+    let (root_key, loop_points) = file_info(file, rate);
+    let prepared = PreparedFile {
+        path,
+        imported,
+        loop_points,
+        source_rate: probe_rate(file),
+        peaks,
+    };
+    Ok((prepared, root_key))
 }
 
 /// The file's root key and loop (scaled to `rate`, the rate the import stores it at).
@@ -110,11 +148,8 @@ fn prepare_sfz(root: &Path, rate: u32, path: &Path) -> Result<Prepared, String> 
             missing.push(sample.to_owned());
             continue;
         }
-        match import_into(root, &file, rate) {
-            Ok(imported) => {
-                let (_, loop_points) = file_info(&file, rate);
-                files.push((sample.to_owned(), imported, loop_points));
-            }
+        match import_sample(root, rate, sample.to_owned(), &file) {
+            Ok((prepared, _)) => files.push(prepared),
             Err(error) => {
                 warnings.push(error);
                 missing.push(sample.to_owned());
@@ -144,13 +179,12 @@ fn prepare_sample(
     if root_key.is_some_and(|key| key > 127) {
         return Err("root_key must be 0 to 127".into());
     }
-    let imported = import_into(root, path, rate)?;
-    let (stored_key, loop_points) = file_info(path, rate);
-    let key = root_key.or(stored_key).unwrap_or(60);
     // The SFZ value runs to the next opcode: keep the key free of what could end it early.
     let name = file_name(path);
     let safe = !name.contains(['=', '<', '>', '\n', '\r', '\\', '/']) && !name.starts_with('*');
     let sample = if safe { name } else { "sample.wav".into() };
+    let (prepared, stored_key) = import_sample(root, rate, sample.clone(), path)?;
+    let key = root_key.or(stored_key).unwrap_or(60);
     Ok(Prepared {
         name: stem(path),
         source: SamplerSource::Sample {
@@ -158,10 +192,79 @@ fn prepare_sample(
             one_shot,
         },
         sfz: single_sample_sfz(&sample, key, one_shot),
-        files: vec![(sample, imported, loop_points)],
+        files: vec![prepared],
         missing: vec![],
         warnings: vec![],
     })
+}
+
+/// Why `edit` must be refused: it removes media that a sampler's program still uses once the
+/// edit's own device changes are applied (the program would lose that sample for good, since
+/// the pool entry is what finds its file). `None` when nothing it removes is in use.
+///
+/// The model treats device state as opaque, so this check lives here, on the path every UI and
+/// MCP edit takes (`Control::run`).
+pub(super) fn media_still_used(project: &Project, edit: &EditCommand) -> Option<String> {
+    let mut removed = Vec::new();
+    // A device's state after the edit: `None` when the edit removes the device.
+    let mut after: BTreeMap<DeviceId, Option<Vec<StateChunk>>> = BTreeMap::new();
+    walk(project, edit, &mut removed, &mut after);
+    for media in removed {
+        for (id, device) in &project.devices {
+            let state = match after.get(id) {
+                Some(None) => continue,
+                Some(Some(state)) => state,
+                None => &device.state,
+            };
+            if uses(state, media) {
+                return Some(format!(
+                    "media {} is still in use by sampler device {}: load another program into it first",
+                    media.0, id.0
+                ));
+            }
+        }
+    }
+    None
+}
+
+fn walk(
+    project: &Project,
+    edit: &EditCommand,
+    removed: &mut Vec<MediaId>,
+    after: &mut BTreeMap<DeviceId, Option<Vec<StateChunk>>>,
+) {
+    match edit {
+        EditCommand::RemoveMedia { id } => removed.push(*id),
+        EditCommand::SetDeviceState { device, state } => {
+            after.insert(*device, Some(state.clone()));
+        }
+        EditCommand::RemoveDevice { id } => {
+            after.insert(*id, None);
+        }
+        EditCommand::RemoveTrack { id } => {
+            if let Some(track) = project.track(*id) {
+                for device in track.instrument.iter().chain(&track.strip.inserts) {
+                    after.insert(*device, None);
+                }
+            }
+        }
+        EditCommand::Batch { commands } => {
+            for command in commands {
+                walk(project, command, removed, after);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// True when `state` holds a sampler program that plays `media`.
+fn uses(state: &[StateChunk], media: MediaId) -> bool {
+    state
+        .iter()
+        .filter(|chunk| chunk.format == STATE_FORMAT)
+        .filter_map(|chunk| decode_state(&chunk.data))
+        .filter_map(|bytes| SamplerState::from_bytes(&bytes))
+        .any(|program| program.media().any(|id| id == media.0))
 }
 
 impl IpcState {
@@ -248,12 +351,12 @@ impl IpcState {
                     .values()
                     .map(|item| (item.path.clone(), item.id))
                     .collect();
-                let mut fresh: Vec<&Imported> = Vec::new();
-                for (_, imported, _) in &prepared.files {
-                    if !pool.contains_key(&imported.path)
-                        && !fresh.iter().any(|i| i.path == imported.path)
+                let mut fresh: Vec<&PreparedFile> = Vec::new();
+                for file in &prepared.files {
+                    if !pool.contains_key(&file.imported.path)
+                        && !fresh.iter().any(|f| f.imported.path == file.imported.path)
                     {
-                        fresh.push(imported);
+                        fresh.push(file);
                     }
                 }
                 let ids = if fresh.is_empty() {
@@ -272,15 +375,10 @@ impl IpcState {
                     return Err("no media ids were reserved".into());
                 }
                 let mut media: BTreeMap<String, MediaId> = pool;
-                for (imported, raw) in fresh.iter().zip(&ids) {
+                for (file, raw) in fresh.iter().zip(&ids) {
                     let item = MediaId(*raw);
-                    let owpk = peak_path(&root, &imported.hash);
-                    if !owpk.exists() {
-                        Pyramid::from_wav(&root.join(&imported.path))
-                            .and_then(|pyramid| pyramid.write(&owpk))
-                            .map_err(|error| format!("could not build the waveform: {error}"))?;
-                    }
-                    self.peaks.register(item.0, owpk);
+                    let imported = &file.imported;
+                    self.peaks.register(item.0, file.peaks.clone());
                     commands.push(EditCommand::AddMedia {
                         item: MediaItem {
                             id: item,
@@ -299,16 +397,19 @@ impl IpcState {
                 let samples: Vec<SampleRef> = prepared
                     .files
                     .iter()
-                    .filter_map(|(path, imported, loop_points)| {
+                    .filter_map(|file| {
                         Some(SampleRef {
-                            path: path.clone(),
-                            media: media.get(&imported.path)?.0,
-                            name: display_name(&imported.name),
-                            loop_points: *loop_points,
+                            path: file.path.clone(),
+                            media: media.get(&file.imported.path)?.0,
+                            name: display_name(&file.imported.name),
+                            loop_points: file.loop_points,
+                            source_rate: file.source_rate,
                         })
                     })
                     .collect();
-                let summary = summarize(&prepared.sfz);
+                let summary = summarize(&prepared.sfz, |path| {
+                    samples.iter().any(|sample| sample.path == path)
+                });
                 let saved = SamplerState {
                     version: STATE_VERSION,
                     name: prepared.name.clone(),
@@ -440,7 +541,7 @@ mod tests {
         let reply = state.sampler_load(device, &sfz_load(), &target).unwrap();
         assert_eq!(
             (reply.name.as_str(), reply.zones, reply.samples),
-            ("tones", 4, 3)
+            ("tones", 3, 3)
         );
         assert_eq!(reply.keys, Some([0, 127]));
         assert_eq!(reply.missing, ["samples/not_here.wav"]);
@@ -533,6 +634,81 @@ mod tests {
             .sampler_load(device, &SamplerLoad::Clear, &target)
             .unwrap();
         assert!(saved_state(&state, device).is_none());
+    }
+
+    #[test]
+    fn sampler_frame_opcodes_of_a_44_1_khz_sfz_play_at_the_48_khz_rate() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 44_100,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(dir.path().join("t.wav"), spec).unwrap();
+        for i in 0..44_100_u32 {
+            let v = (f64::from(i) * 0.05).sin() * 8_000.0;
+            writer.write_sample(v as i16).unwrap();
+        }
+        writer.finalize().unwrap();
+        let sfz = dir.path().join("t.sfz");
+        std::fs::write(
+            &sfz,
+            "<region> sample=t.wav loop_mode=loop_continuous loop_start=441 loop_end=44099",
+        )
+        .unwrap();
+        let state = IpcState::new();
+        let target = CompilingTarget::default();
+        let device = add_track(&state, &target, "builtin.sampler");
+        let load = SamplerLoad::Sfz {
+            path: sfz.to_string_lossy().into_owned(),
+        };
+        state.sampler_load(device, &load, &target).unwrap();
+        let saved = saved_state(&state, device).unwrap();
+        assert_eq!(saved.samples[0].source_rate, Some(44_100));
+        let control = lock(&state.control);
+        let project = control.session().project().clone();
+        let ctx = CompileContext::new(control.media_root());
+        drop(control);
+        ow_engine::compile_project(&project, &ctx, 48_000, 512).unwrap();
+        let program = ctx.programs.built(DeviceId(device)).unwrap();
+        let zone = program.zones()[0];
+        assert_eq!((zone.loop_start, zone.loop_end), (Some(480), Some(47_999)));
+    }
+
+    #[test]
+    fn sampler_media_cannot_be_removed_while_a_program_uses_it() {
+        let state = IpcState::new();
+        let target = CompilingTarget::default();
+        let device = add_track(&state, &target, "builtin.sampler");
+        state.sampler_load(device, &sfz_load(), &target).unwrap();
+        let media = MediaId(saved_state(&state, device).unwrap().samples[0].media);
+        let mut control = lock(&state.control);
+        let remove = EditCommand::RemoveMedia { id: media };
+        let error = control
+            .command(
+                UiCommand::Edit {
+                    edit: remove.clone(),
+                },
+                &target,
+            )
+            .unwrap_err();
+        assert!(error.contains("still in use by sampler device"), "{error}");
+        assert!(control.session().project().media_pool.contains_key(&media));
+        // Clearing the program in the same batch frees it.
+        let batch = EditCommand::Batch {
+            commands: vec![
+                EditCommand::SetDeviceState {
+                    device: DeviceId(device),
+                    state: vec![],
+                },
+                remove,
+            ],
+        };
+        control
+            .command(UiCommand::Edit { edit: batch }, &target)
+            .unwrap();
+        assert!(!control.session().project().media_pool.contains_key(&media));
     }
 
     #[test]

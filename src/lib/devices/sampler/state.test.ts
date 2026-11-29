@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { noteName, SAMPLER_STATE_FORMAT, samplerState, summarize } from "./state";
+import { noteName, SAMPLER_STATE_FORMAT, samplerState, summarize, unsupportedVersion } from "./state";
 import type { SamplerState } from "./state";
 
 /** The chunk the backend writes: the state as JSON, in base64 (UTF-8 safe). */
@@ -34,6 +34,14 @@ describe("sampler state", () => {
     expect(samplerState({ state: [] })).toBeNull();
     expect(samplerState({ state: [{ format: SAMPLER_STATE_FORMAT, data: "%%%" }] })).toBeNull();
     expect(samplerState({ state: [{ format: SAMPLER_STATE_FORMAT, data: btoa("not json") }] })).toBeNull();
+  });
+
+  it("refuses a program of a newer version and says which", () => {
+    const newer = { state: [chunk({ ...sfzState, version: 2 })] };
+    expect(samplerState(newer)).toBeNull();
+    expect(unsupportedVersion(newer)).toBe(2);
+    expect(unsupportedVersion({ state: [chunk(sfzState)] })).toBeNull();
+    expect(unsupportedVersion({ state: [] })).toBeNull();
   });
 
   it("names notes with middle C as C4", () => {
