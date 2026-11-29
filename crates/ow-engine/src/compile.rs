@@ -42,6 +42,9 @@
 //! * inserts are stereo-in, stereo-out [`DeviceNode`]s in chain order after the source, created
 //!   from the registry the same way. A disabled insert, or one whose kind the registry does not
 //!   know (no effect is built in yet), is a unity [`GainNode`] pass-through under the same key;
+//! * a built-in device with a readout (tuner, spectrum, EQ analyzer) publishes it into the slot
+//!   [`CompileContext::readouts`] keeps for its device id ([`crate::readout`]); slots of devices
+//!   that are gone or disabled are dropped after the compile;
 //! * a device of kind `clap:<id>` is a hosted plugin: the node wraps the instance that
 //!   [`CompileContext::plugins`] holds for the device id (created on the first compile, reused by
 //!   every later one, so a recompile never re-instantiates it), with the model's parameters and
@@ -84,6 +87,7 @@ use crate::graph::clip::{ClipPlacement, ClipSourceNode};
 use crate::graph::input::{ArmedTracks, InputBus, InputMonitorNode};
 use crate::graph::nodes::{GainNode, PanNode};
 use crate::mixer::{LoudnessNode, LoudnessState, MixState, db_to_linear, pan_gains};
+use crate::readout::ReadoutBank;
 use crate::{Graph, GraphError, MetronomeNode, NodeId, RenderPlan, Timeline};
 
 /// What the compiler needs besides the project to play its audio clips.
@@ -110,6 +114,10 @@ pub struct CompileContext {
     /// The master loudness meter of metered compiles, shared by every compile with this context
     /// (and its clones), so the measurement survives the plan swap of an edit.
     pub loudness: Arc<LoudnessState>,
+    /// The readout slots of the measuring devices, by device id, shared by every compile with
+    /// this context (and its clones), so a reader keeps its slot across edits. An offline
+    /// context has its own.
+    pub readouts: ReadoutBank,
 }
 
 impl CompileContext {
@@ -123,6 +131,7 @@ impl CompileContext {
             armed: ArmedTracks::default(),
             metronome: false,
             loudness: Arc::default(),
+            readouts: ReadoutBank::default(),
         }
     }
 
@@ -154,6 +163,7 @@ impl CompileContext {
             armed: ArmedTracks::default(),
             metronome: false,
             loudness: Arc::default(),
+            readouts: ReadoutBank::default(),
         }
     }
 }
@@ -420,6 +430,7 @@ fn compile_inner(
         .filter_map(|d| d.sidechain)
         .collect();
     let shared = Shared {
+        readouts: &ctx.readouts,
         meters,
         sample_rate,
         max_block,
@@ -551,6 +562,15 @@ fn compile_inner(
     }
 
     let mut plan = graph.compile(sample_rate, max_block)?;
+    // Readout slots of devices that no longer measure in this project are dropped.
+    let measuring = project
+        .devices
+        .values()
+        .filter(|device| device.enabled)
+        .filter(|device| ow_dsp::find(&device.kind).is_some_and(|info| info.readout > 0))
+        .map(|device| device.id.0)
+        .collect();
+    ctx.readouts.retain(&measuring);
     if let Some(bus) = bus {
         plan.set_input_bus(bus);
     }
@@ -575,6 +595,8 @@ fn compile_inner(
 /// What every strip build shares.
 #[derive(Clone, Copy)]
 struct Shared<'a> {
+    /// Where measuring devices publish their readouts.
+    readouts: &'a ReadoutBank,
     meters: Option<&'a Arc<TelemetryBank>>,
     sample_rate: u32,
     max_block: usize,
@@ -971,6 +993,7 @@ fn add_insert(
         sample_rate,
         max_block,
         plugins,
+        readouts,
         ..
     } = shared;
     let enabled = project.devices.get(&id).filter(|d| d.enabled);
@@ -984,16 +1007,23 @@ fn add_insert(
         Some(device) => match ow_dsp::find(&device.kind).filter(|info| !info.instrument) {
             Some(info) => {
                 let made = make_device(info, device, sample_rate, max_block);
+                let measured = |node: DeviceNode| {
+                    if info.readout > 0 {
+                        node.with_readout(readouts.slot(id.0, info.kind, info.readout))
+                    } else {
+                        node
+                    }
+                };
                 match device.sidechain.filter(|_| info.sidechain) {
                     Some(source) => {
                         let node = add(
                             graph,
                             NodeKey::Device(id),
-                            Box::new(DeviceNode::keyed_effect(info, made)),
+                            Box::new(measured(DeviceNode::keyed_effect(info, made))),
                         );
                         return (node, Some(source));
                     }
-                    None => Box::new(DeviceNode::effect(info, made)),
+                    None => Box::new(measured(DeviceNode::effect(info, made))),
                 }
             }
             None => Box::new(GainNode::new(2, 1.0)),

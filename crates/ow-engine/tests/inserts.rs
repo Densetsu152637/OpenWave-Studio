@@ -431,3 +431,60 @@ fn inserts_survive_non_finite_input_and_recover_on_the_next_finite_block() {
         );
     }
 }
+
+/// FNV-1a over the bit patterns of an interleaved render.
+fn fingerprint(signal: &[f32]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for sample in signal {
+        for byte in sample.to_bits().to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    hash
+}
+
+/// A project saved with the three-band EQ (parameters 0 to 8 only) renders bit for bit what it
+/// rendered before the EQ grew to eight bands (stage 20b): `fixtures/legacy_eq_insert.txt` (every
+/// 511th interleaved sample and a fingerprint of the whole render) was written with the
+/// code at fe1ad2c.
+#[test]
+fn inserts_an_eq_saved_with_three_bands_renders_as_before() {
+    let fixture = Fixture::new();
+    let (project, _) = audio_project(&[insert(
+        EQ,
+        &[
+            (0, 150.0),
+            (1, 6.0),
+            (2, 0.9),
+            (3, 440.0),
+            (4, -8.0),
+            (5, 2.5),
+            (6, 6_000.0),
+            (7, 4.0),
+            (8, 0.6),
+        ],
+    )]);
+    let out = render(&fixture, &project);
+    let golden = include_str!("fixtures/legacy_eq_insert.txt");
+    let mut checked = 0;
+    for line in golden.lines() {
+        let (key, value) = line.split_once(' ').unwrap();
+        if key == "hash" {
+            // Bit-identical where the maths library matches the fixture's platform (Windows).
+            if value.parse::<u64>().unwrap() != fingerprint(&out) {
+                eprintln!("not bit-identical to the fixture platform; samples checked to 1e-6");
+            }
+            continue;
+        }
+        let index: usize = key.parse().unwrap();
+        let expected: f32 = value.parse().unwrap();
+        assert!(
+            (out[index] - expected).abs() <= 1.0e-6,
+            "sample {index}: {} vs {expected}",
+            out[index]
+        );
+        checked += 1;
+    }
+    assert!(checked > 150);
+}

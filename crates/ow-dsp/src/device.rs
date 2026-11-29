@@ -7,8 +7,9 @@
 //! # Realtime contract
 //!
 //! [`Device::process`], [`Device::process_sidechain`], [`Device::set_param`],
-//! [`Device::reset`], [`Device::set_transport`] and [`Device::swap_program`] run on the audio
-//! thread: they must not allocate, lock, block or perform I/O.
+//! [`Device::reset`], [`Device::set_transport`], [`Device::swap_program`] and
+//! [`Device::readout`] run on the audio thread: they must not allocate, lock, block or perform
+//! I/O.
 //! Everything is preallocated in [`DeviceInfo::create`] or [`Device::prepare`], both called on a
 //! control thread, as are [`Device::save_state`] and [`Device::load_state`].
 //!
@@ -29,6 +30,21 @@
 //! * **Sample programs** ([`DeviceInfo::programs`], [`Device::swap_program`]): a device that
 //!   plays samples (the sampler) says so in its info and takes decoded audio as a
 //!   [`LoadedProgram`] built on a control thread ([`program`](crate::program)).
+//! * **Readouts** ([`DeviceInfo::readout`], [`Device::readout`]): a device that measures
+//!   something for its panel (a tuner's pitch, an analyzer's spectrum) declares a fixed number
+//!   of `f32` words and copies its latest measurement into a buffer the host provides.
+//!
+//! # Readouts: analysis data from the audio thread to a panel
+//!
+//! A measuring device does its analysis inside [`Device::process`] into preallocated state.
+//! The host owns one `f32` buffer of exactly [`DeviceInfo::readout`] words per such device; after
+//! a `process` call (on the audio thread, between two `process` calls) it calls
+//! [`Device::readout`], which copies the latest values into that buffer and nothing else: no
+//! allocation, no lock, no analysis. What happens next is the host's business; the OpenWave
+//! engine publishes the words through a per-device seqlock that the UI and MCP poll
+//! (`ow_engine::readout`). The meaning of each word is fixed per device kind and documented
+//! with the device ([`tuner`](crate::effects::tuner), [`spectrum`](crate::effects::spectrum),
+//! [`eq`](crate::effects::eq)); a layout only grows by appending words.
 
 use std::fmt;
 
@@ -98,6 +114,10 @@ pub struct ParamDescriptor {
     /// Milliseconds a change takes to settle (a one-pole glide), 0 to apply at once. A choice is
     /// never smoothed whatever this says; [`ParamBank`] applies it.
     pub smoothing_ms: f32,
+    /// When the control is worth showing: only while the choice parameter `.0` has one of the
+    /// option indices whose bit is set in `.1` (bit `i` is option `i`). `None` (the default)
+    /// always shows it. Display only: a hidden parameter still applies its value.
+    pub visible_when: Option<(u32, u64)>,
 }
 
 impl ParamDescriptor {
@@ -121,6 +141,7 @@ impl ParamDescriptor {
             kind: ParamKind::Continuous,
             group: "",
             smoothing_ms: 0.0,
+            visible_when: None,
         }
     }
 
@@ -157,6 +178,7 @@ impl ParamDescriptor {
             kind: ParamKind::Choice(options),
             group: "",
             smoothing_ms: 0.0,
+            visible_when: None,
         }
     }
 
@@ -169,6 +191,21 @@ impl ParamDescriptor {
     pub const fn smoothed(self, ms: f32) -> Self {
         Self {
             smoothing_ms: ms,
+            ..self
+        }
+    }
+
+    /// The same parameter shown only while the choice parameter `param` holds one of `options`
+    /// (option indices below 64). See [`visible_when`](Self::visible_when).
+    pub const fn visible_when(self, param: u32, options: &[u32]) -> Self {
+        let mut mask = 0_u64;
+        let mut i = 0;
+        while i < options.len() {
+            mask |= 1 << options[i];
+            i += 1;
+        }
+        Self {
+            visible_when: Some((param, mask)),
             ..self
         }
     }
@@ -327,6 +364,14 @@ pub trait Device: Send {
     /// [`sampler`](crate::instruments::sampler).
     fn swap_program(&mut self, program: Option<Box<LoadedProgram>>) -> Option<Box<LoadedProgram>> {
         program
+    }
+
+    /// Copies the device's latest measurement into `out` (a host buffer of
+    /// [`DeviceInfo::readout`] words; a shorter one gets the leading words). Called on the audio
+    /// thread after `process`; it only copies, so it must not allocate, lock or analyse. A device
+    /// without a readout leaves `out` alone (the default).
+    fn readout(&self, out: &mut [f32]) {
+        let _ = out;
     }
 }
 
@@ -533,6 +578,8 @@ pub struct DeviceInfo {
     pub sidechain: bool,
     /// True for a device that plays a sample program installed with [`Device::swap_program`].
     pub programs: bool,
+    /// Words of the device's [`Device::readout`]; 0 for a device that measures nothing.
+    pub readout: usize,
     create: fn() -> Box<dyn Device>,
 }
 
@@ -552,7 +599,16 @@ impl DeviceInfo {
             params,
             sidechain: false,
             programs: false,
+            readout: 0,
             create,
+        }
+    }
+
+    /// The same info for a device with a readout of `words` `f32` values ([`Device::readout`]).
+    pub const fn with_readout(self, words: usize) -> Self {
+        Self {
+            readout: words,
+            ..self
         }
     }
 

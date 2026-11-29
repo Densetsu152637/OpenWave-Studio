@@ -20,6 +20,7 @@ pub mod offline;
 pub mod pdc;
 pub mod plan;
 pub mod preview;
+pub mod readout;
 pub mod record;
 pub mod rings;
 pub mod sched;
@@ -67,6 +68,7 @@ pub use offline::OfflineRenderer;
 pub use pdc::DelayNode;
 pub use plan::RenderPlan;
 pub use preview::{Preview, PreviewHandle};
+pub use readout::{Readout, ReadoutBank, ReadoutValues};
 pub use record::{
     FinishedTake, MAX_LOOP_TAKES, MIDI_RECORD_CAPACITY, MidiPass, MidiTakes, RecordError,
     RecordPlan, RecordSet, RecordShared, RecordTrack, RecordedMidi, Recording, Stopped,

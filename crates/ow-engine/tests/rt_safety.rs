@@ -1709,3 +1709,109 @@ fn ordering_a_full_block_of_events_is_allocation_free() {
     expected.sort_by_key(|e| e.offset); // stable
     assert_eq!(sorted, expected);
 }
+
+/// Stage 20b: the measuring effects (tuner, spectrum, EQ analyzer) publish their readouts and a
+/// synced delay follows a ramping tempo and play/stop changes, all inside the cycle without
+/// allocating.
+#[test]
+fn readouts_and_tempo_plumbing_are_allocation_free_in_the_cycle() {
+    use ow_model::time::{TempoMap, TempoPoint};
+    let mut editor = Editor::new(Project::new("readouts"));
+    let track = editor.alloc_id().unwrap();
+    let synth = editor.alloc_id().unwrap();
+    let inserts: Vec<ow_model::DeviceId> = (0..4).map(|_| editor.alloc_id().unwrap()).collect();
+    let clip = editor.alloc_id().unwrap();
+    let device = |id, kind: &str, params: &[(u32, f64)]| ow_model::Device {
+        id,
+        kind: kind.into(),
+        name: kind.into(),
+        enabled: true,
+        params: params.iter().copied().collect(),
+        state: vec![],
+        sidechain: None,
+    };
+    editor
+        .apply(EditCommand::InsertTrack {
+            index: 0,
+            bundle: Box::new(Owned {
+                item: Track {
+                    id: track,
+                    name: "Keys".into(),
+                    color: 0,
+                    kind: TrackKind::Midi,
+                    strip: Strip {
+                        inserts: inserts.clone(),
+                        ..Strip::default()
+                    },
+                    instrument: Some(synth),
+                    input: None,
+                    monitor: Default::default(),
+                },
+                clips: vec![Clip {
+                    id: clip,
+                    track,
+                    name: "notes".into(),
+                    start: 0.0,
+                    length: 64.0,
+                    muted: false,
+                    content: ClipContent::Midi {
+                        notes: (0..64)
+                            .map(|i| ow_model::Note {
+                                start: f64::from(i),
+                                length: 0.5,
+                                key: 45 + (i % 24) as u8,
+                                velocity: 100,
+                            })
+                            .collect(),
+                        controllers: vec![],
+                    },
+                    take: None,
+                }],
+                devices: vec![
+                    device(synth, "builtin.synth", &[]),
+                    device(inserts[0], "builtin.tuner", &[]),
+                    device(inserts[1], "builtin.eq", &[(4, 6.0)]),
+                    device(inserts[2], "builtin.delay", &[(0, 1.0), (7, 50.0)]),
+                    device(inserts[3], "builtin.spectrum", &[(0, 0.0)]),
+                ],
+                lanes: vec![],
+            }),
+        })
+        .unwrap();
+    let mut project = editor.project().clone();
+    project.tempo_map = TempoMap::new(vec![
+        TempoPoint::ramp(0.0, 80.0),
+        TempoPoint::constant(16.0, 160.0),
+    ])
+    .unwrap();
+    let ctx = CompileContext::default();
+    let compiled = compile_project_metered(&project, &ctx, SAMPLE_RATE, MAX_BLOCK, None).unwrap();
+    let (mut link, mut core) = builder().build();
+    link.swap_timeline(compiled.timeline).unwrap();
+    link.swap_plan(compiled.plan).unwrap();
+    assert!(link.send(Message::Transport(TransportCommand::Play)));
+    let mut buffer = vec![0.0_f32; 256 * 2];
+    for cycle in 0..1200 {
+        if cycle % 300 == 299 {
+            // Stop and play again: the devices hear the playing state change.
+            assert!(link.send(Message::Transport(TransportCommand::Stop)));
+            assert!(link.send(Message::Transport(TransportCommand::Play)));
+        }
+        core.process(&mut buffer, 2, None);
+        assert!(buffer.iter().all(|s| s.is_finite()), "cycle {cycle}");
+    }
+    for (id, kind, words) in [
+        (inserts[0], "builtin.tuner", 6),
+        (inserts[1], "builtin.eq", 64),
+        (inserts[3], "builtin.spectrum", 64),
+    ] {
+        let read = ctx.readouts.read(id.0).expect("a readout slot");
+        assert_eq!((read.kind, read.values.len()), (kind, words));
+        assert!(read.generation >= 1000, "{kind} published every block");
+    }
+    // The spectrum heard the synth.
+    let spectrum = ctx.readouts.read(inserts[3].0).unwrap();
+    assert!(spectrum.values.iter().any(|db| *db > -60.0), "{spectrum:?}");
+    // Devices without a readout have no slot.
+    assert!(ctx.readouts.read(inserts[2].0).is_none());
+}

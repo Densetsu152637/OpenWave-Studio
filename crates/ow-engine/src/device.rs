@@ -22,6 +22,15 @@
 //! a note that is still held when the gate closes is released. Everything is preallocated, so
 //! this adds no allocation or lock to the audio thread.
 //!
+//! Tempo. Before the device's first block, and whenever the tempo at the block start (from the
+//! timeline's tempo map at the transport position) or the playing state changes, the node calls
+//! [`Device::set_transport`] between two `process` calls. Offline renders and exports run the
+//! same node, so synced timing follows the project tempo there too.
+//!
+//! Readouts. A node built [`with_readout`](DeviceNode::with_readout) copies the device's
+//! [`Device::readout`] into a preallocated buffer after every block and publishes it into its
+//! [`Readout`] slot (see [`crate::readout`]).
+//!
 //! Parameters are fixed when the node is built from the model's device; `Node::set_param`
 //! forwards a live value (clamped to the descriptor's range) for callers that want to change one
 //! without a recompile.
@@ -39,6 +48,7 @@ use ow_dsp::{Device, DeviceInfo, Event, EventKind};
 
 use crate::clips::midi::MidiClipPlayer;
 use crate::graph::{MidiMessage, Node, ProcessContext};
+use crate::readout::Readout;
 
 /// Most note events one block can carry into a device; more are dropped.
 pub const MAX_EVENTS_PER_BLOCK: usize = 4096;
@@ -99,6 +109,10 @@ pub struct DeviceNode {
     live_deferred: [bool; 128],
     /// Deferred offs that were set in an earlier block and go out in this one.
     live_due: [bool; 128],
+    /// The tempo and playing state last given to the device; `None` before the first block.
+    transport_sent: Option<(f64, bool)>,
+    /// Where the device's readout is published, with the buffer it is copied into.
+    readout: Option<(Arc<Readout>, Vec<f32>)>,
 }
 
 impl DeviceNode {
@@ -156,6 +170,29 @@ impl DeviceNode {
             live_pedal: false,
             live_deferred: [false; 128],
             live_due: [false; 128],
+            transport_sent: None,
+            readout: None,
+        }
+    }
+
+    /// Publishes the device's readout into `slot` after every block (allocates the copy
+    /// buffer here, on the control thread).
+    pub fn with_readout(mut self, slot: Arc<Readout>) -> Self {
+        let buffer = vec![0.0; slot.len()];
+        self.readout = Some((slot, buffer));
+        self
+    }
+
+    /// Tells the device the tempo at the block start and whether the transport plays, when
+    /// either changed since the last block (and before the first one).
+    fn send_transport(&mut self, ctx: &ProcessContext<'_>) {
+        let playing = ctx.transport.playing;
+        let timeline = ctx.timing.timeline();
+        let beat = timeline.sample_to_beat(ctx.transport.position, ctx.sample_rate);
+        let tempo = timeline.tempo().bpm_at(beat);
+        if self.transport_sent != Some((tempo, playing)) {
+            self.transport_sent = Some((tempo, playing));
+            self.device.set_transport(tempo, playing);
         }
     }
 
@@ -352,6 +389,7 @@ impl Node for DeviceNode {
 
     fn process(&mut self, ctx: &mut ProcessContext<'_>) {
         let frames = ctx.frames;
+        self.send_transport(ctx);
         self.events.clear();
         if let Some(player) = &mut self.player {
             player.generate(&ctx.timing, &mut self.events);
@@ -427,6 +465,10 @@ impl Node for DeviceNode {
         ctx.outputs
             .channel_mut(1)
             .copy_from_slice(&self.right[..frames]);
+        if let Some((slot, buffer)) = &mut self.readout {
+            self.device.readout(buffer);
+            slot.publish(buffer);
+        }
     }
 
     fn set_param(&mut self, param: u32, value: f32) {

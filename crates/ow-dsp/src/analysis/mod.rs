@@ -5,7 +5,7 @@
 //! [`detect_key`] finds its key from a chromagram. Both take one mono channel, see
 //! [`mono_mixdown`]. Non-finite samples (NaN, infinity) count as silence.
 
-mod fft;
+pub(crate) mod fft;
 pub mod key;
 pub mod tempo;
 
