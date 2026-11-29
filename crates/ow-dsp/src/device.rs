@@ -7,7 +7,7 @@
 //! # Realtime contract
 //!
 //! [`Device::process`], [`Device::process_sidechain`], [`Device::set_param`],
-//! [`Device::reset`] and [`Device::swap_program`] run on the audio thread: they must not allocate, lock, block or perform I/O.
+//! [`Device::reset`], [`Device::set_transport`] and [`Device::swap_program`] run on the audio thread: they must not allocate, lock, block or perform I/O.
 //! Everything is preallocated in [`DeviceInfo::create`] or [`Device::prepare`], both called on a
 //! control thread, as are [`Device::save_state`] and [`Device::load_state`].
 //!
@@ -21,6 +21,7 @@
 //! * **State** ([`Device::save_state`] / [`Device::load_state`]): versioned bytes for anything the
 //!   parameters do not capture; see [`StateError`] and the [`ParamBank`] snapshot format.
 //! * **Latency** ([`Device::latency_frames`]): reported to delay compensation.
+//! * **Tempo** ([`Device::set_transport`]): the song tempo for devices with synced timing.
 //! * **Sidechain** ([`DeviceInfo::sidechain`], [`Device::process_sidechain`]): a device that takes
 //!   a second stereo signal (a compressor keyed from another strip) says so in its info and
 //!   receives the signal in `process_sidechain`.
@@ -273,6 +274,16 @@ pub trait Device: Send {
     /// [`set_param`](Self::set_param); a change takes a recompile to be compensated.
     fn latency_frames(&self) -> u32 {
         0
+    }
+
+    /// Tells the device the song tempo and whether the transport is rolling, for tempo-synced
+    /// timing (a delay set to a note value). The host calls it between `process` calls, whenever
+    /// either value changes and before the first block; like `process` it must not allocate,
+    /// lock or block. A device without tempo-synced behaviour ignores it (the default). Until
+    /// the host calls it a device assumes 120 beats per minute, stopped. A tempo that is not
+    /// finite and positive is ignored.
+    fn set_transport(&mut self, tempo_bpm: f64, playing: bool) {
+        let _ = (tempo_bpm, playing);
     }
 
     /// Like [`process`](Self::process) for a device whose [`DeviceInfo::sidechain`] is set:
