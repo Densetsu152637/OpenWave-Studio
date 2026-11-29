@@ -14,6 +14,7 @@
 //! at the end of its range is bypassed exactly. The longest delay is six seconds; a longer
 //! synced time is shortened to it.
 //!
+//! With the mix at 0 finite input comes out exactly (a sample that is not finite becomes silence).
 //! Mix crossfades: the dry level is `1 - mix` and the repeats come in at `mix`.
 
 use crate::device::{Device, DeviceInfo, Event, ParamDescriptor, Unit};

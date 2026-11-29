@@ -2,7 +2,7 @@
 //!
 //! The stages run in a fixed order: DC block, swap left and right, invert polarity of either
 //! channel, mono sum, width (mid/side), then balance and gain. At its defaults the device is a
-//! bit-exact pass-through. Width scales the side signal (`(L - R) / 2`) and leaves the mid
+//! bit-exact pass-through for finite input (a sample that is not finite becomes silence). Width scales the side signal (`(L - R) / 2`) and leaves the mid
 //! signal alone, so 0 % is mono, 100 % is the input and 200 % doubles the side. Balance is the
 //! plain balance law: moving off centre turns the opposite channel down to silence at the
 //! extreme and never boosts. Gain, balance and width glide over 10 ms; a gain at the bottom of

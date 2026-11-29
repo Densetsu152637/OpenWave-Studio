@@ -5,7 +5,7 @@
 //! sample. The factor may be fractional, in which case the hold lengths alternate. Neither stage
 //! is band-limited: the aliasing and the quantization noise are the effect. At 24 bits the
 //! quantizer is bypassed and at a factor of 1 every frame is sampled. Bits and the factor take
-//! effect at once; the mix glides over 20 ms. With the mix at 0 the output is the input exactly.
+//! effect at once; the mix glides over 20 ms. With the mix at 0 the output is the input exactly (a sample that is not finite becomes silence).
 
 use crate::device::{Device, DeviceInfo, Event, ParamDescriptor, Unit};
 use crate::effects::util::{Smooth, sane_rate, sanitize};

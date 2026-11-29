@@ -18,7 +18,8 @@
 //! The shaper runs at the project sample rate with no oversampling. A curve creates harmonics
 //! above the input's, and those that land above half the sample rate fold back as inharmonic
 //! aliasing, most audibly with hard clipping, folding and high drive on bright material. The
-//! device has no latency in exchange; a 2x oversampled mode is a
+//! device has no latency in exchange (with the mix at 0 finite input comes out exactly, and a
+//! sample that is not finite becomes silence); a 2x oversampled mode is a
 //! possible later addition. Drive, output and mix glide over 20 ms.
 
 use crate::device::{Device, DeviceInfo, Event, ParamDescriptor, Unit};

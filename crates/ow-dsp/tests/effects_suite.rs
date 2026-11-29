@@ -1140,3 +1140,29 @@ fn effects_suite_core_behaviour_holds_at_44100_and_96000() {
         }
     }
 }
+
+#[test]
+fn effects_suite_dry_mix_turns_a_non_finite_sample_into_silence_and_keeps_the_rest_exact() {
+    let cases: [(&str, u32); 6] = [
+        (chorus::KIND, chorus::PARAM_MIX),
+        (flanger::KIND, flanger::PARAM_MIX),
+        (phaser::KIND, phaser::PARAM_MIX),
+        (saturation::KIND, saturation::PARAM_MIX),
+        (bitcrusher::KIND, bitcrusher::PARAM_MIX),
+        (delay::KIND, delay::PARAM_MIX),
+    ];
+    let clean = noise(2_400, 51, 0.8);
+    for (kind, mix) in cases {
+        let mut input = clean.clone();
+        input[100] = f32::NAN;
+        input[200] = f32::INFINITY;
+        let mut device = make(kind, &[(mix, 0.0)]);
+        let (l, _) = run(&mut *device, &input, &input);
+        assert_eq!((l[100], l[200]), (0.0, 0.0), "{kind}");
+        for (i, s) in l.iter().enumerate() {
+            if i != 100 && i != 200 {
+                assert_eq!(*s, clean[i], "{kind} frame {i}");
+            }
+        }
+    }
+}

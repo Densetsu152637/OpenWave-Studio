@@ -4,7 +4,7 @@
 //! a third of a cycle apart, and sit at `delay * (1 + depth / 2 * lfo)` frames; the right
 //! channel's LFO is offset by up to half a cycle (the stereo spread). The wet signal is the
 //! average of the taps. Delay, depth, spread and mix glide, so turning them never clicks. With
-//! the mix at 0 the output is the input exactly.
+//! the mix at 0 the output is the input exactly (a sample that is not finite becomes silence).
 
 use crate::device::{Device, DeviceInfo, Event, ParamDescriptor, Unit};
 use crate::effects::util::{DelayLine, Lfo, Smooth, flush, sane_rate, sanitize};

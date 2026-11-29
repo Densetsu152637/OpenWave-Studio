@@ -4,7 +4,7 @@
 //! exponential, so it sounds even in pitch) and fed back with a signed feedback amount; negative
 //! feedback gives the hollow, odd-harmonic flange. The right channel's sine LFO is offset by up
 //! to half a cycle (the stereo spread). Depth, delay, feedback, spread and mix glide. With the
-//! mix at 0 the output is the input exactly.
+//! mix at 0 the output is the input exactly (a sample that is not finite becomes silence).
 
 use crate::device::{Device, DeviceInfo, Event, ParamDescriptor, Unit};
 use crate::effects::util::{DelayLine, Lfo, Smooth, flush, sane_rate, sanitize};

@@ -5,7 +5,7 @@
 //! rate). The chain's output is mixed with the input, which carves a notch for every pair of
 //! stages, and fed back (signed) to the chain's input; an all-pass chain has unity gain, so any
 //! feedback below 100 % is stable. The right channel's LFO is offset by up to half a cycle (the
-//! stereo spread). With the mix at 0 the output is the input exactly.
+//! stereo spread). With the mix at 0 the output is the input exactly (a sample that is not finite becomes silence).
 
 use std::f64::consts::PI;
 
