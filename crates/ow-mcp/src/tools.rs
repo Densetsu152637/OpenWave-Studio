@@ -9,7 +9,7 @@
 //! Argument field names are snake_case, like the model's own edit commands.
 
 use ow_model::midi::{MidiEdit, MidiRecordMode};
-use ow_model::{EditCommand, MixerRef};
+use ow_model::{AutomationTarget, EditCommand, MixerRef};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -211,6 +211,58 @@ pub struct RecordArgs {
     /// (the default), `overdub` or `loop-merge`.
     #[serde(default)]
     pub midi_mode: Option<MidiRecordMode>,
+}
+
+/// What `automation` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationAction {
+    /// Touch, move or release a control (`phase`), as a hand on a fader does.
+    Touch,
+    /// Arm MIDI learn: the next control change from any MIDI input is mapped to `target`.
+    Learn,
+    /// Disarm MIDI learn.
+    LearnCancel,
+    /// Report what is being recorded and whether MIDI learn is armed.
+    Status,
+}
+
+/// The phase of a touch gesture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TouchPhase {
+    /// The control is grabbed at `value`.
+    Begin,
+    /// The control moved to `value`.
+    Move,
+    /// The control is let go.
+    End,
+}
+
+/// Arguments of `automation`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AutomationArgs {
+    /// What to do.
+    pub action: AutomationAction,
+    /// The parameter, for `touch` and `learn`: `{"type":"strip","strip":{"track":5},"param":"gain"}`
+    /// (params `gain` in dB, `pan` -1 to 1, `mute` 0 or 1, `{"send":<bus id>}` in dB) or
+    /// `{"type":"device","device":7,"param":2}`.
+    #[serde(default)]
+    pub target: Option<AutomationTarget>,
+    /// For `touch`: `begin`, `move` or `end`.
+    #[serde(default)]
+    pub phase: Option<TouchPhase>,
+    /// For `touch` `begin` and `move`: the value in the target's units.
+    #[serde(default)]
+    pub value: Option<f64>,
+    /// For `learn`: the value at controller value 0 (default: the bottom of the target's
+    /// range).
+    #[serde(default)]
+    pub min: Option<f64>,
+    /// For `learn`: the value at controller value 127 (default: the top of the range).
+    #[serde(default)]
+    pub max: Option<f64>,
 }
 
 /// Arguments of `midi_edit`.
@@ -489,6 +541,8 @@ tools! {
         "Scan for third-party CLAP and VST3 plugins: the standard plugin folders of this OS, the CLAP_PATH folders and the extra plugin folders of the preferences (audio_settings set `{\"paths\":{\"pluginDirs\":[\"/absolute/folder\"]}}`). Each plugin file is loaded in a separate process, so a plugin that crashes or hangs is skipped and reported, not fatal; files that did not change are answered from the cache unless force is true. Answers the usable plugins (their `kind` is what a device's kind is set to) and the files that failed.";
     ListPlugins(NoArgs) = "list_plugins",
         "List the plugins the last scan found and the plugin files it had to skip (crashed, timed out or failed to load), without scanning again.";
+    Automation(AutomationArgs) = "automation",
+        "Automation recording and MIDI learn. Lanes themselves are edit commands: add_lane, replace_lane and remove_lane (a lane's target is a device parameter by device id and parameter id, or a strip's gain, pan, mute or the level of its sends to one bus; its points are {beat, value, curve -1..1, shape curve|s_curve|hold} in beat order), set_automation_mode on a strip (off: lanes ignored; read: lanes play, the default; touch, latch, write: lanes play and controls record while the transport plays) and set_midi_mappings. This tool does what a hand on a control does: action touch with phase begin, move (with value) and end, while playing on a strip in touch, latch or write mode, overrides the lane and records; when playback stops the recording is thinned and merged into the lane as one undo step (touch glides back to the lane on release, latch holds the last value until stop, write records the whole pass). Answers recording=false when nothing records (stopped, or a read or off strip); then set the value with an edit instead. learn arms MIDI learn for target: the next control change from a MIDI input becomes a mapping (set_midi_mappings edit), and later changes of that controller move the parameter (recorded like a touch while playing in a recording mode). learn_cancel disarms it; status reports the targets being recorded and the armed learn target.";
     PluginEditor(PluginEditorArgs) = "plugin_editor",
         "Open or close a hosted plugin's own editor window (CLAP and VST3; Windows and macOS). `device` is the id of a plugin device in the project. Changes made in the window arrive as set_device_param edits (one undo step per gesture). On Linux the answer says the editor is unavailable; set the plugin's parameters with the edit tool instead.";
 }

@@ -1,4 +1,4 @@
-use super::record::{RecordOptions, Recorder, Segment, SegmentEnd, apply};
+use super::record::{self, RecordOptions, Recorder, Segment, SegmentEnd, apply};
 use super::*;
 
 fn p(beat: f64, value: f64) -> AutomationPoint {
@@ -121,7 +121,17 @@ fn automation_write_records_the_whole_pass_into_an_empty_lane() {
     let segments = recorder.finish(8.0);
     let options = RecordOptions::for_range(0.0, 1.0, 0.3, false);
     let points = apply(&[], &segments, &options);
-    assert_points(&points, &[(2.0, 0.3), (5.0, 0.8), (8.0, 0.8)]);
+    // The value held at 0.3 until the change at beat 5 (a change after a pause is a step, not
+    // a ramp from the last value).
+    assert_points(
+        &points,
+        &[
+            (2.0, 0.3),
+            (5.0 - record::HOLD_EDGE_BEATS, 0.3),
+            (5.0, 0.8),
+            (8.0, 0.8),
+        ],
+    );
 }
 
 #[test]
@@ -137,25 +147,25 @@ fn automation_read_and_off_record_nothing() {
 #[test]
 fn automation_latch_across_a_loop_wrap_records_each_lap() {
     let mut recorder = Recorder::new(AutomationMode::Latch, 0.0, None, Some((0.0, 8.0)));
-    recorder.touch(6.0, 0.2);
-    recorder.move_to(7.0, 0.4);
-    recorder.move_to(1.0, 0.6);
-    let segments = recorder.finish(3.0);
+    recorder.touch(7.5, 0.2);
+    recorder.move_to(7.75, 0.4);
+    recorder.move_to(0.25, 0.6);
+    let segments = recorder.finish(1.0);
     assert_eq!(segments.len(), 2);
-    assert_eq!((segments[0].from, segments[0].to), (6.0, 8.0));
-    assert_eq!((segments[1].from, segments[1].to), (0.0, 3.0));
+    assert_eq!((segments[0].from, segments[0].to), (7.5, 8.0));
+    assert_eq!((segments[1].from, segments[1].to), (0.0, 1.0));
     let points = apply(&flat(), &segments, &options());
     assert_points(
         &points,
         &[
             (0.0, 0.0),
             (0.0, 0.4),
+            (0.25, 0.6),
             (1.0, 0.6),
-            (3.0, 0.6),
-            (3.0, 0.0),
-            (6.0, 0.0),
-            (6.0, 0.2),
-            (7.0, 0.4),
+            (1.0, 0.0),
+            (7.5, 0.0),
+            (7.5, 0.2),
+            (7.75, 0.4),
             (8.0, 0.4),
             (8.0, 0.0),
             (16.0, 0.0),

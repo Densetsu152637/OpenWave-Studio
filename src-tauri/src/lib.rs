@@ -57,6 +57,8 @@ pub const COMMANDS: &[&str] = &[
     "midi_edit",
     "midi_import",
     "midi_export",
+    "automation_touch",
+    "midi_learn",
     "telemetry_start",
     "telemetry_set_strips",
     "telemetry_stop",
@@ -114,6 +116,7 @@ pub fn run() {
             app.manage(registry);
             app.manage(paths);
             plugins::start_background(app.handle());
+            ipc::automation::start_controller_thread(app.handle());
             app.manage(mcp::McpState::default());
             mcp::sync_with_preferences(app.handle());
             update::setup(app.handle());
@@ -156,6 +159,8 @@ pub fn run() {
             ipc::midi::midi_edit,
             ipc::midi::midi_import,
             ipc::midi::midi_export,
+            ipc::automation::automation_touch,
+            ipc::automation::midi_learn,
             ipc::telemetry_start,
             ipc::telemetry_set_strips,
             ipc::telemetry_stop,

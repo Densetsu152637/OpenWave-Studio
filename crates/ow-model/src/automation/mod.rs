@@ -23,7 +23,7 @@ mod tests;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{BusId, DeviceId, LaneId};
-use crate::model::MixerRef;
+use crate::model::{MixerRef, Project};
 use crate::validate::{MAX_GAIN_DB, MIN_GAIN_DB};
 
 /// Which strip parameter an automation lane drives.
@@ -220,6 +220,66 @@ impl MidiMapping {
     pub fn value(&self, value: u8) -> f64 {
         let t = f64::from(value.min(127)) / 127.0;
         self.min + (self.max - self.min) * t
+    }
+}
+
+impl Project {
+    /// The strip whose [`AutomationMode`] governs `target`: the strip itself for a strip
+    /// parameter, the strip whose instrument or insert slot holds the device for a device
+    /// parameter. `None` when that strip or device does not exist.
+    pub fn automation_owner(&self, target: AutomationTarget) -> Option<MixerRef> {
+        match target {
+            AutomationTarget::Strip { strip, .. } => self.strip(strip).map(|_| strip),
+            AutomationTarget::Device { device, .. } => self
+                .tracks
+                .iter()
+                .find(|t| t.instrument == Some(device) || t.strip.inserts.contains(&device))
+                .map(|t| MixerRef::Track(t.id))
+                .or_else(|| {
+                    self.buses
+                        .iter()
+                        .find(|b| b.strip.inserts.contains(&device))
+                        .map(|b| MixerRef::Bus(b.id))
+                })
+                .or_else(|| {
+                    self.master
+                        .inserts
+                        .contains(&device)
+                        .then_some(MixerRef::Master)
+                }),
+        }
+    }
+
+    /// The mode `target` plays and records in ([`AutomationMode::Read`] when it has no owner).
+    pub fn automation_mode(&self, target: AutomationTarget) -> AutomationMode {
+        self.automation_owner(target)
+            .and_then(|strip| self.strip(strip))
+            .map_or(AutomationMode::Read, |strip| strip.automation)
+    }
+
+    /// The value `target` has without automation, where the model holds it: a strip's gain,
+    /// pan, mute (0 or 1) or the level of its first send to the bus, or a device parameter the
+    /// model sets. `None` for a device parameter at its default (the device's descriptor
+    /// knows it) and for targets that do not exist.
+    pub fn static_value(&self, target: AutomationTarget) -> Option<f64> {
+        match target {
+            AutomationTarget::Strip { strip, param } => {
+                let strip = self.strip(strip)?;
+                match param {
+                    StripParam::Gain => Some(strip.settings.gain_db),
+                    StripParam::Pan => Some(strip.settings.pan),
+                    StripParam::Mute => Some(if strip.settings.mute { 1.0 } else { 0.0 }),
+                    StripParam::Send(bus) => strip
+                        .sends
+                        .iter()
+                        .find(|send| send.target == bus)
+                        .map(|send| send.level_db),
+                }
+            }
+            AutomationTarget::Device { device, param } => {
+                self.devices.get(&device)?.params.get(&param).copied()
+            }
+        }
     }
 }
 

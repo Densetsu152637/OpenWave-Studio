@@ -51,6 +51,7 @@ Every tool returns structured content (JSON) and a short text summary. Argument 
 | `library_search` | Searches the scanned library by words, tags, tempo range (`bpm_min`, `bpm_max`, `include_half_double`) and `key` (such as `Am`); answers path, tempo, key, length and tags. |
 | `library_preview` | `start` plays a library file (`path` from `library_search`) through the output, stretched to the project tempo, optionally shifted by `semitones`; `stop` ends it. |
 | `record` | `arm` or disarm an audio or MIDI track, `start` and `stop` recording (`midi_mode` on `start` for MIDI tracks). The takes become clips when recording stops. |
+| `automation` | `touch` a control (`phase` `begin`, `move` with `value`, `end`) while the transport plays on a strip in touch, latch or write mode: the value overrides the lane and is recorded into it when playback stops. `learn` arms MIDI learn for a `target` (optional `min` and `max`), `learn_cancel` disarms it, `status` lists what is recording. |
 | `midi_edit` | Quantize, legato, humanize, transpose, scale or set velocity on the notes of a MIDI clip (or on chosen notes), computed by OpenWave, as one undo step. |
 | `import_midi` | Reads a `.mid` file (format 0 or 1) into MIDI clips, on new MIDI tracks with a synth or on one existing MIDI track. |
 | `export_midi` | Writes MIDI clips, the clips of tracks or every MIDI track to a `.mid` file. |
@@ -131,6 +132,18 @@ Everything in the mixer view is an `edit` command:
 - **Feedback is refused**: any `set_strip_settings`, `set_sends` or `set_device_sidechain` that would feed a strip back into itself (bus A into bus B into bus A, a key taken from the master or from a strip downstream of the device) fails with "the routing would feed a strip back into itself" and names the strips along the loop; nothing changes.
 
 Live meters (peak and RMS per strip, the master's momentary, short-term and integrated loudness) are shown in the mixer view only; an agent measures with `analyze`, which reports the same loudness offline.
+
+### Automation
+
+A lane is an `edit` entity like a clip: `add_lane` (an id from `alloc_ids`), `replace_lane` and `remove_lane`, with `{"id", "target", "points", "enabled"}`.
+
+- **Targets**: a device parameter `{"type": "device", "device": id, "param": n}` (the parameter ids `get_device_types` lists; a hosted plugin's parameter id works the same way) or a strip parameter `{"type": "strip", "strip": {"track": id}, "param": p}` with `p` one of `"gain"` (dB), `"pan"` (-1 to 1), `"mute"` (0 or 1; 0.5 and up mutes) or `{"send": bus id}` (the level in dB of the strip's sends to that bus).
+- **Points**: `{"beat", "value", "curve", "shape"}` in beat order (two points may share a beat: a step). The segment to the next point follows `shape`: `"curve"` (linear at `curve` 0; positive `curve` up to 1 starts slowly, negative starts fast), `"s_curve"` (slow at both ends; `curve` steepens or flattens it) or `"hold"` (the value holds, then steps). Before the first point the value is the first point's, after the last the last point's.
+- **Modes**: `set_automation_mode` with a strip `target` and `mode`: `off` (lanes ignored), `read` (lanes play; the default), `touch`, `latch` or `write`. A device's lanes follow the mode of the strip it sits on.
+- **Recording**: in touch, latch or write mode, while the transport plays, `automation` `touch` overrides the lane with the value and records it. `touch` records from `begin` to `end` and then glides back to the lane over a quarter beat; `latch` keeps the last value after `end` until playback stops; `write` records every lane of the strip from `transport` `play` on (starting from the lane's value) and whatever is touched. `transport` `stop` writes what was recorded into the lanes (a lane is added for a target that had none), thinned so the line stays within 0.5 % of the control's range, as one undo step "Record automation". A loop wrap records each lap over the last.
+- **MIDI learn**: `automation` `learn` with a `target` arms it; the next control change from any connected MIDI input becomes a mapping in the project's `midi_mappings` (`{"channel", "controller", "target", "min", "max"}`, also editable with `set_midi_mappings`). A mapped controller moves its target: while playing in a recording mode it records like a touch (released 0.4 s after its last change), otherwise it edits the value (a burst of changes is one undo step, "MIDI control").
+
+Playback is sample-accurate: faders, mute, pan and sends follow their lanes per sample; device parameters are set in steps of at most 32 samples and on every breakpoint's exact sample. Hosted plugins accept lanes but do not follow them yet.
 
 ## Safety and file access
 

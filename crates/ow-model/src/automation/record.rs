@@ -25,6 +25,14 @@ use super::{AutomationMode, AutomationPoint, CurveShape, thin, value_at};
 /// How long a touch-mode release takes to return to the lane, in beats.
 pub const TOUCH_RETURN_BEATS: f64 = 0.25;
 
+/// A change that follows the previous one by more than this many beats is recorded as a hold of
+/// the previous value up to just before it (the parameter did not move in between); closer
+/// changes are joined by a straight line, like a hand moving a fader.
+pub const HOLD_GAP_BEATS: f64 = 0.25;
+
+/// How far before a change after a hold the held value is written, in beats.
+pub const HOLD_EDGE_BEATS: f64 = 1.0 / 128.0;
+
 /// Default thinning tolerance as a fraction of the target's control range.
 pub const DEFAULT_TOLERANCE_FRACTION: f64 = 0.005;
 
@@ -149,7 +157,13 @@ impl Recorder {
             match segment.values.last_mut() {
                 // Two values at one beat: the later one wins.
                 Some(last) if last.0 >= beat => last.1 = value,
-                _ => segment.values.push((beat, value)),
+                Some(&mut (at, held)) => {
+                    if beat - at > HOLD_GAP_BEATS && held != value {
+                        segment.values.push((beat - HOLD_EDGE_BEATS, held));
+                    }
+                    segment.values.push((beat, value));
+                }
+                None => segment.values.push((beat, value)),
             }
             segment.to = beat.max(segment.to);
         }

@@ -35,10 +35,11 @@ use ow_ipc::{
 };
 use ow_mcp::listener::{McpListener, announce_disabled};
 use ow_mcp::tools::{
-    AnalyzeArgs, AudioAction, AudioSettingsArgs, EditArgs, EditorAction, ExportMidiArgs,
-    ExportWavArgs, ImportAudioArgs, ImportMidiArgs, LibraryPreviewAction, LibraryPreviewArgs,
-    LibraryScanAction, LibraryScanArgs, LibrarySearchArgs, MidiEditArgs, PluginEditorArgs,
-    ProjectAction, ProjectArgs, RecordAction, RecordArgs, TransportAction, TransportArgs,
+    AnalyzeArgs, AudioAction, AudioSettingsArgs, AutomationAction, AutomationArgs, EditArgs,
+    EditorAction, ExportMidiArgs, ExportWavArgs, ImportAudioArgs, ImportMidiArgs,
+    LibraryPreviewAction, LibraryPreviewArgs, LibraryScanAction, LibraryScanArgs,
+    LibrarySearchArgs, MidiEditArgs, PluginEditorArgs, ProjectAction, ProjectArgs, RecordAction,
+    RecordArgs, TouchPhase, TransportAction, TransportArgs,
 };
 use ow_mcp::{Server, ToolBackend, ToolCall, ToolError, ToolOutput, endpoint};
 use serde_json::{Value, json};
@@ -147,6 +148,7 @@ impl ToolBackend for AppBackend {
             ToolCall::LibrarySearch(args) => self.library_search(&args),
             ToolCall::LibraryPreview(args) => self.library_preview(&args),
             ToolCall::Record(args) => self.record(&args),
+            ToolCall::Automation(args) => self.automation(&args),
             ToolCall::MidiEdit(args) => self.midi_edit(&args),
             ToolCall::ImportMidi(args) => self.import_midi(&args),
             ToolCall::ExportMidi(args) => self.export_midi(&args),
@@ -386,7 +388,7 @@ impl AppBackend {
     fn transport(&self, args: &TransportArgs) -> Result<ToolOutput, String> {
         let engine_state = self.engine_state();
         match args.action {
-            TransportAction::Play => send_transport(engine_state, TransportCommand::Play)?,
+            TransportAction::Play => self.ipc().transport_play(engine_state.engine())?,
             TransportAction::Stop => self.ipc().transport_stop(engine_state.engine())?,
             TransportAction::Locate => {
                 let beats = args
@@ -654,6 +656,54 @@ impl AppBackend {
                     json!({"playing": false}),
                     "Preview stopped.",
                 ))
+            }
+        }
+    }
+
+    fn automation(&self, args: &AutomationArgs) -> Result<ToolOutput, String> {
+        let engine = self.engine_state().engine();
+        let ipc = self.ipc();
+        match args.action {
+            AutomationAction::Touch => {
+                let target = args.target.ok_or("touch needs `target`")?;
+                let phase = args
+                    .phase
+                    .ok_or("touch needs `phase`: begin, move or end")?;
+                let reply = ipc.automation_touch(engine, engine, target, phase, args.value)?;
+                let summary = match (reply.recording, phase) {
+                    (false, _) => {
+                        "Not recorded: the transport is stopped or the strip's automation mode is \
+                         off or read; set the value with an edit instead."
+                    }
+                    (true, TouchPhase::End) => "Released; the recording continues until stop.",
+                    (true, _) => "Recording; stop the transport to write the lane.",
+                };
+                Ok(ToolOutput::new(to_json(&reply)?, summary))
+            }
+            AutomationAction::Learn => {
+                let target = args.target.ok_or("learn needs `target`")?;
+                let status = ipc.midi_learn(Some(target), args.min, args.max)?;
+                Ok(ToolOutput::new(
+                    to_json(&status)?,
+                    "MIDI learn armed: move a controller to map it.",
+                ))
+            }
+            AutomationAction::LearnCancel => {
+                let status = ipc.midi_learn(None, None, None)?;
+                Ok(ToolOutput::new(to_json(&status)?, "MIDI learn disarmed."))
+            }
+            AutomationAction::Status => {
+                let status = ipc.automation_status();
+                let summary = format!(
+                    "{} target(s) recording; MIDI learn {}.",
+                    status.recording.len(),
+                    if status.learning.is_some() {
+                        "armed"
+                    } else {
+                        "off"
+                    }
+                );
+                Ok(ToolOutput::new(to_json(&status)?, summary))
             }
         }
     }
@@ -995,6 +1045,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("midi_edit", "midi_edit"),
     ("midi_import", "import_midi"),
     ("midi_export", "export_midi"),
+    ("automation_touch", "automation"),
+    ("midi_learn", "automation"),
 ];
 
 /// The tool that does what each `UiCommand` variant does. `begin`, `end` and `cancel` are the

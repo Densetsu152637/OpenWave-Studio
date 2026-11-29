@@ -59,7 +59,8 @@ pub use graph::{
     RecordSwapError, SwapError, Telemetry, default_worker_count,
 };
 pub use midi_hub::{
-    MIDI_RING_CAPACITY, MIDI_RINGS, MidiHub, MidiInputSelection, MidiPortState, MidiStatus,
+    ControlChange, MIDI_RING_CAPACITY, MIDI_RINGS, MidiHub, MidiInputSelection, MidiPortState,
+    MidiStatus,
 };
 pub use mixer::{
     LoudnessMeter, LoudnessNode, LoudnessState, MixState, balance_gains, fader_gain, pan_gains,
@@ -425,6 +426,21 @@ impl Engine {
                 Ok(ProjectSwap::default())
             }
         }
+    }
+
+    /// Where the transport is, in beats of the playing project's tempo map, and whether it is
+    /// moving, as of the last audio cycle. `None` while no stream is open or no project plays.
+    pub fn transport_beats(&self) -> Option<(f64, bool)> {
+        let rate = lock(&self.live).as_ref()?.sample_rate;
+        let project = self.current_project()?;
+        let position = self.bank.position();
+        let playing = self.bank.transport_flags() & ow_ipc::TRANSPORT_PLAYING != 0;
+        Some((
+            project
+                .tempo_map
+                .samples_to_beats(position as f64, rate.max(1)),
+            playing,
+        ))
     }
 
     /// The project the engine plays (or will play once a stream opens).

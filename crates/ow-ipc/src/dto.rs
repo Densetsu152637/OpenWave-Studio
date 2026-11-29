@@ -8,8 +8,8 @@
 
 use ow_model::ids::{BusId, ClipId, DeviceId, LaneId, MarkerId, MediaId, PatternId, TrackId};
 use ow_model::{
-    AutomationLane, Bus, Clip, Device, EditCommand, KeyInfo, Marker, MediaItem, MidiMapping,
-    Pattern, Project, ProjectSettings, Strip, Track,
+    AutomationLane, AutomationTarget, Bus, Clip, Device, EditCommand, KeyInfo, Marker, MediaItem,
+    MidiMapping, Pattern, Project, ProjectSettings, Strip, Track,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -321,6 +321,24 @@ pub struct MidiEditReply {
     pub notes_before: u32,
     /// Notes in the clip after it (fewer when a transpose moved notes out of range).
     pub notes_after: u32,
+}
+
+/// What `automation_touch` answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TouchReply {
+    /// The touch was recorded (and its value overrides the lane). False when nothing records:
+    /// the transport is stopped or the strip's mode is off or read; the caller then changes the
+    /// value with an ordinary edit.
+    pub recording: bool,
+}
+
+/// Automation recording and MIDI learn state (`midi_learn` answers it).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct AutomationStatus {
+    /// Targets recorded in the current pass of the transport, in target order.
+    pub recording: Vec<AutomationTarget>,
+    /// The target MIDI learn maps the next control change to, when armed.
+    pub learning: Option<AutomationTarget>,
 }
 
 /// What a command answers: the sequence number after it (unchanged when the command did not

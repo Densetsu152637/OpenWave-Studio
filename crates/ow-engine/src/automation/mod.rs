@@ -515,34 +515,7 @@ impl<'a> ProjectAutomation<'a> {
     /// The mode of the strip that owns `target` (a device's strip is the one whose slot holds
     /// it).
     fn mode(&self, target: AutomationTarget) -> AutomationMode {
-        let strip = match target {
-            AutomationTarget::Strip { strip, .. } => self.project.strip(strip),
-            AutomationTarget::Device { device, .. } => self.device_strip(device),
-        };
-        strip.map_or(AutomationMode::Read, |s| s.automation)
-    }
-
-    fn device_strip(&self, device: ow_model::DeviceId) -> Option<&'a ow_model::Strip> {
-        let project = self.project;
-        project
-            .tracks
-            .iter()
-            .find(|t| t.instrument == Some(device) || t.strip.inserts.contains(&device))
-            .map(|t| &t.strip)
-            .or_else(|| {
-                project
-                    .buses
-                    .iter()
-                    .find(|b| b.strip.inserts.contains(&device))
-                    .map(|b| &b.strip)
-            })
-            .or_else(|| {
-                project
-                    .master
-                    .inserts
-                    .contains(&device)
-                    .then_some(&project.master)
-            })
+        self.project.automation_mode(target)
     }
 
     /// The automation of `target` with the given value bounds and static value, or `None` when

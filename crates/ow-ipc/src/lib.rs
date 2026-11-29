@@ -54,8 +54,8 @@ pub use devices::{
     PluginScanSummary, device_descriptors,
 };
 pub use dto::{
-    CommandReply, HistoryState, MAX_ALLOC_IDS, MediaImportReply, MidiEditReply, MidiExportReply,
-    MidiImportReply, ModelPatch, PatchOp, Snapshot, UiCommand,
+    AutomationStatus, CommandReply, HistoryState, MAX_ALLOC_IDS, MediaImportReply, MidiEditReply,
+    MidiExportReply, MidiImportReply, ModelPatch, PatchOp, Snapshot, TouchReply, UiCommand,
 };
 pub use library::{
     LibraryEntryInfo, LibraryKey, LibraryPreviewReply, LibraryQuery, LibraryScanAction,

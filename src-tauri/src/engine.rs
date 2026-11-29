@@ -377,7 +377,11 @@ pub(crate) fn send_transport(state: &EngineState, command: TransportCommand) -> 
 /// Starts playback from the current position.
 #[tauri::command]
 pub async fn transport_play(app: AppHandle) -> Result<(), String> {
-    blocking(move || send_transport(&app.state::<EngineState>(), TransportCommand::Play)).await
+    blocking(move || {
+        let engine = app.state::<EngineState>();
+        app.state::<IpcState>().transport_play(engine.engine())
+    })
+    .await
 }
 
 /// Stops playback; the position holds. While recording, also ends the recording and adds the

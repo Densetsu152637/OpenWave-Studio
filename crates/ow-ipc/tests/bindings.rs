@@ -17,6 +17,7 @@ use ow_ipc::{
     LibraryScanStatus, LibrarySearchReply, MediaImportReply, MidiEditReply, MidiExportReply,
     MidiImportReply, ModelPatch, PatchOp, PluginScanSummary, Project, Session, Snapshot, UiCommand,
 };
+use ow_ipc::{AutomationStatus, TouchReply};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
@@ -64,6 +65,8 @@ fn export_bindings() {
     LibraryScanAction::export_all(&cfg).unwrap();
     LibraryScanStatus::export_all(&cfg).unwrap();
     LibraryPreviewReply::export_all(&cfg).unwrap();
+    TouchReply::export_all(&cfg).unwrap();
+    AutomationStatus::export_all(&cfg).unwrap();
 }
 
 #[derive(Serialize)]

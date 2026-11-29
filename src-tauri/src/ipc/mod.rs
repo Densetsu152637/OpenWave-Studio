@@ -26,12 +26,16 @@
 //!   so they need no command of their own; the engine plays them after each recompile.
 //! * `record_set_arm` / `record_start` ([`record`]): arming audio tracks (session state shown in
 //!   the mirror) and recording on them; `transport_stop` ends a recording and adds the takes.
+//! * `automation_touch` / `midi_learn` ([`automation`]): touching a control while recording
+//!   automation, and MIDI learn; `transport_play` starts an automation pass and
+//!   `transport_stop` merges what it recorded into the lanes.
 //!
 //! What is not wired yet: fine-grained updates that skip the recompile (fader and mute changes
 //! could travel as `Message::SetParam` using `ow_engine::fader_gain`) and telemetry for strips
 //! beyond the 256 meter slots.
 
 pub mod analysis;
+pub mod automation;
 pub mod bridge;
 pub mod control;
 pub mod export;
@@ -84,6 +88,9 @@ pub struct IpcState {
     recording: Mutex<Option<record::ActiveRecording>>,
     /// The loop library: the last index, the running scan (see [`library`]).
     library: Arc<Mutex<library::LibraryState>>,
+    /// Automation passes, MIDI learn and controller gestures (see [`automation`]); locked after
+    /// `control`.
+    automation: Mutex<automation::AutomationState>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -112,6 +119,7 @@ impl IpcState {
             builds: Mutex::new(Vec::new()),
             recording: Mutex::new(None),
             library: Arc::default(),
+            automation: Mutex::default(),
         }
     }
 }
