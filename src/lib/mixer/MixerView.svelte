@@ -10,6 +10,16 @@
     readout,
     setPanLawCommand,
   } from "./mixer";
+  import {
+    LAYOUT_VARS,
+    PANEL_KEY,
+    PANEL_MIN,
+    clampPanel,
+    panelHeight,
+    panelMax,
+    parsePanelHeight,
+    type PanelSpace,
+  } from "./layout";
   import { addStripInsert } from "../devices/chain";
   import { loadDescriptors } from "../devices/descriptors";
   import { descriptorFor, setParamCommand } from "../devices/params";
@@ -58,12 +68,73 @@
   const shownDevice = $derived(shown === null ? undefined : project.devices.get(shown));
   const shownDescriptor = $derived(shownDevice ? descriptorFor(descriptors, shownDevice) : undefined);
 
-  async function run(action: () => Promise<unknown>) {
+  /** Runs an action; false when it threw (the error is reported). */
+  async function run(action: () => Promise<unknown>): Promise<boolean> {
     try {
       await action();
+      return true;
     } catch (error) {
       onError(String(error));
+      return false;
     }
+  }
+
+  // The device panel: measured against the view, capped so the strips keep their fader, and
+  // resizable by dragging its top edge (the height is remembered in browser storage).
+  let viewHeight = $state(0);
+  let barHeight = $state(0);
+  let savedPanel = $state<number | null>(loadPanel());
+  let panelDrag: { pointer: number; startY: number; startHeight: number } | null = null;
+  function loadPanel(): number | null {
+    try {
+      return parsePanelHeight(localStorage.getItem(PANEL_KEY));
+    } catch {
+      return null;
+    }
+  }
+  function storePanel(height: number | null) {
+    try {
+      if (height === null) localStorage.removeItem(PANEL_KEY);
+      else localStorage.setItem(PANEL_KEY, String(height));
+    } catch {
+      // Browser storage can be unavailable; the panel still resizes.
+    }
+  }
+  const panelSpace = $derived<PanelSpace>({ available: viewHeight || 800, reserve: barHeight });
+  const panelPx = $derived(panelHeight(savedPanel, panelSpace));
+  const panelHigh = $derived(panelMax(panelSpace));
+  function panelDown(event: PointerEvent) {
+    if (event.button !== 0) return;
+    try {
+      (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    } catch {
+      // Capture is only a convenience.
+    }
+    panelDrag = { pointer: event.pointerId, startY: event.clientY, startHeight: panelPx };
+    event.preventDefault();
+  }
+  function panelMove(event: PointerEvent) {
+    if (!panelDrag || event.pointerId !== panelDrag.pointer) return;
+    savedPanel = clampPanel(
+      panelDrag.startHeight + panelDrag.startY - event.clientY,
+      panelSpace,
+    );
+  }
+  function panelUp(event: PointerEvent) {
+    if (!panelDrag || event.pointerId !== panelDrag.pointer) return;
+    panelDrag = null;
+    storePanel(savedPanel);
+  }
+  function panelReset() {
+    savedPanel = null;
+    storePanel(null);
+  }
+  function panelKey(event: KeyboardEvent) {
+    const step = event.key === "ArrowUp" ? 24 : event.key === "ArrowDown" ? -24 : 0;
+    if (step === 0) return;
+    event.preventDefault();
+    savedPanel = clampPanel(panelPx + step, panelSpace);
+    storePanel(savedPanel);
   }
 
   const edit = (command: EditCommand) => run(() => commandsApi.edit(command));
@@ -109,8 +180,8 @@
   });
 </script>
 
-<section class="mixer" aria-label="Mixer">
-  <header class="bar">
+<section class="mixer" aria-label="Mixer" style={LAYOUT_VARS} bind:clientHeight={viewHeight}>
+  <header class="bar" bind:offsetHeight={barHeight}>
     <h2>Mixer</h2>
     <label>
       Pan law
@@ -151,7 +222,24 @@
     {/each}
   </div>
   {#if shownDevice && shownDescriptor}
-    <div class="panel">
+    <div
+      class="panel-handle"
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="Resize device panel"
+      aria-valuemin={PANEL_MIN}
+      aria-valuemax={panelHigh}
+      aria-valuenow={panelPx}
+      title="Drag to resize (double-click to reset)"
+      tabindex="0"
+      onpointerdown={panelDown}
+      onpointermove={panelMove}
+      onpointerup={panelUp}
+      onpointercancel={panelUp}
+      ondblclick={panelReset}
+      onkeydown={panelKey}
+    ></div>
+    <div class="panel" style:height="{panelPx}px">
       <div class="panel-head">
         <strong>{shownDevice.name}</strong>
         <button type="button" aria-label="Close panel" onclick={() => (shown = null)}>&times;</button>
@@ -171,7 +259,8 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto; /* scrolls when the strips and the panel cannot both keep their minimum */
     background: var(--bg);
   }
   .bar {
@@ -197,13 +286,29 @@
     gap: 4px;
     padding: 6px;
     overflow: auto;
-    flex: 1;
-    align-items: flex-start;
+    align-items: stretch;
+    flex: 1 0 var(--strips-min);
+    min-height: var(--strips-min);
+  }
+  .panel-handle {
+    flex: none;
+    height: 6px;
+    margin-bottom: -6px;
+    position: relative;
+    z-index: 5;
+    cursor: ns-resize;
+    touch-action: none;
+  }
+  .panel-handle:hover,
+  .panel-handle:focus-visible {
+    background: color-mix(in srgb, var(--accent) 50%, transparent);
+    outline: none;
   }
   .panel {
+    flex: none;
+    box-sizing: border-box;
     border-top: 1px solid var(--border);
     background: var(--panel);
-    max-height: 40%;
     overflow: auto;
     padding: 6px;
   }

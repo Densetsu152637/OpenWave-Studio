@@ -14,10 +14,8 @@
     parseSource,
     readout,
     sendTargets,
-    setOutputCommand,
     setSendsCommand,
     setSidechainCommand,
-    setStripCommand,
     sidechainSources,
     snapPan,
     sourceValue,
@@ -25,6 +23,7 @@
     withoutSend,
     type MixerColumn,
   } from "./mixer";
+  import { applyEdit, effectiveSettings, reconcilePending, settleEdit, type Pending } from "./pending";
   import { descriptorFor } from "../devices/params";
   import { removeInsertCommand, toggleBypassCommand } from "../devices/chain";
   import type { MirrorProject } from "../stores/apply";
@@ -59,12 +58,20 @@
     meter: { peak: [number, number]; rms: [number, number] } | null;
     /** The device whose panel is open, if any. */
     shownDevice: number | null;
-    onEdit: (command: EditCommand) => void;
+    /** Resolves to false when the edit was refused. */
+    onEdit: (command: EditCommand) => void | Promise<boolean | void>;
     onAddInsert: (descriptor: DeviceDescriptor) => void;
     onShowDevice: (device: Device) => void;
   } = $props();
 
-  const settings = $derived(column.strip.settings);
+  /** Fields changed here that the project mirror does not show yet, so quick edits compose. */
+  let pending = $state.raw<Pending>({});
+  const mirror = $derived(column.strip.settings);
+  const settings = $derived(effectiveSettings(mirror, pending));
+  $effect(() => {
+    const next = reconcilePending(pending, mirror);
+    if (next !== pending) pending = next;
+  });
   const isMaster = $derived(column.kind === "master");
   const inserts = $derived(
     column.strip.inserts
@@ -87,8 +94,14 @@
   const gain = $derived(fading ?? settings.gain_db);
   const pan = $derived(panning ?? settings.pan);
 
-  const set = (change: Partial<StripSettings>) =>
-    onEdit(setStripCommand(column.ref, settings, change));
+  const set = (change: Partial<StripSettings>) => {
+    const edit = applyEdit(column.ref, mirror, pending, change);
+    pending = edit.pending;
+    void Promise.resolve(onEdit(edit.command)).then(
+      (ok) => (pending = settleEdit(pending, change, mirror, ok !== false)),
+      () => (pending = settleEdit(pending, change, mirror, false)),
+    );
+  };
   const keyed = (device: Device) => descriptorFor(descriptors, device)?.sidechain === true;
   const sourceName = (source: MixerRef) => {
     if (source === "master") return "Master";
@@ -269,7 +282,7 @@
       value={outputValue(settings.output)}
       onchange={(event) => {
         const output = parseOutput(event.currentTarget.value);
-        if (output !== null) onEdit(setOutputCommand(column.ref, settings, output));
+        if (output !== null) set({ output });
       }}
     >
       <option value="master">→ Master</option>
@@ -277,6 +290,10 @@
         <option value={String(bus.id)}>→ {bus.name}</option>
       {/each}
     </select>
+  {:else}
+    <!-- The master has no sends or output; blank rows keep its fader level with the others. -->
+    <div class="sends" aria-hidden="true"></div>
+    <div class="output"></div>
   {/if}
 
   <div class="pan">
@@ -380,7 +397,10 @@
   .strip {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    box-sizing: border-box;
+    align-self: stretch;
+    min-height: var(--strip-min); /* row sizes come from layout.ts via the view */
+    gap: var(--strip-gap);
     width: 132px;
     min-width: 132px;
     padding: 4px;
@@ -397,6 +417,10 @@
     flex-direction: column;
     border-top: 3px solid var(--border);
     padding-top: 2px;
+    box-sizing: border-box;
+    flex: none;
+    height: var(--row-header);
+    overflow: hidden;
   }
   .name {
     font-weight: 600;
@@ -407,15 +431,25 @@
   .kind {
     color: var(--muted);
   }
+  /* Fixed-height areas that scroll inside the strip, so faders line up across strips. */
+  .inserts {
+    height: var(--row-inserts);
+  }
+  .sends {
+    height: var(--row-sends);
+  }
   .inserts,
   .sends {
     display: flex;
     flex-direction: column;
+    flex: none;
     gap: 2px;
-    min-height: 40px;
+    overflow-x: hidden;
+    overflow-y: auto;
   }
   .slot,
   .send {
+    flex: none;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -464,6 +498,14 @@
     width: 100%;
     min-width: 0;
   }
+  .output {
+    flex: none;
+    box-sizing: border-box;
+    height: var(--row-output);
+  }
+  .add {
+    flex: none;
+  }
   .target {
     flex: 1;
     min-width: 0;
@@ -475,6 +517,8 @@
     width: 100%;
   }
   .pan {
+    flex: none;
+    height: var(--row-pan);
     display: flex;
     align-items: center;
     gap: 4px;
@@ -489,6 +533,8 @@
     color: var(--muted);
   }
   .buttons {
+    flex: none;
+    height: var(--row-buttons);
     display: flex;
     gap: 2px;
   }
@@ -500,7 +546,8 @@
     display: flex;
     justify-content: center;
     gap: 6px;
-    height: 180px;
+    flex: 1;
+    min-height: var(--row-fader);
   }
   .fader {
     writing-mode: vertical-lr;
@@ -538,6 +585,8 @@
     background: var(--danger);
   }
   .readouts {
+    flex: none;
+    height: var(--row-readouts);
     display: flex;
     justify-content: space-between;
     color: var(--muted);

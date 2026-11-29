@@ -58,7 +58,7 @@ pub use devices::{
 };
 pub use dto::{
     CommandReply, HistoryState, MAX_ALLOC_IDS, MediaImportReply, MidiEditReply, MidiExportReply,
-    MidiImportReply, ModelPatch, PatchOp, Snapshot, UiCommand,
+    MidiImportReply, ModelPatch, PatchOp, SamplerLoad, SamplerLoadReply, Snapshot, UiCommand,
 };
 pub use library::{
     LibraryEntryInfo, LibraryKey, LibraryPreviewReply, LibraryQuery, LibraryScanAction,

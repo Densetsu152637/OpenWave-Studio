@@ -50,6 +50,8 @@ export type { LibraryScanAction } from "./generated/LibraryScanAction";
 export type { LibraryScanStatus } from "./generated/LibraryScanStatus";
 export type { LibrarySearchReply } from "./generated/LibrarySearchReply";
 export type { MediaImportReply } from "./generated/MediaImportReply";
+export type { SamplerLoad } from "./generated/SamplerLoad";
+export type { SamplerLoadReply } from "./generated/SamplerLoadReply";
 export type { MediaItem } from "./generated/MediaItem";
 export type { MonitorMode } from "./generated/MonitorMode";
 export type { MixerRef } from "./generated/MixerRef";

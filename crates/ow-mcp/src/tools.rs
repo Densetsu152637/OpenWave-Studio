@@ -246,6 +246,40 @@ pub struct ImportMidiArgs {
     pub apply_tempo: bool,
 }
 
+/// What `sampler` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SamplerAction {
+    /// Load an SFZ file (`path`); its samples are imported into the media pool.
+    LoadSfz,
+    /// Load one audio file (`path`) across the keyboard from `root_key`.
+    LoadSample,
+    /// Remove the program; the sampler is silent.
+    Clear,
+}
+
+/// Arguments of `sampler`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SamplerArgs {
+    /// The sampler device: a device of kind `builtin.sampler` (for example a MIDI track's
+    /// instrument).
+    pub device: u64,
+    /// What to do.
+    pub action: SamplerAction,
+    /// Absolute path of the `.sfz` file (`load_sfz`) or the audio file (`load_sample`).
+    #[serde(default)]
+    pub path: Option<String>,
+    /// `load_sample`: the key the sample plays at its recorded pitch (0 to 127). Omitted, the
+    /// root key stored in the file (a WAV `smpl` chunk), else 60 (middle C).
+    #[serde(default)]
+    pub root_key: Option<u8>,
+    /// `load_sample`: play to the end whatever the key does (drum hits). Otherwise the
+    /// note-off releases the sample and a loop stored in the file sustains it.
+    #[serde(default)]
+    pub one_shot: bool,
+}
+
 /// Arguments of `export_midi`.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -502,6 +536,8 @@ tools! {
         "List the plugins the last scan found and the plugin files it had to skip (crashed, timed out or failed to load), without scanning again.";
     ReadDeviceReadout(DeviceReadoutArgs) = "read_device_readout",
         "Read what a measuring device hears right now, as its panel shows it: a tuner (`builtin.tuner`: detected, frequency_hz, note, note_name such as A4, cents -50 to 50, clarity, level_db), a spectrum analyzer (`builtin.spectrum`) or the analyzer of the EQ (`builtin.eq`): `spectrum.band_hz` (64 band centres, 20 Hz to 20 kHz) and `spectrum.levels_db` (dBFS, a full-scale sine reads 0, floor -120). Values come from the live engine while audio runs (play the project, or monitor an input); `generation` grows with every update, so an unchanged value means the device is not running (bypassed, or audio stopped). A device analyses only while its readout is read; when nobody read it in the last second this tool switches it on and answers about 200 ms later, so one call returns current values. Without `device` every measuring device is read.";
+    Sampler(SamplerArgs) = "sampler",
+        "Give a sampler device (kind `builtin.sampler`, a MIDI track's instrument added with the edit tool) something to play: `load_sfz` reads an SFZ instrument file (the SFZ subset the sampler supports: key and velocity zones, round robin, loops, envelopes, choke groups) and imports every sample it names into the media pool (relative sample paths, after the file's default_path, are resolved from the folder the .sfz file is in; backslashes work); `load_sample` maps one audio file across the keyboard from `root_key` (`one_shot` for drum hits); `clear` removes the program. One undo step; the program is saved with the project, and its media cannot be removed from the pool while it uses them. Answers the count of zones that play (regions whose sample is missing are left out), the sample count, the key range, the samples that could not be found (their zones are silent) and what the SFZ reader skipped. Reads files with the user's own file access. The sampler's Attack, Decay, Sustain and Release parameters shape single samples, not SFZ programs, which carry their own envelopes.";
     PluginEditor(PluginEditorArgs) = "plugin_editor",
         "Open or close a hosted plugin's own editor window (CLAP and VST3; Windows and macOS). `device` is the id of a plugin device in the project. Changes made in the window arrive as set_device_param edits (one undo step per gesture). On Linux the answer says the editor is unavailable; set the plugin's parameters with the edit tool instead.";
 }

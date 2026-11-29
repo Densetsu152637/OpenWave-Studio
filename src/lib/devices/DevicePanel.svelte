@@ -3,6 +3,8 @@
   import type { PanelControl } from "./params";
   import type { Device, DeviceDescriptor, ParamDescriptorDto } from "../ipc/types";
   import { effectPanelFor } from "./effects";
+  import SamplerPanel from "./sampler/SamplerPanel.svelte";
+  import { SAMPLER_KIND } from "./sampler/state";
 
   /**
    * The generic panel of one device: a slider per continuous parameter and a selector per choice
@@ -14,17 +16,21 @@
    * it above the controls. Long or many-option choices use a drop-down, a section titled like the
    * device has no title, and a parameter whose descriptor has `visibleWhen` shows only while the
    * choice it names has one of the listed values.
+   * A sampler also gets its program controls (`SamplerPanel`); `missingMedia` (the project's
+   * missing media ids) marks the samples whose files are gone.
    */
   let {
     device,
     descriptor,
     onParam,
     onEditor,
+    missingMedia,
   }: {
     device: Device;
     descriptor: DeviceDescriptor;
     onParam: (param: ParamDescriptorDto, value: number) => void;
     onEditor?: () => void;
+    missingMedia?: ReadonlySet<number>;
   } = $props();
 
   /** The slider being dragged and the value it shows meanwhile. */
@@ -103,6 +109,9 @@
   {/if}
   {#if CustomPanel}
     <CustomPanel {device} {descriptor} {onParam} />
+  {/if}
+  {#if device.kind === SAMPLER_KIND}
+    <SamplerPanel {device} {missingMedia} />
   {/if}
   {#if sectioned}
     {#each groups as group, index (group.name)}
