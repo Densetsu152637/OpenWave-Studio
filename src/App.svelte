@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import MenuBar from "./lib/components/MenuBar.svelte";
   import Arrangement from "./lib/components/Arrangement.svelte";
+  import MixerView from "./lib/mixer/MixerView.svelte";
   import Transport from "./lib/components/Transport.svelte";
   import StatusBar from "./lib/components/StatusBar.svelte";
   import SettingsDialog from "./routes/settings/SettingsDialog.svelte";
@@ -56,6 +57,8 @@
   let settingsTab = $state<"audio" | "about">("audio");
   let mirror = $state.raw<MirrorState>(modelMirror.state);
   let notice = $state<string | null>(null);
+  /** The main area: the arrangement or the mixer. */
+  let view = $state<"arrange" | "mixer">("arrange");
   let playing = $state(false);
   /** A recording is running: Stop ends it and the takes arrive as clips. */
   let recording = $state(false);
@@ -199,7 +202,10 @@
     const typing = target?.closest("input, textarea, select, [contenteditable]");
     const command = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
-    if (command && !typing && (key === "z" || key === "y")) {
+    if (event.key === "F3" && !command) {
+      event.preventDefault();
+      view = view === "mixer" || !mirror.project ? "arrange" : "mixer";
+    } else if (command && !typing && (key === "z" || key === "y")) {
       event.preventDefault();
       const redoing = key === "y" || event.shiftKey;
       void (redoing ? redo() : undo()).catch(fail);
@@ -271,6 +277,8 @@
     title={mirror.history?.dirty ? `${projectName} *` : projectName}
     hasProject={mirror.project !== null}
     onError={fail}
+    {view}
+    onView={(next) => (view = next)}
   />
   <Transport
     {status}
@@ -290,7 +298,11 @@
     onPunch={togglePunch}
     onLoop={toggleLoop}
   />
-  <Arrangement {mirror} {playheadBeat} {recording} {inputChannels} onLocate={locate} onError={fail} />
+  {#if view === "mixer" && mirror.project}
+    <MixerView project={mirror.project} onError={fail} />
+  {:else}
+    <Arrangement {mirror} {playheadBeat} {recording} {inputChannels} onLocate={locate} onError={fail} />
+  {/if}
   <StatusBar {status} engineError={mirror.history?.engineError ?? null} />
 </div>
 
