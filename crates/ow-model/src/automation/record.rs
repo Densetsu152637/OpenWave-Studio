@@ -32,8 +32,9 @@ pub const TOUCH_RETURN_BEATS: f64 = 0.25;
 /// changes are joined by a straight line, like a hand moving a fader.
 pub const HOLD_GAP_BEATS: f64 = 0.25;
 
-/// After a reported locate, a value stamped farther than this from the landing beat came from a
-/// clock that had not caught up yet: it is placed at the landing beat instead.
+/// After a reported locate, a value stamped within this many beats of the position the jump left
+/// came from a clock that had not caught up yet: it is placed at the landing beat instead. Any
+/// other stamp means the clock caught up and is used as it is.
 pub const LOCATE_CATCH_UP_BEATS: f64 = 0.5;
 
 /// How far before a change after a hold the held value is written, in beats.
@@ -77,8 +78,9 @@ pub struct Recorder {
     last_value: Option<f64>,
     /// A touch is held.
     touching: bool,
-    /// The landing beat of a reported locate the stamps have not caught up with yet.
-    landing: Option<f64>,
+    /// A reported locate the stamps have not caught up with yet: the beat it left and the beat
+    /// it landed on.
+    landing: Option<(f64, f64)>,
 }
 
 impl Recorder {
@@ -195,18 +197,24 @@ impl Recorder {
             }
         }
         self.last_beat = to;
-        self.landing = Some(to);
+        self.landing = Some((from, to));
     }
 
-    /// The beat a value stamped `beat` belongs to: until the stamps reach a reported locate's
-    /// landing, a stamp from before the jump is moved to the landing beat.
+    /// The beat a value stamped `beat` belongs to: until the stamps catch up with a reported
+    /// locate, a stamp near the position the jump left is moved to the landing beat; the first
+    /// other stamp ends the catch-up and is used as it is.
     fn stamp(&mut self, beat: f64) -> f64 {
         match self.landing {
-            Some(to) if (beat - to).abs() <= LOCATE_CATCH_UP_BEATS => {
+            Some((from, to))
+                if (beat - from).abs() <= LOCATE_CATCH_UP_BEATS
+                    && (beat - to).abs() > LOCATE_CATCH_UP_BEATS =>
+            {
+                to
+            }
+            Some(_) => {
                 self.landing = None;
                 beat
             }
-            Some(to) => to,
             None => beat,
         }
     }

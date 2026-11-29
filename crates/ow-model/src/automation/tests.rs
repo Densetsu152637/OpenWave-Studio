@@ -207,6 +207,18 @@ fn automation_values_from_a_lagging_clock_after_a_locate_land_at_the_new_positio
 }
 
 #[test]
+fn automation_a_stamp_far_from_both_ends_of_a_locate_is_used_as_it_is() {
+    let mut recorder = Recorder::new(AutomationMode::Touch, 0.0, None, None);
+    recorder.locate(3.0, 10.0);
+    recorder.touch(12.0, 0.4);
+    recorder.move_to(12.5, 0.6);
+    recorder.release(13.0);
+    let segments = recorder.finish(14.0);
+    assert_eq!(segments.len(), 1);
+    assert_eq!((segments[0].from, segments[0].to), (12.0, 13.0));
+}
+
+#[test]
 fn automation_controller_bursts_coalesce_into_one_undo_step() {
     use crate::{EditCommand, Editor, Project};
     let mut editor = Editor::new(Project::new("p"));
