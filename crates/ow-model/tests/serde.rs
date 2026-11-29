@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use common::{
     make_command, ops, reference_project, reference_project_v3, reference_project_v4,
-    reference_project_v5,
+    reference_project_v5, reference_project_v6,
 };
 use ow_model::migrate::{Migration, migrate_chain};
 use ow_model::*;
@@ -177,30 +177,51 @@ fn serde_golden_v4_loads_through_migration() {
     );
 }
 
-/// `OW_UPDATE_GOLDEN=1 cargo test -p ow-model serde_golden_v5` rewrites the fixture. Never do
-/// that for a version that has shipped: the file is what old projects look like.
+/// The v5 file is what projects looked like before stage 18: it loads through the v5 to v6
+/// migration, which gives every pattern an empty 16-step grid, and equals the v5 reference.
+///
+/// `OW_UPDATE_GOLDEN=1 cargo test -p ow-model serde_golden_v5` writes the fixture, if it is
+/// missing, from the v5 reference (saved by this build, then stripped of the version 6 fields
+/// and stamped version 5, which is exactly what a version 5 build wrote). Never rewrite it once
+/// committed: it is what old projects look like.
 #[test]
-fn serde_golden_v5_loads_and_rewrites_identically() {
-    if std::env::var_os("OW_UPDATE_GOLDEN").is_some() {
+fn serde_golden_v5_loads_through_migration() {
+    if std::env::var_os("OW_UPDATE_GOLDEN").is_some() && !golden_path(5).exists() {
+        let mut doc: Value =
+            serde_json::from_slice(&to_json(&reference_project_v5()).unwrap()).unwrap();
+        doc["format_version"] = json!(5);
+        for pattern in doc["patterns"].as_array_mut().unwrap() {
+            let pattern = pattern.as_object_mut().unwrap();
+            for key in ["steps", "step_length", "swing", "seed", "channels"] {
+                pattern.remove(key);
+            }
+        }
         let path = golden_path(5);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, to_json(&reference_project_v5()).unwrap()).unwrap();
+        let mut bytes = serde_json::to_vec_pretty(&doc).unwrap();
+        bytes.push(b'\n');
+        std::fs::write(&path, bytes).unwrap();
     }
     let bytes = golden(5);
+    let doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(
+        doc["patterns"][0].get("channels").is_none(),
+        "v5 patterns have no step grid"
+    );
     let loaded = from_json(&bytes).expect("the v5 file loads");
     assert_eq!(loaded, reference_project_v5());
     assert_eq!(loaded.midi_mappings.len(), 2);
-    assert_eq!(to_json(&loaded).unwrap(), bytes);
-    // A file the next version wrote is refused, not read with fields dropped.
-    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
-    doc["format_version"] = json!(6);
-    assert!(matches!(
-        from_json(doc.to_string().as_bytes()),
-        Err(FormatError::TooNew {
-            found: 6,
-            supported: 5
-        })
-    ));
+    // The step itself writes the version 5 meaning explicitly.
+    let mut migrated = doc.clone();
+    migrate_chain(&mut migrated, 5, 6, 1, migrate::CHAIN).unwrap();
+    assert_eq!(migrated["format_version"], json!(6));
+    for pattern in migrated["patterns"].as_array().unwrap() {
+        assert_eq!(pattern["steps"], json!(16));
+        assert_eq!(pattern["step_length"], json!(0.25));
+        assert_eq!(pattern["swing"], json!(0.0));
+        assert_eq!(pattern["seed"], json!(0));
+        assert_eq!(pattern["channels"], json!([]));
+    }
     // Unknown modes and shapes, and out-of-range mappings, are refused.
     let edits: [fn(&mut Value); 5] = [
         |d| d["master"]["automation"] = json!("punch"),
@@ -208,6 +229,54 @@ fn serde_golden_v5_loads_and_rewrites_identically() {
         |d| d["midi_mappings"][0]["controller"] = json!(128),
         |d| d["midi_mappings"][1]["channel"] = json!(16),
         |d| d["midi_mappings"][0]["max"] = json!(1.0e13),
+    ];
+    for edit in edits {
+        let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+        edit(&mut doc);
+        assert!(from_json(doc.to_string().as_bytes()).is_err(), "{doc}");
+    }
+    // Saving it writes the current version, and loads back equal.
+    let saved = to_json(&loaded).unwrap();
+    assert_eq!(from_json(&saved).unwrap(), loaded);
+}
+
+/// `OW_UPDATE_GOLDEN=1 cargo test -p ow-model serde_golden_v6` rewrites the fixture. Never do
+/// that for a version that has shipped: the file is what old projects look like.
+#[test]
+fn serde_golden_v6_loads_and_rewrites_identically() {
+    if std::env::var_os("OW_UPDATE_GOLDEN").is_some() {
+        let path = golden_path(6);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, to_json(&reference_project_v6()).unwrap()).unwrap();
+    }
+    let bytes = golden(6);
+    let loaded = from_json(&bytes).expect("the v6 file loads");
+    assert_eq!(loaded, reference_project_v6());
+    assert!(loaded.patterns.values().any(|p| !p.channels.is_empty()));
+    assert_eq!(to_json(&loaded).unwrap(), bytes);
+    // A file the next version wrote is refused, not read with fields dropped.
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    doc["format_version"] = json!(7);
+    assert!(matches!(
+        from_json(doc.to_string().as_bytes()),
+        Err(FormatError::TooNew {
+            found: 7,
+            supported: 6
+        })
+    ));
+    // Out-of-range grids are refused.
+    let edits: [fn(&mut Value); 6] = [
+        |d| d["patterns"][0]["steps"] = json!(65),
+        |d| d["patterns"][0]["swing"] = json!(2.0),
+        |d| d["patterns"][0]["step_length"] = json!(0.0),
+        |d| d["patterns"][0]["channels"][0]["key"] = json!(128),
+        |d| d["patterns"][0]["channels"][0]["steps"][0]["probability"] = json!(1.5),
+        |d| {
+            d["patterns"][0]["channels"][0]["steps"]
+                .as_array_mut()
+                .unwrap()
+                .pop();
+        },
     ];
     for edit in edits {
         let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
