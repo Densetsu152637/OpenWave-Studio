@@ -107,6 +107,21 @@ impl IpcState {
         engine: &Engine,
         midi_mode: Option<MidiRecordMode>,
     ) -> Result<(), String> {
+        // Recording plays the transport, so an automation pass starts with it (write mode
+        // records while audio and MIDI do); a recording that fails to start drops it.
+        self.automation_begin_pass(engine, engine);
+        let started = self.record_start_inner(engine, midi_mode);
+        if started.is_err() {
+            self.automation_abandon_pass();
+        }
+        started
+    }
+
+    fn record_start_inner(
+        &self,
+        engine: &Engine,
+        midi_mode: Option<MidiRecordMode>,
+    ) -> Result<(), String> {
         let mut slot = lock(&self.recording);
         if slot.is_some() {
             return Err("already recording".into());

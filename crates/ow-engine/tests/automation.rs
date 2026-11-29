@@ -289,18 +289,27 @@ fn automation_follows_a_loop_wrap_inside_a_block() {
         ],
     );
     let lap = (2.0 * BEAT) as usize;
-    let (left, _) = fixture.render_with(&fixture.ctx(), 3 * lap, 1000, |renderer| {
-        assert!(renderer.send(Message::Transport(TransportCommand::SetLoop {
-            enabled: true,
-            start_beats: 0.0,
-            end_beats: 2.0,
-        })));
-    });
     let expected = |n: usize| {
         let at = (n % lap) as f64;
         LEVEL * db(-20.0 + 20.0 * at / lap as f64)
     };
-    assert_matches(&left, expected, 1e-6, "looped lane");
+    // Blocks that do not divide the lap, so the wrap lands inside a block.
+    for block in [333, 1001] {
+        let (left, _) = fixture.render_with(&fixture.ctx(), 3 * lap, block, |renderer| {
+            assert!(renderer.send(Message::Transport(TransportCommand::SetLoop {
+                enabled: true,
+                start_beats: 0.0,
+                end_beats: 2.0,
+            })));
+        });
+        assert_ne!(lap % block, 0);
+        assert_matches(
+            &left,
+            expected,
+            1e-6,
+            &format!("looped lane, blocks of {block}"),
+        );
+    }
 }
 
 /// Mute steps at its breakpoint with a short fade; pan moves the mono source across the 0 dB
@@ -427,17 +436,66 @@ fn a_device_parameter_changes_on_its_breakpoint_sample() {
                 shape: CurveShape::Hold,
                 ..AutomationPoint::linear(0.0, 0.0)
             },
-            AutomationPoint::linear(1.5, 1.0),
+            // An off-grid sample, which a beat only reaches with rounding error.
+            AutomationPoint::linear(36_007.0 / BEAT, 1.0),
         ],
     );
-    let flip = (1.5 * BEAT) as usize;
-    for block in [64, 1000, 4096] {
+    let flip = 36_007;
+    for block in [64, 333, 1000, 4096] {
         let (left, right) = fixture.render(2 * BEAT as usize, block);
         let what = format!("blocks of {block}");
         assert_matches(&left[..flip], |_| LEVEL, 1e-6, &what);
         assert_matches(&left[flip..], |_| -LEVEL, 1e-6, &what);
         assert_matches(&right, |_| LEVEL, 1e-6, &what);
     }
+}
+
+/// On release a held value glides back to the lane over a quarter beat (the return the recording
+/// writes) instead of stepping; the hold itself ramps in from the lane's value.
+#[test]
+fn a_released_value_glides_back_to_the_lane() {
+    let mut fixture = Fixture::new();
+    let strip = fixture.strip();
+    let target = AutomationTarget::Strip {
+        strip,
+        param: StripParam::Gain,
+    };
+    fixture.strip_lane(
+        strip,
+        StripParam::Gain,
+        vec![AutomationPoint::linear(0.0, -12.0)],
+    );
+    fixture.mode(strip, AutomationMode::Touch);
+    let controls = Arc::new(AutomationControls::default());
+    let ctx = CompileContext {
+        automation: Arc::clone(&controls),
+        ..fixture.ctx()
+    };
+    controls.hold(target, 0.0).unwrap();
+    let compiled = compile_project(fixture.editor.project(), &ctx, RATE, MAX_BLOCK).unwrap();
+    let mut renderer = OfflineRenderer::new(compiled.plan, 2);
+    assert!(renderer.link().swap_timeline(compiled.timeline).is_ok());
+    assert!(renderer.send(Message::Transport(TransportCommand::Play)));
+    let held: Vec<f32> = renderer.render(4096, 256).into_iter().step_by(2).collect();
+    // The first block ramps from the lane's -12 dB to the held 0 dB.
+    assert!(f64::from(held[0]) < LEVEL * db(-11.0));
+    assert!((f64::from(held[4095]) - LEVEL).abs() < 1e-6);
+    controls.release(target);
+    let glide = (BEAT / 4.0) as usize;
+    let after: Vec<f32> = renderer
+        .render(glide + 4096, 256)
+        .into_iter()
+        .step_by(2)
+        .collect();
+    let lane = LEVEL * db(-12.0);
+    assert!(f64::from(after[0]) > LEVEL * db(-0.1), "no step on release");
+    assert!(
+        after.windows(2).take(glide).all(|w| w[1] <= w[0] + 1e-7),
+        "falls steadily"
+    );
+    let mid = f64::from(after[glide / 2]);
+    assert!(mid < LEVEL * db(-1.0) && mid > lane, "{mid}");
+    assert_matches(&after[glide + 256..], |_| lane, 1e-6, "back on the lane");
 }
 
 /// A smoothed device parameter follows its lane: the utility's gain ramp ends where the lane

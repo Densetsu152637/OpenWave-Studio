@@ -47,6 +47,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use ow_model::automation::record::TOUCH_RETURN_BEATS;
 use ow_model::automation::{AutomationMode, AutomationPoint, CurveShape, shape_value};
 use ow_model::{AutomationTarget, Project, StripParam};
 
@@ -62,6 +63,17 @@ struct EnvPoint {
     value: f64,
     curve: f64,
     shape: CurveShape,
+}
+
+/// `sample` rounded to the whole sample when it is within 1e-6 of one: a breakpoint meant to sit
+/// on a sample (a beat that converts to it with rounding error) then switches on that sample.
+fn snap(sample: f64) -> f64 {
+    let whole = sample.round();
+    if (sample - whole).abs() < 1e-6 {
+        whole
+    } else {
+        sample
+    }
 }
 
 /// A compiled automation envelope: breakpoints at fractional timeline samples. Cheap to clone
@@ -86,7 +98,7 @@ impl Envelope {
         let points: Vec<EnvPoint> = points
             .iter()
             .map(|p| EnvPoint {
-                sample: timeline.beat_to_sample(p.beat, sample_rate),
+                sample: snap(timeline.beat_to_sample(p.beat, sample_rate)),
                 value: p.value.clamp(min, max),
                 curve: p.curve,
                 shape: p.shape,
@@ -345,28 +357,63 @@ pub(crate) fn sample_at(timing: &BlockTiming<'_>, frame: usize) -> (f64, usize) 
     (position, timing.frames())
 }
 
+/// A glide from a released live value back to the lane (or the static value).
+#[derive(Debug, Clone, Copy)]
+struct Glide {
+    from: f64,
+    /// Frames of the glide done so far.
+    done: usize,
+    /// Its length in frames ([`TOUCH_RETURN_BEATS`] at the release position).
+    len: usize,
+}
+
+impl Glide {
+    /// Blends `target` toward it at the glide's progress after `advance` more frames.
+    fn blend(&self, target: f64, advance: usize) -> f64 {
+        let t = ((self.done + advance) as f64 / self.len.max(1) as f64).min(1.0);
+        self.from + (target - self.from) * t
+    }
+}
+
 /// One automated parameter as a node applies it: its envelope (when its lane plays) and its
 /// live slot (when its strip records), over the parameter's static value.
+///
+/// A held live value ramps in across a block, from the value the parameter had (the previous
+/// block's, or for a node built while the control was already held, the lane's value at the
+/// block start, so the recompile a first hold causes does not step). On release the parameter
+/// glides back to the lane over [`TOUCH_RETURN_BEATS`], the same return the recording writes.
 #[derive(Debug, Clone)]
 pub struct AutoParam {
     envelope: Option<Envelope>,
     live: Option<LiveValue>,
     static_value: f64,
+    sample_rate: u32,
     cursor: usize,
-    /// The value applied at the end of the last block, for ramping live changes.
+    /// The value applied at the end of the last block (or sub-block).
     last: Option<f64>,
+    /// The live value was applied last.
+    was_held: bool,
+    glide: Option<Glide>,
 }
 
 impl AutoParam {
     /// A parameter following `envelope` (if any), overridden by `live` while held, otherwise at
-    /// `static_value`.
-    pub fn new(envelope: Option<Envelope>, live: Option<LiveValue>, static_value: f64) -> Self {
+    /// `static_value`, in a plan at `sample_rate`.
+    pub fn new(
+        envelope: Option<Envelope>,
+        live: Option<LiveValue>,
+        static_value: f64,
+        sample_rate: u32,
+    ) -> Self {
         Self {
             envelope,
             live,
             static_value,
+            sample_rate,
             cursor: 0,
             last: None,
+            was_held: false,
+            glide: None,
         }
     }
 
@@ -387,14 +434,47 @@ impl AutoParam {
         self.live.as_ref().and_then(LiveValue::get)
     }
 
+    /// Frames of the return glide at the block's position.
+    fn glide_frames(&self, timing: &BlockTiming<'_>) -> usize {
+        let timeline = timing.timeline();
+        let rate = self.sample_rate.max(1);
+        let beat = timeline.sample_to_beat(timing.transport().position, rate);
+        let frames = timeline.beat_to_sample(beat + TOUCH_RETURN_BEATS, rate)
+            - timeline.beat_to_sample(beat, rate);
+        if frames.is_finite() {
+            (frames.round() as usize).clamp(1, 1 << 22)
+        } else {
+            1
+        }
+    }
+
+    /// Notes a release (held last time, not now): a glide back starts from the last value.
+    fn start_glide_on_release(&mut self, timing: &BlockTiming<'_>) {
+        if self.was_held {
+            self.was_held = false;
+            if let Some(from) = self.last {
+                self.glide = Some(Glide {
+                    from,
+                    done: 0,
+                    len: self.glide_frames(timing),
+                });
+            }
+        }
+    }
+
     /// Writes the parameter's value for every frame of the block into `out` (at least
-    /// `timing.frames()` long). A held live value is ramped from the previous block's last value
-    /// across the block.
+    /// `timing.frames()` long).
     pub fn render(&mut self, timing: &BlockTiming<'_>, out: &mut [f64]) {
         let frames = timing.frames().min(out.len());
         let out = &mut out[..frames];
         if let Some(value) = self.held() {
-            let from = self.last.unwrap_or(value);
+            let from = match self.last {
+                Some(last) => last,
+                None => {
+                    let (sample, _) = sample_at(timing, 0);
+                    self.at(sample)
+                }
+            };
             let step = (value - from) / frames.max(1) as f64;
             for (i, slot) in out.iter_mut().enumerate() {
                 *slot = from + step * (i + 1) as f64;
@@ -403,25 +483,34 @@ impl AutoParam {
                 *last = value;
             }
             self.last = Some(value);
+            self.was_held = true;
+            self.glide = None;
             return;
         }
+        self.start_glide_on_release(timing);
         if self.envelope.is_none() {
             out.fill(self.static_value);
-            self.last = Some(self.static_value);
-            return;
-        }
-        let position = timing.transport().position as f64;
-        for_each_run(timing, |range, start| match start {
-            Some(start) => {
-                for (offset, frame) in range.enumerate() {
-                    out[frame] = self.at(start as f64 + offset as f64);
+        } else {
+            let position = timing.transport().position as f64;
+            for_each_run(timing, |range, start| match start {
+                Some(start) => {
+                    for (offset, frame) in range.enumerate() {
+                        out[frame] = self.at(start as f64 + offset as f64);
+                    }
                 }
+                None => {
+                    let value = self.at(position);
+                    out[range].fill(value);
+                }
+            });
+        }
+        if let Some(mut glide) = self.glide {
+            for (i, slot) in out.iter_mut().enumerate() {
+                *slot = glide.blend(*slot, i + 1);
             }
-            None => {
-                let value = self.at(position);
-                out[range].fill(value);
-            }
-        });
+            glide.done += frames;
+            self.glide = (glide.done < glide.len).then_some(glide);
+        }
         self.last = out.last().copied();
     }
 
@@ -437,22 +526,41 @@ impl AutoParam {
         let limit = limit.max(1);
         if let Some(value) = self.held() {
             self.last = Some(value);
+            self.was_held = true;
+            self.glide = None;
             return (Some(value), limit);
         }
-        let Some(envelope) = &self.envelope else {
-            // Back from a held value to the static one: set it once.
-            let value = self.last.take().map(|_| self.static_value);
-            return (value, limit);
-        };
+        self.start_glide_on_release(timing);
         let (sample, run_end) = sample_at(timing, frame);
         let mut frames = limit.min(run_end.saturating_sub(frame)).max(1);
-        if let Some(next) = envelope.next_point_after(sample, &mut self.cursor) {
-            let until = (next - sample).ceil();
-            if until >= 1.0 && until < frames as f64 {
-                frames = until as usize;
+        let target = match &self.envelope {
+            Some(envelope) => {
+                if let Some(next) = envelope.next_point_after(sample, &mut self.cursor) {
+                    let until = (next - sample).ceil();
+                    if until >= 1.0 && until < frames as f64 {
+                        frames = until as usize;
+                    }
+                }
+                self.at(sample)
             }
-        }
-        let value = self.at(sample);
+            // The static value was set when the node was built; only a glide moves it.
+            None if self.glide.is_none() => return (None, limit),
+            None => self.static_value,
+        };
+        let value = match self.glide {
+            Some(mut glide) => {
+                let value = glide.blend(target, 0);
+                glide.done += frames;
+                self.glide = (glide.done < glide.len).then_some(glide);
+                if self.glide.is_none() {
+                    // The glide's last step lands on the target.
+                    target
+                } else {
+                    value
+                }
+            }
+            None => target,
+        };
         self.last = Some(value);
         (Some(value), frames)
     }
@@ -539,7 +647,12 @@ impl<'a> ProjectAutomation<'a> {
         } else {
             None
         };
-        let param = AutoParam::new(envelope, live, static_value.clamp(bounds.0, bounds.1));
+        let param = AutoParam::new(
+            envelope,
+            live,
+            static_value.clamp(bounds.0, bounds.1),
+            self.sample_rate,
+        );
         param.is_dynamic().then_some(param)
     }
 

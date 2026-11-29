@@ -19,7 +19,7 @@ pub struct Op {
 }
 
 pub fn op() -> impl Strategy<Value = Op> {
-    (0_u8..40, any::<u16>(), any::<u16>(), any::<u16>()).prop_map(|(kind, a, b, c)| Op {
+    (0_u8..43, any::<u16>(), any::<u16>(), any::<u16>()).prop_map(|(kind, a, b, c)| Op {
         kind,
         a,
         b,
@@ -598,6 +598,31 @@ pub fn make_command(ed: &mut Editor, op: Op) -> Option<EditCommand> {
                 gain_db: 1e9,
                 ..StripSettings::default()
             },
+        },
+        40 => EditCommand::SetAutomationMode {
+            target: pick(&strips, op.a)?,
+            mode: [
+                AutomationMode::Off,
+                AutomationMode::Read,
+                AutomationMode::Touch,
+                AutomationMode::Latch,
+                AutomationMode::Write,
+            ][usize::from(op.b % 5)],
+        },
+        41 => EditCommand::SetMidiMappings {
+            mappings: (0..op.b % 4)
+                .map(|i| MidiMapping {
+                    channel: (i % 2 == 0).then_some((op.a % 17) as u8),
+                    // 128 and 129 are refused, like a channel of 16.
+                    controller: ((op.c + i) % 130) as u8,
+                    target: AutomationTarget::Strip {
+                        strip: MixerRef::Master,
+                        param: StripParam::Pan,
+                    },
+                    min: -1.0,
+                    max: 1.0,
+                })
+                .collect(),
         },
         _ => EditCommand::RemoveTrack {
             id: TrackId(u64::from(op.a) + 1_000_000),

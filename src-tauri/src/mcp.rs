@@ -28,7 +28,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ow_engine::{Engine, TransportCommand};
+use ow_engine::Engine;
 use ow_ipc::{
     AnalysisRequest, CommandReply, EditCommand, ExportOptions, ModelPatch, NormalizeOptions,
     PatchOp, PluginScanSummary, Snapshot, UiCommand,
@@ -45,7 +45,7 @@ use ow_mcp::{Server, ToolBackend, ToolCall, ToolError, ToolOutput, endpoint};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
-use crate::engine::{EngineState, send_transport};
+use crate::engine::EngineState;
 use crate::ipc::IpcState;
 use crate::ipc::control::Control;
 use crate::ipc::export::wav_path;
@@ -395,7 +395,7 @@ impl AppBackend {
                     .beats
                     .filter(|beats| beats.is_finite() && *beats >= 0.0)
                     .ok_or("locate needs `beats`, a number of 0 or more")?;
-                send_transport(engine_state, TransportCommand::LocateBeats(beats))?;
+                self.ipc().transport_locate(engine_state.engine(), beats)?;
             }
             TransportAction::Status => {}
         }

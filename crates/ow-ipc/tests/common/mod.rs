@@ -7,9 +7,9 @@
 use ow_ipc::{EditCommand, MixerRef, ModelPatch, Session, UiCommand};
 use ow_model::time::{TimeSignature, TimeSignatureMap};
 use ow_model::{
-    AutomationLane, AutomationPoint, AutomationTarget, AuxSend, BeatRange, Bus, Clip, ClipContent,
-    Device, DeviceBundle, DeviceSlot, Marker, MediaItem, Note, Output, Owned, Pattern, StateChunk,
-    Strip, StripParam, StripSettings, Track, TrackKind,
+    AutomationLane, AutomationMode, AutomationPoint, AutomationTarget, AuxSend, BeatRange, Bus,
+    Clip, ClipContent, Device, DeviceBundle, DeviceSlot, Marker, MediaItem, MidiMapping, Note,
+    Output, Owned, Pattern, StateChunk, Strip, StripParam, StripSettings, Track, TrackKind,
 };
 use proptest::prelude::*;
 
@@ -122,6 +122,11 @@ pub enum Action {
         pick: usize,
         beat: u16,
     },
+    SetAutomationMode {
+        pick: usize,
+        mode: u8,
+    },
+    SetMidiMappings(u8),
     /// Two commands applied together.
     Batch,
     /// A batch whose second command fails: nothing may change.
@@ -181,6 +186,8 @@ pub fn action() -> impl Strategy<Value = Action> {
         2 => (0..6_usize).prop_map(Action::MakeUnique),
         1 => (0..6_usize, -50..50_i8).prop_map(|(pick, value)| Action::ReplaceLane { pick, value }),
         1 => (0..6_usize, 0..400_u16).prop_map(|(pick, beat)| Action::ReplaceMarker { pick, beat }),
+        1 => (0..8_usize, 0..5_u8).prop_map(|(pick, mode)| Action::SetAutomationMode { pick, mode }),
+        1 => (0..4_u8).prop_map(Action::SetMidiMappings),
         1 => Just(Action::Batch),
         1 => Just(Action::FailingBatch),
     ]
@@ -699,6 +706,30 @@ fn build(
             }
             None => vec![],
         },
+        Action::SetAutomationMode { pick, mode } => edit(EditCommand::SetAutomationMode {
+            target: pick_strip(*pick),
+            mode: [
+                AutomationMode::Off,
+                AutomationMode::Read,
+                AutomationMode::Touch,
+                AutomationMode::Latch,
+                AutomationMode::Write,
+            ][usize::from(*mode % 5)],
+        }),
+        Action::SetMidiMappings(n) => edit(EditCommand::SetMidiMappings {
+            mappings: (0..*n)
+                .map(|i| MidiMapping {
+                    channel: (i % 2 == 1).then_some(i),
+                    controller: 10 + i,
+                    target: AutomationTarget::Strip {
+                        strip: MixerRef::Master,
+                        param: StripParam::Gain,
+                    },
+                    min: -60.0,
+                    max: 12.0,
+                })
+                .collect(),
+        }),
         Action::ReplaceMarker { pick, beat } => match nth_key(&project.markers, *pick) {
             Some(id) => {
                 let mut marker = project.markers[&id].clone();

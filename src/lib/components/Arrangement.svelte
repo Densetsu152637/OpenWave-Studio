@@ -957,12 +957,13 @@
     learning = status.learning ? targetKey(status.learning) : null;
   }
 
-  // A learned mapping arrives as a patch: learning is over.
-  let mappingCount = 0;
+  // A learned mapping arrives as a patch that replaces the mapping list (even when the count
+  // stays the same, as when a controller is learned again): learning is over.
+  let seenMappings: unknown = undefined;
   $effect(() => {
-    const count = project?.midi_mappings.length ?? 0;
-    if (count !== mappingCount) {
-      mappingCount = count;
+    const mappings = project?.midi_mappings;
+    if (mappings !== seenMappings) {
+      seenMappings = mappings;
       learning = null;
     }
   });

@@ -174,6 +174,47 @@ fn automation_latch_across_a_loop_wrap_records_each_lap() {
 }
 
 #[test]
+fn automation_a_locate_ends_the_segment_without_drawing_across_the_jump() {
+    let mut recorder = Recorder::new(AutomationMode::Latch, 0.0, None, Some((0.0, 16.0)));
+    recorder.touch(2.0, 0.5);
+    // Back inside the loop range, but a locate, not a wrap: it resumes at beat 1.
+    recorder.locate(3.0, 1.0);
+    recorder.move_to(1.25, 0.6);
+    let segments = recorder.finish(1.5);
+    assert_eq!(segments.len(), 2);
+    assert_eq!((segments[0].from, segments[0].to), (2.0, 3.0));
+    assert_eq!((segments[1].from, segments[1].to), (1.0, 1.5));
+}
+
+#[test]
+fn automation_controller_bursts_coalesce_into_one_undo_step() {
+    use crate::{EditCommand, Editor, Project};
+    let mut editor = Editor::new(Project::new("p"));
+    let set = |name: &str| EditCommand::SetName { name: name.into() };
+    editor.apply_coalesced(set("a"), 1).unwrap();
+    editor.apply_coalesced(set("b"), 1).unwrap();
+    editor.apply_coalesced(set("c"), 1).unwrap();
+    // Another burst, or anything else in between, starts a new step.
+    editor.apply_coalesced(set("d"), 2).unwrap();
+    editor.apply(set("e")).unwrap();
+    editor.apply_coalesced(set("f"), 2).unwrap();
+    editor.undo().unwrap();
+    assert_eq!(editor.project().name, "e");
+    editor.undo().unwrap();
+    editor.undo().unwrap();
+    assert_eq!(editor.project().name, "c");
+    editor.undo().unwrap();
+    assert_eq!(editor.project().name, "p");
+    editor.redo().unwrap();
+    assert_eq!(editor.project().name, "c");
+    // Inside a transaction it joins the transaction like any edit.
+    editor.begin("t");
+    editor.apply_coalesced(set("g"), 3).unwrap();
+    editor.cancel().unwrap();
+    assert_eq!(editor.project().name, "c");
+}
+
+#[test]
 fn automation_toggle_recording_writes_steps() {
     let mut recorder = Recorder::new(AutomationMode::Touch, 0.0, None, None);
     recorder.touch(2.0, 1.0);

@@ -12,6 +12,9 @@ struct Step {
     label: String,
     /// Applying it reverses the step (and yields the command that redoes it).
     inverse: EditCommand,
+    /// Set for a step made by [`Editor::apply_coalesced`]: later commands with the same key
+    /// merge into it while nothing else happened in between.
+    coalesce: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -36,6 +39,9 @@ pub struct Editor {
     limit: usize,
     revision: u64,
     saved_revision: u64,
+    /// The revision right after the last coalesced command; a coalesced command merges into the
+    /// top step only while the revision is still this (no other edit, undo or redo since).
+    coalesce_revision: Option<u64>,
 }
 
 impl Editor {
@@ -49,6 +55,7 @@ impl Editor {
             limit: DEFAULT_HISTORY_LIMIT,
             revision: 0,
             saved_revision: 0,
+            coalesce_revision: None,
         }
     }
 
@@ -119,8 +126,49 @@ impl Editor {
             None => self.push_step(Step {
                 label: label.to_owned(),
                 inverse,
+                coalesce: None,
             }),
         }
+        Ok(())
+    }
+
+    /// Applies a command that merges into the previous undo step when that step was made by
+    /// this method with the same `key` and nothing else changed the project or the history
+    /// since (a burst of controller moves becomes one undo step). Inside a transaction it is a
+    /// plain [`apply`](Self::apply): transactions are never opened, closed or joined across
+    /// calls, so they cannot interfere. Undoing the merged step reverts the whole burst.
+    pub fn apply_coalesced(&mut self, command: EditCommand, key: u64) -> Result<(), EditError> {
+        if self.open.is_some() {
+            return self.apply(command);
+        }
+        let label = command.label();
+        let mergeable = self.coalesce_revision == Some(self.revision)
+            && self
+                .undo
+                .last()
+                .is_some_and(|step| step.coalesce == Some(key));
+        let inverse = self.project.apply(command)?;
+        self.revision += 1;
+        if mergeable && let Some(step) = self.undo.last_mut() {
+            // Undo applies the newest inverse first, then the older ones.
+            let older = std::mem::replace(
+                &mut step.inverse,
+                EditCommand::Batch {
+                    commands: Vec::new(),
+                },
+            );
+            step.inverse = EditCommand::Batch {
+                commands: vec![inverse, older],
+            };
+            self.redo.clear();
+        } else {
+            self.push_step(Step {
+                label: label.to_owned(),
+                inverse,
+                coalesce: Some(key),
+            });
+        }
+        self.coalesce_revision = Some(self.revision);
         Ok(())
     }
 
@@ -157,6 +205,7 @@ impl Editor {
             self.push_step(Step {
                 label,
                 inverse: EditCommand::Batch { commands: inverses },
+                coalesce: None,
             });
         }
         Ok(())
@@ -212,6 +261,7 @@ impl Editor {
                 self.redo.push(Step {
                     label: step.label,
                     inverse: redo,
+                    coalesce: None,
                 });
                 Ok(())
             }
@@ -234,6 +284,7 @@ impl Editor {
                 self.undo.push(Step {
                     label: step.label,
                     inverse: undo,
+                    coalesce: None,
                 });
                 Ok(())
             }

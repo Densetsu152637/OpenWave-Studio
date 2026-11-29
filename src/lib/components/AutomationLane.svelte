@@ -186,6 +186,8 @@
 <style>
   .auto-row {
     display: flex;
+    /* The border is inside the row's height, so rows stack at exactly the layout's offsets. */
+    box-sizing: border-box;
     border-bottom: 1px solid var(--border, #2a2a2a);
     background: var(--surface-2, #1b1b1f);
   }

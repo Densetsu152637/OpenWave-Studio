@@ -136,6 +136,73 @@ fn a_touch_while_playing_becomes_a_lane_when_the_transport_stops() {
 }
 
 #[test]
+fn a_locate_while_recording_breaks_the_segment_and_an_abandoned_pass_writes_nothing() {
+    let (state, plan, track) = session(AutomationMode::Latch);
+    let target = gain(track);
+    let clock = Clock::playing_at(1.0);
+    state
+        .automation_touch(&plan, &clock, target, TouchPhase::Begin, Some(-6.0))
+        .unwrap();
+    clock.at(2.0);
+    // Jump forward: nothing is drawn between beat 2 and beat 10.
+    state.automation_locate(2.0, 10.0);
+    clock.at(11.0);
+    state.automation_finish(&plan, Some(11.0)).unwrap();
+    let points = lane_of(&project(&state), target).unwrap().points;
+    assert_eq!(value_at(&points, 1.5), Some(-6.0));
+    assert_eq!(
+        value_at(&points, 5.0),
+        Some(0.0),
+        "the jumped-over range keeps the fader"
+    );
+    assert_eq!(value_at(&points, 10.5), Some(-6.0));
+    // A pass whose transport never started leaves no lane and no held value.
+    let (state, plan, track) = session(AutomationMode::Touch);
+    let clock = Clock::playing_at(0.0);
+    state
+        .automation_touch(&plan, &clock, gain(track), TouchPhase::Begin, Some(-6.0))
+        .unwrap();
+    state.automation_abandon_pass();
+    assert!(!lock(&state.control).ctx.automation.is_held(gain(track)));
+    state.automation_finish(&plan, Some(4.0)).unwrap();
+    assert!(project(&state).automation.is_empty());
+}
+
+#[test]
+fn recording_writes_into_the_lane_that_plays() {
+    let (state, plan, track) = session(AutomationMode::Touch);
+    let target = gain(track);
+    let ids = command(&state, &plan, UiCommand::AllocIds { count: 2 });
+    // A disabled lane first, then the one the engine plays.
+    for (id, enabled) in [(ids[0], false), (ids[1], true)] {
+        edit(
+            &state,
+            &plan,
+            EditCommand::AddLane {
+                lane: AutomationLane {
+                    id: LaneId(id),
+                    target,
+                    points: vec![AutomationPoint::linear(0.0, -12.0)],
+                    enabled,
+                },
+            },
+        );
+    }
+    let clock = Clock::playing_at(1.0);
+    state
+        .automation_touch(&plan, &clock, target, TouchPhase::Begin, Some(0.0))
+        .unwrap();
+    state.automation_finish(&plan, Some(2.0)).unwrap();
+    let lanes = project(&state).automation;
+    assert_eq!(
+        lanes[&LaneId(ids[0])].points.len(),
+        1,
+        "the disabled lane is untouched"
+    );
+    assert!(lanes[&LaneId(ids[1])].points.len() > 1);
+}
+
+#[test]
 fn nothing_records_while_stopped_or_in_read_mode() {
     let (state, plan, track) = session(AutomationMode::Read);
     let clock = Clock::playing_at(1.0);
@@ -246,8 +313,26 @@ fn midi_learn_maps_a_controller_that_then_moves_the_parameter() {
     );
     let strip = project(&state).tracks[0].strip.settings;
     assert_eq!(strip.gain_db, StripParam::Gain.range().1);
-    assert_eq!(undo_label(&state).as_deref(), Some("MIDI control"));
+    // The burst merged into one ordinary undo step; no transaction was left open.
+    assert_eq!(undo_label(&state).as_deref(), Some("Change mixer"));
+    assert!(!lock(&state.control).snapshot().history.in_transaction);
     command(&state, &plan, UiCommand::Undo);
+    assert_eq!(project(&state).tracks[0].strip.settings.gain_db, 0.0);
+    // A UI transaction open meanwhile is neither joined nor closed by controller edits.
+    command(
+        &state,
+        &plan,
+        UiCommand::Begin {
+            label: "Drag".into(),
+        },
+    );
+    let later = start + CONTROLLER_RELEASE * 3;
+    state
+        .controller_change(&plan, &clock, change(0), later)
+        .unwrap();
+    state.controller_idle(&plan, &clock, later + CONTROLLER_RELEASE);
+    assert!(lock(&state.control).snapshot().history.in_transaction);
+    command(&state, &plan, UiCommand::Cancel);
     assert_eq!(project(&state).tracks[0].strip.settings.gain_db, 0.0);
     // Learning the same controller again replaces its mapping.
     let pan = AutomationTarget::Strip {
@@ -262,6 +347,21 @@ fn midi_learn_maps_a_controller_that_then_moves_the_parameter() {
     assert_eq!(mappings.len(), 1);
     assert_eq!(mappings[0].target, pan);
     assert_eq!((mappings[0].min, mappings[0].max), (-0.5, 0.5));
+    // A mapping of the controller on any channel is replaced too.
+    let mut any = mappings.clone();
+    any[0].channel = None;
+    edit(
+        &state,
+        &plan,
+        EditCommand::SetMidiMappings { mappings: any },
+    );
+    state.midi_learn(Some(target), None, None).unwrap();
+    state
+        .controller_change(&plan, &clock, change(10), start)
+        .unwrap();
+    let mappings = project(&state).midi_mappings;
+    assert_eq!(mappings.len(), 1);
+    assert_eq!((mappings[0].channel, mappings[0].target), (Some(2), target));
 }
 
 #[test]

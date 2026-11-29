@@ -20,9 +20,11 @@
 //! * **MIDI learn.** `midi_learn` arms a target; the next control change from any MIDI input
 //!   becomes a [`MidiMapping`] (replacing one for the same channel and controller). Mapped
 //!   changes move their target: as a touch while recording (a controller cannot say when it is
-//!   let go, so [`CONTROLLER_RELEASE`] without a change releases it), as plain edits otherwise,
-//!   a burst of changes grouped into one undo step ("MIDI control") that closes after the same
-//!   pause.
+//!   let go, so [`CONTROLLER_RELEASE`] without a change releases it), as plain edits otherwise:
+//!   the edits of one burst (changes less than [`CONTROLLER_RELEASE`] apart) merge into one undo
+//!   step through [`Control::edit_coalesced`], so no transaction spans calls and UI or agent
+//!   transactions, cancel, undo and imports are never touched; any other edit in between starts
+//!   a new step.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -85,8 +87,11 @@ pub struct AutomationState {
     learn: Option<Learn>,
     /// Mapped controllers recording as a touch, with the time of their last change.
     held_controllers: BTreeMap<AutomationTarget, Instant>,
-    /// A transaction of plain controller edits is open; the time of its last change.
-    burst: Option<Instant>,
+    /// The current burst of plain controller edits: its coalescing key and the time of its last
+    /// change.
+    burst: Option<(u64, Instant)>,
+    /// The next burst's key.
+    next_burst: u64,
 }
 
 fn loop_of(project: &Project) -> Option<(f64, f64)> {
@@ -125,6 +130,17 @@ fn describe(project: &Project, target: AutomationTarget) -> Option<((f64, f64), 
             })
         }
     }
+}
+
+/// The lane of `target` the engine plays (the first enabled one with points), else the first
+/// enabled one, else none (a lane is then added).
+fn played_lane(project: &Project, target: AutomationTarget) -> Option<&AutomationLane> {
+    let mut lanes = project
+        .automation
+        .values()
+        .filter(|lane| lane.target == target && lane.enabled);
+    let first = lanes.clone().next();
+    lanes.find(|lane| !lane.points.is_empty()).or(first)
 }
 
 /// Refuses a target that names nothing in the project.
@@ -253,7 +269,40 @@ impl IpcState {
         if engine.send_transport(TransportCommand::Play) {
             Ok(())
         } else {
+            self.automation_abandon_pass();
             Err("the audio engine is not running".into())
+        }
+    }
+
+    /// Drops the pass (and every held value) without writing it: the transport did not start.
+    pub fn automation_abandon_pass(&self) {
+        let control = lock(&self.control);
+        let mut state = lock(&self.automation);
+        state.pass = None;
+        state.held_controllers.clear();
+        control.ctx.automation.release_all();
+    }
+
+    /// Moves the transport to `beats`; a pass being recorded ends its segments where the position
+    /// left and resumes them where it lands (nothing is drawn across the jump).
+    pub fn transport_locate(&self, engine: &Engine, beats: f64) -> Result<(), String> {
+        let from = engine.transport_beats();
+        if !engine.send_transport(TransportCommand::LocateBeats(beats)) {
+            return Err("the audio engine is not running".into());
+        }
+        if let Some((from, true)) = from {
+            self.automation_locate(from, beats);
+        }
+        Ok(())
+    }
+
+    /// Tells the pass being recorded that the position jumped from `from` to `to` (beats).
+    pub fn automation_locate(&self, from: f64, to: f64) {
+        let mut state = lock(&self.automation);
+        if let Some(pass) = &mut state.pass {
+            for recorder in pass.recorders.values_mut() {
+                recorder.locate(from, to);
+            }
         }
     }
 
@@ -339,11 +388,7 @@ impl IpcState {
                 continue;
             };
             let options = RecordOptions::for_range(min, max, base, toggle);
-            match project
-                .automation
-                .values()
-                .find(|lane| lane.target == target)
-            {
+            match played_lane(&project, target) {
                 Some(lane) => edits.push(EditCommand::ReplaceLane {
                     lane: AutomationLane {
                         points: apply(&lane.points, &segments, &options),
@@ -437,8 +482,10 @@ impl IpcState {
         let mut state = lock(&self.automation);
         if let Some(learn) = state.learn.take() {
             let mut mappings = control.session().project().midi_mappings.clone();
+            // A mapping of the same controller on this channel or on any channel is replaced.
             mappings.retain(|m| {
-                !(m.controller == change.controller && m.channel == Some(change.channel))
+                !(m.controller == change.controller
+                    && m.channel.is_none_or(|c| c == change.channel))
             });
             mappings.push(MidiMapping {
                 channel: Some(change.channel),
@@ -485,16 +532,15 @@ impl IpcState {
                     Some(value),
                 )?;
             } else if let Some(edit) = static_edit(project, target, value) {
-                if state.burst.is_none() {
-                    control.command(
-                        UiCommand::Begin {
-                            label: "MIDI control".into(),
-                        },
-                        plan,
-                    )?;
-                }
-                state.burst = Some(now);
-                control.command(UiCommand::Edit { edit }, plan)?;
+                let key = match state.burst {
+                    Some((key, at)) if now.duration_since(at) < CONTROLLER_RELEASE => key,
+                    _ => {
+                        state.next_burst += 1;
+                        state.next_burst
+                    }
+                };
+                state.burst = Some((key, now));
+                control.edit_coalesced(edit, key, plan)?;
             }
         }
         Ok(())
@@ -524,10 +570,9 @@ impl IpcState {
         }
         if state
             .burst
-            .is_some_and(|at| now.duration_since(at) >= CONTROLLER_RELEASE)
+            .is_some_and(|(_, at)| now.duration_since(at) >= CONTROLLER_RELEASE)
         {
             state.burst = None;
-            let _ = control.command(UiCommand::End, plan);
         }
     }
 }
@@ -568,6 +613,8 @@ pub fn start_controller_thread(app: &AppHandle) {
                         ) {
                             eprintln!("[openwave] MIDI control change: {error}");
                         }
+                        // Busy traffic on one controller must not keep another one held.
+                        ipc.controller_idle(engine.engine(), engine.engine(), Instant::now());
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         ipc.controller_idle(engine.engine(), engine.engine(), Instant::now());

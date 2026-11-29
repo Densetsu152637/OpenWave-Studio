@@ -348,6 +348,8 @@ fn mirror_every_command_variant_through_undo_and_redo() {
         (ReplaceLane { pick: 0, value: 3 }, true),
         (AddMarker(4), true),
         (ReplaceMarker { pick: 0, beat: 9 }, true),
+        (SetAutomationMode { pick: 0, mode: 3 }, true),
+        (SetMidiMappings(3), true),
         (Batch, true),
         (FailingBatch, false),
         (RemoveTrack(0), true),

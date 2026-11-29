@@ -11,9 +11,11 @@
 //!   holds.
 //! * **Write**: the whole pass, starting from the control's value at the start.
 //!
-//! When the position jumps back (a loop wrap or a locate while playing) the open segment ends at
-//! the beat the jump left (the loop end, when the loop is known) and a new one starts where it
-//! landed, so each lap overwrites what it played. [`apply`] merges the segments into the lane's
+//! When the position jumps back without a [`locate`](Recorder::locate) (a loop wrap) the open
+//! segment ends at the loop end and a new one starts at the loop start, so each lap overwrites
+//! what it played. A locate while playing, forward or back, is reported with
+//! [`locate`](Recorder::locate): the segment ends where the position left and resumes where it
+//! landed, so nothing is drawn across the jump. [`apply`] merges the segments into the lane's
 //! points in recording order: the recorded values are thinned ([`thin`](super::thin)) with the
 //! tolerance, the lane's points inside each segment are replaced, and the lane's own value is
 //! kept up to the segment's start and resumes after its end. A curved segment of the lane that a
@@ -171,6 +173,23 @@ impl Recorder {
         self.last_value = Some(value);
     }
 
+    /// The transport jumped from `from` to `to` while playing (a locate, not a loop wrap): the
+    /// open segment ends at `from` and, if the control still replaces the lane, a new one starts
+    /// at `to` with the same value.
+    pub fn locate(&mut self, from: f64, to: f64) {
+        if !from.is_finite() || !to.is_finite() {
+            return;
+        }
+        if self.open.is_some() {
+            let from = from.max(self.last_beat);
+            self.close(from, SegmentEnd::Cut);
+            if let Some(value) = self.last_value {
+                self.open_at(to, value);
+            }
+        }
+        self.last_beat = to;
+    }
+
     /// The control was grabbed at `beat` with `value`.
     pub fn touch(&mut self, beat: f64, value: f64) {
         if !beat.is_finite() || !value.is_finite() || self.mode == AutomationMode::Read {
@@ -259,9 +278,17 @@ pub fn apply(
     segments: &[Segment],
     options: &RecordOptions,
 ) -> Vec<AutomationPoint> {
+    // A lane that was empty holds the recorded value after the segment that ends last; every
+    // other segment returns to the static value, so a jump or a lap leaves the gaps alone.
+    let last_end = segments
+        .iter()
+        .filter(|s| !s.values.is_empty())
+        .map(|s| s.to)
+        .fold(f64::NEG_INFINITY, f64::max);
     let mut result = points.to_vec();
     for segment in segments {
-        result = merge(&result, segment, options);
+        let hold_after = points.is_empty() && segment.to == last_end;
+        result = merge(&result, segment, options, hold_after);
     }
     result
 }
@@ -270,6 +297,7 @@ fn merge(
     points: &[AutomationPoint],
     segment: &Segment,
     options: &RecordOptions,
+    hold_after: bool,
 ) -> Vec<AutomationPoint> {
     let Some(&(_, first_value)) = segment.values.first() else {
         return points.to_vec();
@@ -327,8 +355,9 @@ fn merge(
         }
         SegmentEnd::Return | SegmentEnd::Cut => {
             let after = lane(end);
-            // An empty lane holds the recorded value after the pass; a lane resumes its own.
-            if !empty && !close(after, last_value) {
+            // The value resumes the lane's (the static value where it has none), except after
+            // the last segment recorded into an empty lane, which holds.
+            if !hold_after && !close(after, last_value) {
                 out.push(AutomationPoint::linear(end, after));
             }
         }

@@ -341,6 +341,18 @@ impl Control {
         self.run(command, target, true)
     }
 
+    /// Applies `edit` as part of the coalescing burst `key` (see
+    /// [`Session::edit_coalesced`]): consecutive edits of one burst undo as one step.
+    pub fn edit_coalesced(
+        &mut self,
+        edit: ow_ipc::EditCommand,
+        key: u64,
+        target: &dyn PlanTarget,
+    ) -> Result<CommandReply, String> {
+        let outcome = self.session.edit_coalesced(edit, key);
+        self.finish(outcome, target, false).0
+    }
+
     fn run(
         &mut self,
         command: UiCommand,
@@ -348,6 +360,15 @@ impl Control {
         keep_patch: bool,
     ) -> (Result<CommandReply, String>, Option<ModelPatch>) {
         let outcome = self.session.handle(command);
+        self.finish(outcome, target, keep_patch)
+    }
+
+    fn finish(
+        &mut self,
+        outcome: ow_ipc::Outcome,
+        target: &dyn PlanTarget,
+        keep_patch: bool,
+    ) -> (Result<CommandReply, String>, Option<ModelPatch>) {
         // A hosted plugin's parameter edit goes straight to the running instance; anything else
         // that changes the sound recompiles.
         let changed = match &outcome.patch {
