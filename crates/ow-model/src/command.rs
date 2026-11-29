@@ -51,8 +51,9 @@ pub enum EditError {
     WrongTarget(&'static str),
     /// The instrument slot already holds a device.
     SlotOccupied,
-    /// The change would make buses route into each other in a cycle.
-    RoutingCycle,
+    /// The change would make signal flow in a loop (through outputs, sends or a sidechain
+    /// source); the text names the strips along it.
+    RoutingCycle(String),
     /// `end` or `cancel` without `begin`.
     NoTransaction,
     /// Undo or redo while a transaction is open.
@@ -75,7 +76,12 @@ impl fmt::Display for EditError {
             Self::IndexOutOfRange => f.write_str("index out of range"),
             Self::WrongTarget(what) => write!(f, "not applicable: {what}"),
             Self::SlotOccupied => f.write_str("the instrument slot is occupied"),
-            Self::RoutingCycle => f.write_str("the routing would contain a cycle"),
+            Self::RoutingCycle(cycle) => {
+                write!(
+                    f,
+                    "the routing would feed a strip back into itself: {cycle}"
+                )
+            }
             Self::NoTransaction => f.write_str("no transaction is open"),
             Self::TransactionOpen => f.write_str("a transaction is open"),
             Self::NothingToUndo => f.write_str("nothing to undo"),
@@ -732,11 +738,11 @@ impl Project {
                 }
                 let d = self.devices.get_mut(&device).expect("checked above");
                 let old = std::mem::replace(&mut d.sidechain, source);
-                if !self.routing_is_acyclic() {
+                if let Some(cycle) = self.routing_cycle() {
                     if let Some(d) = self.devices.get_mut(&device) {
                         d.sidechain = old;
                     }
-                    return Err(EditError::RoutingCycle);
+                    return Err(EditError::RoutingCycle(cycle));
                 }
                 Ok(C::SetDeviceSidechain {
                     device,
@@ -970,9 +976,9 @@ impl Project {
         // Inserts only change through device commands, which keep slot ownership consistent.
         new.inserts = old.inserts.clone();
         *self.strip_mut(target).expect("checked above") = new;
-        if !self.routing_is_acyclic() {
+        if let Some(cycle) = self.routing_cycle() {
             *self.strip_mut(target).expect("checked above") = old;
-            return Err(EditError::RoutingCycle);
+            return Err(EditError::RoutingCycle(cycle));
         }
         Ok(old)
     }
@@ -1124,8 +1130,8 @@ impl Project {
         for lane in self.automation.values() {
             self.check_lane(lane)?;
         }
-        if !self.routing_is_acyclic() {
-            return Err(EditError::RoutingCycle);
+        if let Some(cycle) = self.routing_cycle() {
+            return Err(EditError::RoutingCycle(cycle));
         }
         Ok(())
     }
@@ -1216,8 +1222,8 @@ impl Project {
             for lane in self.automation.values() {
                 self.check_lane(lane)?;
             }
-            if !self.routing_is_acyclic() {
-                return Err(EditError::RoutingCycle);
+            if let Some(cycle) = self.routing_cycle() {
+                return Err(EditError::RoutingCycle(cycle));
             }
             Ok(())
         })();
@@ -1338,9 +1344,9 @@ impl Project {
                 return Err(error.into());
             }
         }
-        if !self.routing_is_acyclic() {
+        if let Some(cycle) = self.routing_cycle() {
             let _ = self.remove_device_unchecked(id);
-            return Err(EditError::RoutingCycle);
+            return Err(EditError::RoutingCycle(cycle));
         }
         self.bump_next_id(max_id);
         Ok(())

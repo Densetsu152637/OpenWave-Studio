@@ -118,6 +118,20 @@ A plugin that is not installed (or not scanned yet) stays in the project and sta
 3. `analyze` the master, compare the integrated loudness and true peak with the target, adjust, and repeat.
 4. `export_wav` with `normalize` (for example `target_lufs` -14 and `true_peak_ceiling_db` -1); its answer includes the measurements of the file it wrote.
 
+### Mixer and routing
+
+Everything in the mixer view is an `edit` command:
+
+- **Strip controls**: `set_strip_settings` with `target` (`{"track": id}`, `{"bus": id}` or `"master"`) and the whole `settings`: `gain_db`, `pan` (-1 to 1), `mute`, `solo`, `solo_safe` (never silenced by another strip's solo), `invert_phase` (polarity) and `output` (`"master"` or `{"bus": id}`). Solo works on tracks and buses: when anything is soloed, a strip sounds if it is soloed, solo-safe, downstream of a soloed strip (the bus it plays into, the returns it sends to) or routes its output into a soloed bus (soloing a group bus keeps its member tracks). The master's `solo` does nothing.
+- **Buses and groups**: `insert_bus`, then route tracks into it with `output`; a bus that tracks route into acts as a group (its fader, mute, solo and inserts apply to all of them).
+- **Sends**: `set_sends` replaces a strip's sends: `{"target": bus id, "level_db": -6, "pre_fader": true}`. A pre-fader send is taken after the inserts and pan, before the fader; both follow the strip's mute and solo.
+- **Pan law**: `set_settings` with the project's `settings` and `pan_law` changed: `"linear_0db"`, `"constant_power_3db"` (default), `"compromise_4_5db"` or `"linear_6db"`. It sets how loud a centred mono source is (0, -3, -4.5 or -6 dB); stereo sources, buses and the master use balance.
+- **Inserts**: `insert_device` with a slot `{"type": "insert", "strip": ..., "index": n}`, `set_device_enabled` (bypass), `remove_device`.
+- **Sidechain**: `set_device_sidechain` with `device` and `source` (a track or bus, or `null`). The device receives the source's signal taken before the source's fader, mute and solo, delay-compensated with the device's own input. `builtin.compressor` uses it as its detector (ducking); devices whose type has no `sidechain` flag in `get_device_types` ignore it.
+- **Feedback is refused**: any `set_strip_settings`, `set_sends` or `set_device_sidechain` that would feed a strip back into itself (bus A into bus B into bus A, a key taken from the master or from a strip downstream of the device) fails with "the routing would feed a strip back into itself" and names the strips along the loop; nothing changes.
+
+Live meters (peak and RMS per strip, the master's momentary, short-term and integrated loudness) are shown in the mixer view only; an agent measures with `analyze`, which reports the same loudness offline.
+
 ## Safety and file access
 
 - The agent has your file access for imports, saves and exports. `import_audio`, `project` (open and save) and `export_wav` read and write any path your user account can. Treat an agent with this server like a program you run.

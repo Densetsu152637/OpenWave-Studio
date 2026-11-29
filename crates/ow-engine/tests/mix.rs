@@ -9,7 +9,8 @@ use ow_engine::export::{render_project, render_strip};
 use ow_engine::{CompileContext, compile_project, pan_gains};
 use ow_model::{
     AuxSend, Bus, BusId, Clip, ClipContent, Device, DeviceId, EditCommand, Editor, MediaId,
-    MediaItem, MixerRef, Output, Owned, Project, Strip, StripSettings, Track, TrackId, TrackKind,
+    MediaItem, MixerRef, Output, Owned, PanLaw, Project, Strip, StripSettings, Track, TrackId,
+    TrackKind,
 };
 
 const RATE: u32 = 48_000;
@@ -270,35 +271,51 @@ fn near(value: f64, expected: f64, tolerance: f64, what: &str) {
 fn mix_pan_law_gains() {
     // Constant power for a mono source: -3.01 dB at the centre, unity on the panned side, silent
     // on the other, and the summed power is constant everywhere.
-    let [l, r] = pan_gains(0.0, true);
+    let [l, r] = pan_gains(0.0, true, PanLaw::ConstantPower3Db);
     near(db(f64::from(l)), -3.0103, 1e-4, "centre left");
     near(db(f64::from(r)), -3.0103, 1e-4, "centre right");
-    near(f64::from(pan_gains(-1.0, true)[0]), 1.0, 1e-6, "hard left");
     near(
-        f64::from(pan_gains(-1.0, true)[1]),
+        f64::from(pan_gains(-1.0, true, PanLaw::ConstantPower3Db)[0]),
+        1.0,
+        1e-6,
+        "hard left",
+    );
+    near(
+        f64::from(pan_gains(-1.0, true, PanLaw::ConstantPower3Db)[1]),
         0.0,
         1e-6,
         "hard left, right side",
     );
-    near(f64::from(pan_gains(1.0, true)[1]), 1.0, 1e-6, "hard right");
+    near(
+        f64::from(pan_gains(1.0, true, PanLaw::ConstantPower3Db)[1]),
+        1.0,
+        1e-6,
+        "hard right",
+    );
     for step in 0..=20 {
         let pan = -1.0 + f64::from(step) * 0.1;
-        let [l, r] = pan_gains(pan, true);
+        let [l, r] = pan_gains(pan, true, PanLaw::ConstantPower3Db);
         near(f64::from(l * l + r * r), 1.0, 1e-5, "constant power");
     }
     // Balance for stereo sources: unity at the centre, the far side attenuated by cos.
-    assert_eq!(pan_gains(0.0, false), [1.0, 1.0]);
+    assert_eq!(pan_gains(0.0, false, PanLaw::ConstantPower3Db), [1.0, 1.0]);
     near(
-        f64::from(pan_gains(0.5, false)[0]),
+        f64::from(pan_gains(0.5, false, PanLaw::ConstantPower3Db)[0]),
         FRAC_1_SQRT_2,
         1e-6,
         "balance right",
     );
-    assert_eq!(pan_gains(0.5, false)[1], 1.0);
-    assert!(pan_gains(1.0, false)[0].abs() < 1e-6);
+    assert_eq!(pan_gains(0.5, false, PanLaw::ConstantPower3Db)[1], 1.0);
+    assert!(pan_gains(1.0, false, PanLaw::ConstantPower3Db)[0].abs() < 1e-6);
     // Junk reads as the centre; out-of-range values are limited.
-    assert_eq!(pan_gains(f64::NAN, false), [1.0, 1.0]);
-    assert_eq!(pan_gains(9.0, true), pan_gains(1.0, true));
+    assert_eq!(
+        pan_gains(f64::NAN, false, PanLaw::ConstantPower3Db),
+        [1.0, 1.0]
+    );
+    assert_eq!(
+        pan_gains(9.0, true, PanLaw::ConstantPower3Db),
+        pan_gains(1.0, true, PanLaw::ConstantPower3Db)
+    );
 }
 
 #[test]

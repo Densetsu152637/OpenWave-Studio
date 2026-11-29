@@ -15,6 +15,7 @@ pub mod device;
 pub mod export;
 pub mod graph;
 pub mod midi_hub;
+pub mod mixer;
 pub mod offline;
 pub mod pdc;
 pub mod plan;
@@ -44,7 +45,7 @@ use crate::midi_hub::MidiRings;
 pub use clips::{LoadedMedia, SourceCache};
 pub use compile::{
     Carry, CompileContext, CompileError, Compiled, NodeDiff, NodeKey, NodeMap, compile_project,
-    compile_project_metered, compile_project_tap, fader_gain, pan_gains,
+    compile_project_metered, compile_project_tap,
 };
 pub use device::{DeviceNode, LiveGate, MAX_EVENTS_PER_BLOCK};
 pub use graph::clip::{ClipPlacement, ClipSourceNode};
@@ -57,6 +58,10 @@ pub use graph::{
 };
 pub use midi_hub::{
     MIDI_RING_CAPACITY, MIDI_RINGS, MidiHub, MidiInputSelection, MidiPortState, MidiStatus,
+};
+pub use mixer::{
+    LoudnessMeter, LoudnessNode, MixState, balance_gains, fader_gain, pan_gains, send_gain,
+    strip_audible,
 };
 pub use offline::OfflineRenderer;
 pub use pdc::DelayNode;

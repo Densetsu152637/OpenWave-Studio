@@ -494,6 +494,7 @@ pub fn make_command(ed: &mut Editor, op: Op) -> Option<EditCommand> {
                 count_in_bars: (op.c % 5) as u8,
                 punch_enabled: false,
                 punch_range: None,
+                pan_law: PanLaw::ALL[(op.c % 4) as usize],
             },
         },
         35 => {
@@ -633,6 +634,27 @@ pub fn reference_project_v3() -> Project {
     project
 }
 
+/// The version-4 reference: the v3 one with a non-default pan law and the drum bus compressor
+/// keyed from the vocal track.
+pub fn reference_project_v4() -> Project {
+    let mut project = reference_project_v3();
+    project.settings.pan_law = PanLaw::Compromise4_5Db;
+    let vocals = project
+        .tracks
+        .iter()
+        .find(|t| t.name == "Vocals")
+        .unwrap()
+        .id;
+    let compressor = project
+        .buses
+        .iter()
+        .find(|b| b.name == "Drums")
+        .map(|b| b.strip.inserts[0])
+        .unwrap();
+    project.devices.get_mut(&compressor).unwrap().sidechain = Some(MixerRef::Track(vocals));
+    project
+}
+
 /// A project that uses every entity kind, with fixed ids (the committed golden file).
 pub fn reference_project() -> Project {
     let mut ed = Editor::new(Project::new("Reference song"));
@@ -671,6 +693,7 @@ pub fn reference_project() -> Project {
                 count_in_bars: 1,
                 punch_enabled: false,
                 punch_range: None,
+                pan_law: PanLaw::default(),
             },
         },
     );
@@ -699,7 +722,7 @@ pub fn reference_project() -> Project {
                     enabled: true,
                     params: BTreeMap::from([(0, -18.0), (1, 4.0)]),
                     state: vec![],
-                    sidechain: Some(MixerRef::Master),
+                    sidechain: None,
                 }],
                 lanes: vec![],
             }),

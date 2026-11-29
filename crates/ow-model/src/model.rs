@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{BusId, ClipId, DeviceId, LaneId, MarkerId, MediaId, PatternId, TrackId};
 use crate::keyed;
+use crate::routing::PanLaw;
 use crate::time::{TempoMap, TimeSignatureMap};
 use crate::validate::MAX_ID;
 
@@ -453,7 +454,10 @@ pub struct Device {
     /// Saved state, per format.
     #[serde(default)]
     pub state: Vec<StateChunk>,
-    /// Sidechain source strip, if the device takes one.
+    /// Sidechain source strip, if the device takes one. The engine feeds the device the source's
+    /// pre-fader signal (after its inserts and pan, before its fader, mute and solo) as a graph
+    /// edge with delay compensation; a device without a sidechain input ignores it. The source
+    /// may not lie downstream of the device's own strip (see [`crate::routing`]).
     #[serde(default)]
     pub sidechain: Option<MixerRef>,
 }
@@ -627,6 +631,10 @@ pub struct ProjectSettings {
     /// Whether recording is limited to the punch range.
     #[serde(default)]
     pub punch_enabled: bool,
+    /// How pan splits mono sources (format version 4; absent means the -3 dB constant-power law
+    /// that earlier versions used).
+    #[serde(default)]
+    pub pan_law: PanLaw,
 }
 
 impl Default for ProjectSettings {
@@ -637,6 +645,7 @@ impl Default for ProjectSettings {
             count_in_bars: 0,
             punch_range: None,
             punch_enabled: false,
+            pan_law: PanLaw::default(),
         }
     }
 }

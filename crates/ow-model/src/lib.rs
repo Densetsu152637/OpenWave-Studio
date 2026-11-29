@@ -9,6 +9,7 @@
 //!   devices, automation, markers), with typed [`ids`] and the invariants in [`validate`].
 //! * [`command`] and [`history`]: every change is an [`EditCommand`] that returns its inverse; the
 //!   [`Editor`] keeps undo and redo and groups gestures into transactions.
+//! * [`routing`]: the pan law, signal-flow cycles and solo.
 //! * [`format`](mod@format), [`migrate`], [`bundle`] and [`owz`]: the versioned `project.json`, forward
 //!   migration, the `.owave` bundle with atomic save and rotating autosave, and `.owz` archives.
 //!
@@ -30,6 +31,7 @@ pub mod midi;
 pub mod migrate;
 pub mod model;
 pub mod owz;
+pub mod routing;
 pub mod time;
 mod time_serde;
 pub mod validate;
@@ -40,6 +42,7 @@ pub use format::{FORMAT_VERSION, FormatError, from_json, to_json};
 pub use history::Editor;
 pub use ids::{BusId, ClipId, DeviceId, LaneId, MarkerId, MediaId, PatternId, TrackId};
 pub use model::*;
+pub use routing::PanLaw;
 pub use validate::ValidationError;
 
 /// JSON shapes of the tempo and time-signature maps, exposed only so `ow-ipc` can generate their

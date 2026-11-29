@@ -7,9 +7,9 @@
 //! thread reads it at up to 60 Hz ([`FramePacker::pack`]) and sends the bytes to the webview
 //! through a Tauri `ipc::Channel` as a raw binary message, never JSON.
 //!
-//! # Frame layout (version 1)
+//! # Frame layout (version 2)
 //!
-//! A frame is a sequence of little-endian `f32` words (4 bytes each), `9 + 5 * n` words long,
+//! A frame is a sequence of little-endian `f32` words (4 bytes each), `12 + 5 * n` words long,
 //! where `n` is the number of subscribed strips. Counters that do not fit an `f32` exactly are
 //! carried as integer-valued words below 2^24 so the UI decodes them with plain `getFloat32`
 //! (`src/lib/ipc/telemetry.ts` mirrors this table).
@@ -25,11 +25,16 @@
 //! | 6 | control messages addressed to a node not in the live plan (saturates likewise) |
 //! | 7 | MIDI events dropped at the input rings (saturates likewise) |
 //! | 8 | `n`, the number of strip records that follow |
-//! | `9 + 5 i` | strip record `i`: meter slot index |
-//! | `10 + 5 i` | peak left (linear, the maximum since the previous frame) |
-//! | `11 + 5 i` | peak right |
-//! | `12 + 5 i` | RMS left of the latest block |
-//! | `13 + 5 i` | RMS right |
+//! | 9 | master momentary loudness, LUFS (`-inf` for silence or before the first 100 ms) |
+//! | 10 | master short-term loudness, LUFS |
+//! | 11 | master integrated loudness since playback started, LUFS (`-inf` before any) |
+//! | `12 + 5 i` | strip record `i`: meter slot index |
+//! | `13 + 5 i` | peak left (linear, the maximum since the previous frame) |
+//! | `14 + 5 i` | peak right |
+//! | `15 + 5 i` | RMS left of the latest block |
+//! | `16 + 5 i` | RMS right |
+//!
+//! Version 2 (stage 19) added the loudness words 9 to 11.
 //!
 //! Position in frames is `hi * 2^24 + lo`, exact up to 2^48 frames. Strip records appear in
 //! ascending slot order and only for strips the UI subscribed to ([`Subscriptions`]); a slot
@@ -52,9 +57,9 @@ pub const TRANSPORT_RECORDING: u8 = 4;
 /// Slot of the master strip.
 pub const MASTER_SLOT: usize = 0;
 /// Frame format version carried in word 0.
-pub const FRAME_VERSION: f32 = 1.0;
+pub const FRAME_VERSION: f32 = 2.0;
 /// Words before the strip records.
-pub const HEADER_WORDS: usize = 9;
+pub const HEADER_WORDS: usize = 12;
 /// Words per strip record.
 pub const STRIP_WORDS: usize = 5;
 /// Largest integer-valued counter a frame carries exactly.
@@ -92,6 +97,8 @@ pub struct TelemetryBank {
     transport: AtomicU8,
     cpu: AtomicU32,
     overflow: [AtomicU64; 3],
+    /// Master momentary, short-term and integrated loudness (f32 bits).
+    loudness: [AtomicU32; 3],
 }
 
 impl Default for TelemetryBank {
@@ -109,6 +116,7 @@ impl TelemetryBank {
             transport: AtomicU8::new(0),
             cpu: AtomicU32::new(0),
             overflow: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
+            loudness: std::array::from_fn(|_| AtomicU32::new(f32::NEG_INFINITY.to_bits())),
         }
     }
 
@@ -127,6 +135,19 @@ impl TelemetryBank {
         }
         cell.rms_left.store(rms[0].to_bits(), Ordering::Relaxed);
         cell.rms_right.store(rms[1].to_bits(), Ordering::Relaxed);
+    }
+
+    /// Publishes the master's momentary, short-term and integrated loudness in LUFS (`-inf` for
+    /// none). Audio thread.
+    pub fn set_loudness(&self, values: [f32; 3]) {
+        for (atomic, value) in self.loudness.iter().zip(values) {
+            atomic.store(value.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// The published master loudness: momentary, short-term, integrated.
+    pub fn loudness(&self) -> [f32; 3] {
+        std::array::from_fn(|i| f32::from_bits(self.loudness[i].load(Ordering::Relaxed)))
     }
 
     /// Publishes the transport position in sample frames. Audio thread.
@@ -288,6 +309,9 @@ impl FramePacker {
         // taken from what is actually written and patched into word 8 afterwards.
         let count_at = self.bytes.len();
         self.word(0.0);
+        for value in bank.loudness() {
+            self.word(value);
+        }
         let mut written = 0_u32;
         for slot in 0..METER_SLOTS {
             if !subscribed.contains(slot) {
@@ -336,12 +360,14 @@ pub struct Frame {
     pub unrouted: u32,
     /// Dropped MIDI events.
     pub midi_dropped: u32,
+    /// Master momentary, short-term and integrated loudness, LUFS.
+    pub loudness: [f32; 3],
     /// Strip records in ascending slot order.
     pub strips: Vec<StripMeter>,
 }
 
 impl Frame {
-    /// Decodes a frame; `None` when the bytes are not a well-formed version-1 frame.
+    /// Decodes a frame; `None` when the bytes are not a well-formed version-2 frame.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         if !bytes.len().is_multiple_of(4) || bytes.len() < HEADER_WORDS * 4 {
             return None;
@@ -378,6 +404,7 @@ impl Frame {
             ring_overflow: word(5) as u32,
             unrouted: word(6) as u32,
             midi_dropped: word(7) as u32,
+            loudness: [word(9), word(10), word(11)],
             strips,
         })
     }

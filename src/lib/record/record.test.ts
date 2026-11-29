@@ -53,6 +53,7 @@ const settings: ProjectSettings = {
   count_in_bars: 0,
   punch_range: null,
   punch_enabled: false,
+  pan_law: "constant_power_3db",
 };
 
 function take(id: number, group: number, index: number, active: boolean, track = 1): Clip {

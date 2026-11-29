@@ -4,9 +4,9 @@ import { HEADER_WORDS, METER_SLOTS, STRIP_WORDS, decodeFrame, meterSlot } from "
 
 // Produced by `FramePacker::pack` in crates/ow-ipc/tests/telemetry.rs (telemetry_frame_golden_bytes):
 // slot 1 subscribed, peaks 0.5/0.25, RMS 0.125/0.0625, position (3 << 24) + 5, load 0.5, ring
-// overflow 2, unrouted 1, frame counter 1.
+// overflow 2, unrouted 1, frame counter 1, master loudness -14 / -16.5 / -inf LUFS.
 const GOLDEN =
-  "0000803f0000803f000040400000a0400000003f000000400000803f000000000000803f0000803f0000003f0000803e0000003e0000803d";
+  "000000400000803f000040400000a0400000003f000000400000803f000000000000803f000060c1000084c1000080ff0000803f0000003f0000803e0000003e0000803d";
 
 const fromHex = (hex: string): Uint8Array =>
   Uint8Array.from(hex.match(/../g)!.map((byte) => parseInt(byte, 16)));
@@ -21,6 +21,7 @@ describe("telemetry frame decoder", () => {
       ringOverflow: 2,
       unrouted: 1,
       midiDropped: 0,
+      loudness: { momentary: -14, shortTerm: -16.5, integrated: Number.NEGATIVE_INFINITY },
       strips: [{ slot: 1, peak: [0.5, 0.25], rms: [0.125, 0.0625] }],
     });
   });
@@ -38,7 +39,7 @@ describe("telemetry frame decoder", () => {
     expect(decodeFrame(bytes.subarray(0, bytes.length - 4))).toBeNull();
     expect(decodeFrame(bytes.subarray(0, 7))).toBeNull();
     const wrongVersion = bytes.slice();
-    new DataView(wrongVersion.buffer).setFloat32(0, 2, true);
+    new DataView(wrongVersion.buffer).setFloat32(0, 1, true);
     expect(decodeFrame(wrongVersion)).toBeNull();
     expect(HEADER_WORDS * 4 + STRIP_WORDS * 4).toBe(bytes.length);
   });

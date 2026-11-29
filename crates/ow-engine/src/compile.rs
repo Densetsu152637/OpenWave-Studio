@@ -10,18 +10,23 @@
 //! Every strip becomes a chain `[source] -> inserts -> fader`, and faders feed their output
 //! target:
 //!
-//! * a track's fader is a [`GainNode`] carrying the strip gain, polarity, mute and solo (solo
-//!   follows the track rule: when any track is soloed, other tracks are silent unless
-//!   solo-safe; bus solo is not interpreted yet);
+//! * a strip's fader is a [`GainNode`] carrying the strip gain, polarity, mute and solo (see
+//!   [`crate::mixer`] for the solo rules, which cover buses used as groups and effect returns);
 //! * a bus's fader is a [`GainNode`] that sums what routes into it; the master's fader is the
 //!   stereo [`GainNode`] whose outputs are the plan output;
 //! * sends are [`GainNode`]s tapped pre- or post-fader that feed the target bus (a pre-fader tap
 //!   is after the inserts and the pan stage; a bus without a source or inserts gets a unity input
 //!   stage, [`NodeKey::Input`], so its pre-fader sends have something to tap);
 //! * pan is a [`PanNode`] between the inserts and the fader ([`NodeKey::Pan`]), present when its
-//!   gains are not both 1; see [`pan_gains`] for the law. Master and bus strips carry stereo and
-//!   use balance; a track whose source is mono (mono audio media, or an instrument, which
-//!   plays the same signal on both sides) uses the constant-power law with -3 dB at the centre;
+//!   gains are not both 1; see [`pan_gains`]. Master and bus strips carry stereo and use balance;
+//!   a track whose source is mono (mono audio media, or an instrument, which plays the same
+//!   signal on both sides) uses the project's pan law (-3 dB constant power by default);
+//! * a built-in effect that takes a sidechain and names a source strip is a keyed
+//!   [`DeviceNode`] whose inputs 2 and 3 are fed from the source's pre-fader tap (after its
+//!   inserts and pan); delay compensation aligns the key with the main input. A bus used as a
+//!   source without a node of its own before the fader gets a unity input stage to tap;
+//! * in a metered compile the master's fader feeds a [`LoudnessNode`] ([`NodeKey::Loudness`])
+//!   that publishes the master's loudness, and that node is the plan's output;
 //! * audio clips play: a track with audio clips gets a stereo [`GainNode`] as its source (key
 //!   [`NodeKey::Clips`]) that sums one [`ClipSourceNode`] per clip (key [`NodeKey::Clip`]), each
 //!   playing its media from memory at the clip's timeline position with the clip's source
@@ -55,7 +60,7 @@
 //! state worth keeping yet; when a later stage adds stateful nodes (device DSP, voices, delay
 //! lines) it moves the old node's state into the node with the same key before the new plan is
 //! swapped in, using this table. Parameters that change without a rebuild (mute, solo, fader)
-//! can be pushed with [`fader_gain`] and [`Message::SetParam`](crate::Message::SetParam).
+//! can be pushed with [`fader_gain`](crate::mixer::fader_gain) and [`Message::SetParam`](crate::Message::SetParam).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -65,7 +70,7 @@ use std::sync::Arc;
 use ow_dsp::DeviceInfo;
 use ow_media::MemorySource;
 use ow_model::{
-    AuxSend, BusId, Clip, ClipContent, ClipId, Device, DeviceId, InputChannels, MediaId, MixerRef,
+    BusId, Clip, ClipContent, ClipId, Device, DeviceId, InputChannels, MediaId, MixerRef,
     MonitorMode, Output, Project, Strip, Track, TrackId, TrackKind, ValidationError,
 };
 use ow_plugin_host::{PluginCache, PluginDevice, decode_state, is_plugin_kind};
@@ -78,6 +83,7 @@ use crate::device::{DeviceNode, LiveGate};
 use crate::graph::clip::{ClipPlacement, ClipSourceNode};
 use crate::graph::input::{ArmedTracks, InputBus, InputMonitorNode};
 use crate::graph::nodes::{GainNode, PanNode};
+use crate::mixer::{LoudnessNode, MixState, db_to_linear, pan_gains};
 use crate::{Graph, GraphError, MetronomeNode, NodeId, RenderPlan, Timeline};
 
 /// What the compiler needs besides the project to play its audio clips.
@@ -164,6 +170,8 @@ pub enum NodeKey {
     Monitor(TrackId),
     /// The metronome (count-in and click), present in the live engine's plan.
     Metronome,
+    /// The master's loudness meter, after its fader, in a metered compile.
+    Loudness,
     /// The unity input stage of a bus or master that has no source or inserts but needs a node
     /// before its pan stage or pre-fader sends.
     Input(MixerRef),
@@ -295,91 +303,17 @@ impl From<GraphError> for CompileError {
     }
 }
 
-/// Linear gain of a strip's fader as compiled: the fader level and polarity, zero when muted
-/// or silenced by another track's solo. Use it to update a fader with a
-/// [`Message::SetParam`](crate::Message::SetParam) (parameter
-/// [`GAIN_PARAM`](crate::graph::nodes::GAIN_PARAM)) without recompiling.
-pub fn fader_gain(project: &Project, strip: MixerRef) -> f32 {
-    let Some(s) = project.strip(strip) else {
-        return 0.0;
-    };
-    if !strip_audible(project, strip) {
-        return 0.0;
-    }
-    let linear = db_to_linear(s.settings.gain_db);
-    if s.settings.invert_phase {
-        -linear
-    } else {
-        linear
-    }
-}
-
-/// False when the strip is muted or silenced by another track's solo.
-pub fn strip_audible(project: &Project, strip: MixerRef) -> bool {
-    let Some(s) = project.strip(strip) else {
-        return false;
-    };
-    let settings = &s.settings;
-    !settings.mute
-        && match strip {
-            MixerRef::Track(_) => {
-                let any_solo = project.tracks.iter().any(|t| t.strip.settings.solo);
-                !any_solo || settings.solo || settings.solo_safe
-            }
-            MixerRef::Bus(_) | MixerRef::Master => true,
-        }
-}
-
-/// Linear gain of one of a strip's sends as compiled: the send level, zero when the strip is
-/// not audible (pre-fader sends respect mute and solo too).
-pub fn send_gain(project: &Project, strip: MixerRef, send: &AuxSend) -> f32 {
-    if strip_audible(project, strip) {
-        db_to_linear(send.level_db)
-    } else {
-        0.0
-    }
-}
-
-fn db_to_linear(db: f64) -> f32 {
-    10.0_f64.powf(db / 20.0) as f32
-}
-
-/// Left and right gains of a strip's pan stage for `pan` (-1 left to 1 right; out-of-range and
-/// non-finite values are limited and read as centre).
-///
-/// With a `mono` source the law is constant power: `left = cos(t)`, `right = sin(t)` for
-/// `t = (pan + 1) * pi / 4`, so both sides are -3.01 dB at the centre and the summed power is
-/// constant. A stereo source gets balance: the side away from the pan direction is attenuated by
-/// `cos(|pan| * pi / 2)` (silent at full pan) and the other side stays at unity, so the centre
-/// is unity.
-pub fn pan_gains(pan: f64, mono: bool) -> [f32; 2] {
-    let pan = if pan.is_finite() {
-        pan.clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
-    if mono {
-        let angle = (pan + 1.0) * std::f64::consts::FRAC_PI_4;
-        [angle.cos() as f32, angle.sin() as f32]
-    } else {
-        let side = |amount: f64| (amount * std::f64::consts::FRAC_PI_2).cos().max(0.0) as f32;
-        [
-            if pan > 0.0 { side(pan) } else { 1.0 },
-            if pan < 0.0 { side(-pan) } else { 1.0 },
-        ]
-    }
-}
-
 /// What `build_strip` leaves for wiring.
 struct StripNodes {
     /// First node of the strip's chain, which incoming signals connect to (stereo input).
     entry: NodeId,
-    /// The stereo signal before the fader (pre-fader sends tap here); `None` when the strip has
-    /// no source and no inserts, in which case pre-fader sends tap the fader instead (a bus
-    /// without inserts has no node before its fader until the mixer stage adds an input stage).
+    /// The stereo signal before the fader (pre-fader sends and sidechain keys tap here); `None`
+    /// when the strip has no source, inserts or input stage, in which case taps take the fader.
     pre: Option<NodeId>,
     /// The fader.
     fader: NodeId,
+    /// The strip's keyed effects and the source each takes its key from.
+    keyed: Vec<(NodeId, MixerRef)>,
 }
 
 /// Connects both channels of the stereo node `from` to those of `to`. Every compiled strip node
@@ -473,11 +407,20 @@ fn compile_inner(
         bus: bus.clone(),
     };
 
+    let mix = MixState::new(project);
+    // Strips some device takes its key from: they need a pre-fader node to tap.
+    let keys: BTreeSet<MixerRef> = project
+        .devices
+        .values()
+        .filter_map(|d| d.sidechain)
+        .collect();
     let shared = Shared {
         meters,
         sample_rate,
         max_block,
         plugins: ctx.plugins.as_ref(),
+        mix: &mix,
+        keys: &keys,
     };
     let mut graph = Graph::new();
     let mut nodes = NodeMap::default();
@@ -544,7 +487,30 @@ fn compile_inner(
         graph.connect(click, 0, dest, 0)?;
         graph.connect(click, 0, dest, 1)?;
     }
-    graph.set_master(built[&tap].fader)?;
+    // Keys: each keyed effect's inputs 2 and 3 take the source's pre-fader signal.
+    let keyed: Vec<(NodeId, MixerRef)> = built
+        .values()
+        .flat_map(|nodes| nodes.keyed.iter().copied())
+        .collect();
+    for (node, source) in &keyed {
+        let from = &built[source];
+        let tap = from.pre.unwrap_or(from.fader);
+        graph.connect(tap, 0, *node, 2)?;
+        graph.connect(tap, 1, *node, 3)?;
+    }
+    let output = match meters {
+        Some(bank) if tap == MixerRef::Master => {
+            let meter = add(
+                &mut graph,
+                NodeKey::Loudness,
+                Box::new(LoudnessNode::new(Arc::clone(bank))),
+            );
+            connect_stereo(&mut graph, built[&MixerRef::Master].fader, meter)?;
+            meter
+        }
+        _ => built[&tap].fader,
+    };
+    graph.set_master(output)?;
 
     for (_, target) in &strips {
         let strip = project.strip(*target).expect("strip exists");
@@ -561,7 +527,7 @@ fn compile_inner(
             let node = add(
                 &mut graph,
                 key,
-                Box::new(GainNode::new(2, send_gain(project, *target, send))),
+                Box::new(GainNode::new(2, mix.send_gain(*target, send))),
             );
             let post = nodes_of.fader;
             let tap = if send.pre_fader {
@@ -605,6 +571,10 @@ struct Shared<'a> {
     sample_rate: u32,
     max_block: usize,
     plugins: Option<&'a PluginCache>,
+    /// Mute and solo resolved for the project.
+    mix: &'a MixState<'a>,
+    /// Strips that are some device's sidechain source.
+    keys: &'a BTreeSet<MixerRef>,
 }
 
 /// What `build_strip` needs to compile a track's audio clips.
@@ -979,14 +949,16 @@ fn add_instrument(
 }
 
 /// Adds the node of one insert: the built-in effect when there is one and it is enabled,
-/// otherwise a unity pass-through (bypass, or a kind this build does not have).
+/// otherwise a unity pass-through (bypass, or a kind this build does not have). A built-in that
+/// takes a sidechain and names a source is keyed: the source is returned with the node, for
+/// wiring once every strip exists.
 fn add_insert(
     graph: &mut Graph,
     add: &mut AddNode<'_>,
     project: &Project,
     id: DeviceId,
     shared: Shared<'_>,
-) -> NodeId {
+) -> (NodeId, Option<MixerRef>) {
     let Shared {
         sample_rate,
         max_block,
@@ -1002,15 +974,25 @@ fn add_insert(
             }
         }
         Some(device) => match ow_dsp::find(&device.kind).filter(|info| !info.instrument) {
-            Some(info) => Box::new(DeviceNode::effect(
-                info,
-                make_device(info, device, sample_rate, max_block),
-            )),
+            Some(info) => {
+                let made = make_device(info, device, sample_rate, max_block);
+                match device.sidechain.filter(|_| info.sidechain) {
+                    Some(source) => {
+                        let node = add(
+                            graph,
+                            NodeKey::Device(id),
+                            Box::new(DeviceNode::keyed_effect(info, made)),
+                        );
+                        return (node, Some(source));
+                    }
+                    None => Box::new(DeviceNode::effect(info, made)),
+                }
+            }
             None => Box::new(GainNode::new(2, 1.0)),
         },
         None => Box::new(GainNode::new(2, 1.0)),
     };
-    add(graph, NodeKey::Device(id), node)
+    (add(graph, NodeKey::Device(id), node), None)
 }
 
 /// Adds the nodes of one strip and wires source, inserts and fader together.
@@ -1023,7 +1005,9 @@ fn build_strip(
     shared: Shared<'_>,
     clips: Option<&mut ClipEnv<'_>>,
 ) -> StripNodes {
-    let Shared { meters, .. } = shared;
+    let Shared {
+        meters, mix, keys, ..
+    } = shared;
     // Source: the track's audio clips, or its instrument playing its MIDI clips. Both are
     // stereo nodes.
     let mut source: Option<NodeId> = None;
@@ -1062,12 +1046,14 @@ fn build_strip(
     }
 
     // The stage that follows the inserts: pan or balance, when it would change the signal.
-    let pan = pan_gains(strip.settings.pan, mono_source);
+    let pan = pan_gains(strip.settings.pan, mono_source, project.settings.pan_law);
     let needs_pan = pan != [1.0, 1.0];
-    let pre_sends = strip.sends.iter().any(|send| send.pre_fader);
+    // Pre-fader sends and sidechain keys both tap the signal before the fader.
+    let pre_taps = strip.sends.iter().any(|send| send.pre_fader) || keys.contains(&target);
 
     // Inserts in chain order, each fed by the node before it.
     let mut previous = source;
+    let mut keyed: Vec<(NodeId, MixerRef)> = Vec::new();
     let mut entry: Option<NodeId> = None;
     let mut wire: Vec<(NodeId, NodeId)> = Vec::new();
     // A bus or master with neither a source nor inserts has no node to receive what routes into
@@ -1075,7 +1061,7 @@ fn build_strip(
     if !matches!(target, MixerRef::Track(_))
         && source.is_none()
         && strip.inserts.is_empty()
-        && (needs_pan || pre_sends)
+        && (needs_pan || pre_taps)
     {
         let node = add(
             graph,
@@ -1086,7 +1072,8 @@ fn build_strip(
         previous = Some(node);
     }
     for device in &strip.inserts {
-        let node = add_insert(graph, add, project, *device, shared);
+        let (node, key) = add_insert(graph, add, project, *device, shared);
+        keyed.extend(key.map(|source| (node, source)));
         entry.get_or_insert(node);
         if let Some(from) = previous {
             wire.push((from, node));
@@ -1102,7 +1089,7 @@ fn build_strip(
     }
 
     // The master's fader is a plain stereo gain too: its two outputs are the plan's output.
-    let mut fader_node = GainNode::new(2, fader_gain(project, target));
+    let mut fader_node = GainNode::new(2, mix.fader_gain(target));
     if let Some(bank) = meters
         && let Some(slot) = ow_ipc::meter_slot(project, target)
     {
@@ -1122,6 +1109,7 @@ fn build_strip(
         entry,
         pre: previous,
         fader,
+        keyed,
     }
 }
 
@@ -1135,6 +1123,7 @@ mod tests {
 
     use super::*;
     use crate::graph::nodes::GAIN_PARAM;
+    use crate::mixer::fader_gain;
     use crate::{Message, OfflineRenderer};
 
     const RATE: u32 = 48_000;

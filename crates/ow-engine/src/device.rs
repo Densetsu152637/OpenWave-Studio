@@ -9,6 +9,12 @@
 //! input samples are replaced with silence on the way in, so one bad sample cannot poison an
 //! effect's filter or feedback memory.
 //!
+//! Sidechain. An effect built with [`DeviceNode::keyed_effect`] (a built-in whose
+//! [`DeviceInfo::sidechain`] is set, with a source strip in the model) has two more inputs: 2 and
+//! 3 are the left and right of the key signal, copied into their own preallocated buffers and
+//! handed to [`Device::process_sidechain`]. The graph aligns every input of a node, so the key is
+//! delay-compensated against the main signal like any other edge.
+//!
 //! Live MIDI input. An instrument built with [`DeviceNode::with_live_input`] also plays the
 //! notes a person plays: the plan hands it each input message ([`Node::on_live_midi`]) with the
 //! frame of the coming block it belongs to, and it merges them with the clip events in frame
@@ -75,6 +81,9 @@ pub struct DeviceNode {
     inputs: usize,
     left: Vec<f32>,
     right: Vec<f32>,
+    /// The key signal of a keyed effect (inputs 2 and 3); empty otherwise.
+    key_left: Vec<f32>,
+    key_right: Vec<f32>,
     events: Vec<Event>,
     /// Keyed copies of `events` for the allocation-free sort.
     sort_scratch: Vec<(u64, Event)>,
@@ -107,6 +116,12 @@ impl DeviceNode {
         Self::build(Some(info), device, None, 2)
     }
 
+    /// An effect node with a sidechain: stereo main input (0, 1), stereo key input (2, 3), stereo
+    /// out. The device receives the key through [`Device::process_sidechain`].
+    pub fn keyed_effect(info: &'static DeviceInfo, device: Box<dyn Device>) -> Self {
+        Self::build(Some(info), device, None, 4)
+    }
+
     /// An instrument node over a hosted plugin: no audio inputs, notes from `player`.
     pub fn hosted_instrument(device: Box<dyn Device>, player: MidiClipPlayer) -> Self {
         Self::build(None, device, Some(player), 0)
@@ -130,6 +145,8 @@ impl DeviceNode {
             inputs,
             left: Vec::new(),
             right: Vec::new(),
+            key_left: Vec::new(),
+            key_right: Vec::new(),
             events: Vec::new(),
             sort_scratch: Vec::new(),
             live: None,
@@ -264,6 +281,10 @@ impl Node for DeviceNode {
     fn prepare(&mut self, sample_rate: u32, max_block: usize) {
         self.left = vec![0.0; max_block];
         self.right = vec![0.0; max_block];
+        if self.inputs == 4 {
+            self.key_left = vec![0.0; max_block];
+            self.key_right = vec![0.0; max_block];
+        }
         self.events = Vec::with_capacity(MAX_EVENTS_PER_BLOCK);
         self.sort_scratch = Vec::with_capacity(self.events.capacity());
         self.live_events = Vec::with_capacity(MAX_LIVE_EVENTS);
@@ -362,10 +383,10 @@ impl Node for DeviceNode {
             }
             order_events(&mut self.events, &mut self.sort_scratch);
         }
-        if self.inputs == 2 {
-            // A NaN or infinity would stay in an effect's feedback state for good, so a
-            // non-finite input sample reaches the device as silence.
-            let finite = |s: &f32| if s.is_finite() { *s } else { 0.0 };
+        // A NaN or infinity would stay in an effect's feedback state for good, so a non-finite
+        // input sample reaches the device as silence.
+        let finite = |s: &f32| if s.is_finite() { *s } else { 0.0 };
+        if self.inputs >= 2 {
             for (dst, src) in self.left[..frames].iter_mut().zip(ctx.inputs.channel(0)) {
                 *dst = finite(src);
             }
@@ -376,10 +397,30 @@ impl Node for DeviceNode {
             self.left[..frames].fill(0.0);
             self.right[..frames].fill(0.0);
         }
-        self.device.process(
-            &mut [&mut self.left[..frames], &mut self.right[..frames]],
-            &self.events,
-        );
+        if self.inputs == 4 {
+            for (dst, src) in self.key_left[..frames]
+                .iter_mut()
+                .zip(ctx.inputs.channel(2))
+            {
+                *dst = finite(src);
+            }
+            for (dst, src) in self.key_right[..frames]
+                .iter_mut()
+                .zip(ctx.inputs.channel(3))
+            {
+                *dst = finite(src);
+            }
+            self.device.process_sidechain(
+                &mut [&mut self.left[..frames], &mut self.right[..frames]],
+                &[&self.key_left[..frames], &self.key_right[..frames]],
+                &self.events,
+            );
+        } else {
+            self.device.process(
+                &mut [&mut self.left[..frames], &mut self.right[..frames]],
+                &self.events,
+            );
+        }
         ctx.outputs
             .channel_mut(0)
             .copy_from_slice(&self.left[..frames]);
