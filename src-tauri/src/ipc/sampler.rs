@@ -279,8 +279,21 @@ impl IpcState {
         load: &SamplerLoad,
         target: &dyn PlanTarget,
     ) -> Result<SamplerLoadReply, String> {
+        self.sampler_load_with(device, load, target, || {})
+    }
+
+    /// [`sampler_load`](Self::sampler_load) with a hook that runs while the program is built
+    /// outside the lock (where a project change can slip in; tests use it to cause one).
+    pub(super) fn sampler_load_with(
+        &self,
+        device: u64,
+        load: &SamplerLoad,
+        target: &dyn PlanTarget,
+        during_build: impl FnOnce(),
+    ) -> Result<SamplerLoadReply, String> {
         let id = DeviceId(device);
-        let (root, rate) = {
+        let changed = || "the project changed while the samples were loaded; load again".to_owned();
+        let (root, rate, epoch) = {
             let mut control = lock(&self.control);
             let kind = control
                 .session()
@@ -297,6 +310,7 @@ impl IpcState {
             (
                 control.media_root_for_import()?,
                 control.session().project().settings.sample_rate,
+                control.epoch(),
             )
         };
         let prepared = match load {
@@ -316,10 +330,11 @@ impl IpcState {
         };
 
         let mut control = lock(&self.control);
-        if control.media_root_for_import()? != root
+        if control.epoch() != epoch
+            || control.media_root_for_import()? != root
             || control.session().project().settings.sample_rate != rate
         {
-            return Err("the project changed while the samples were imported; load again".into());
+            return Err(changed());
         }
         let existing = control
             .session()
@@ -334,6 +349,9 @@ impl IpcState {
             .filter(|chunk| chunk.format != STATE_FORMAT)
             .collect();
         let mut commands = Vec::new();
+        // Media from the pool the program reuses, with the path it had: it must still be there
+        // when the edit is applied.
+        let mut reused: Vec<(MediaId, String)> = Vec::new();
         let reply = match prepared {
             None => SamplerLoadReply {
                 name: String::new(),
@@ -375,6 +393,13 @@ impl IpcState {
                 };
                 if ids.len() != fresh.len() {
                     return Err("no media ids were reserved".into());
+                }
+                for file in &prepared.files {
+                    if let Some(id) = pool.get(&file.imported.path)
+                        && !reused.iter().any(|(r, _)| r == id)
+                    {
+                        reused.push((*id, file.imported.path.clone()));
+                    }
                 }
                 let mut media: BTreeMap<String, MediaId> = pool;
                 for (file, raw) in fresh.iter().zip(&ids) {
@@ -455,6 +480,7 @@ impl IpcState {
                 ctx.programs
                     .prepare(&after, &project, &root, &ctx.sources, engine_rate);
             }
+            during_build();
             control = lock(&self.control);
             let project = control.session().project();
             let taken = commands.iter().any(|command| {
@@ -462,12 +488,17 @@ impl IpcState {
                     if project.media_pool.contains_key(&item.id)
                         || project.media_pool.values().any(|m| m.path == item.path))
             });
+            let gone = reused
+                .iter()
+                .any(|(media, path)| project.media_pool.get(media).map(|m| &m.path) != Some(path));
             if taken
+                || gone
+                || control.epoch() != epoch
                 || !project.devices.contains_key(&id)
                 || project.settings.sample_rate != rate
                 || control.media_root() != root
             {
-                return Err("the project changed while the samples were loaded; load again".into());
+                return Err(changed());
             }
         }
         commands.push(EditCommand::SetDeviceState { device: id, state });
@@ -809,6 +840,63 @@ mod tests {
             .find(|c| c.format == STATE_FORMAT)
             .unwrap();
         SamplerState::from_bytes(&decode_state(&chunk.data).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn sampler_load_builds_the_program_before_the_edit_so_its_compile_is_a_cache_hit() {
+        let state = IpcState::new();
+        let target = CompilingTarget {
+            rate: Some(48_000),
+            ..CompilingTarget::default()
+        };
+        let device = add_track(&state, &target, "builtin.sampler");
+        let mut prepared = None;
+        state
+            .sampler_load_with(device, &sfz_load(), &target, || {
+                prepared = Some(lock(&state.control).ctx.programs.builds());
+            })
+            .unwrap();
+        let prepared = prepared.expect("the program was built outside the lock");
+        assert!(prepared >= 1);
+        let after = lock(&state.control).ctx.programs.builds();
+        assert_eq!(after, prepared, "the edit's compile found the program");
+    }
+
+    #[test]
+    fn sampler_load_refuses_when_the_pool_changes_while_it_builds() {
+        let state = IpcState::new();
+        let target = CompilingTarget {
+            rate: Some(48_000),
+            ..CompilingTarget::default()
+        };
+        let device = add_track(&state, &target, "builtin.sampler");
+        state.sampler_load(device, &sfz_load(), &target).unwrap();
+        let reused = MediaId(saved_state(&state, device).unwrap().samples[0].media);
+        // Loading again reuses the pool's media; meanwhile someone frees and removes one.
+        let error = state
+            .sampler_load_with(device, &sfz_load(), &target, || {
+                let edit = EditCommand::Batch {
+                    commands: vec![
+                        EditCommand::SetDeviceState {
+                            device: DeviceId(device),
+                            state: vec![],
+                        },
+                        EditCommand::RemoveMedia { id: reused },
+                    ],
+                };
+                lock(&state.control)
+                    .command(UiCommand::Edit { edit }, &target)
+                    .unwrap();
+            })
+            .unwrap_err();
+        assert!(error.contains("project changed"), "{error}");
+        // A new project in the window is refused too.
+        let error = state
+            .sampler_load_with(device, &sfz_load(), &target, || {
+                state.project_new(&target).unwrap();
+            })
+            .unwrap_err();
+        assert!(error.contains("project changed"), "{error}");
     }
 
     #[test]
