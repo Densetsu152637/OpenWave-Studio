@@ -9,7 +9,9 @@
 //! program while it compiles (see `ow_engine::sampler`).
 //!
 //! Decoding and file reads happen here, on the blocking pool, without the control lock; only
-//! registering the media and the edit take it. A sample the SFZ names that cannot be found or
+//! registering the media and the edit take it. When the engine's rate is known
+//! (`PlanTarget::sample_rate`), the program is also built here, on a clone of the compile
+//! context, so the edit's compile under the lock finds it in the cache. A sample the SFZ names that cannot be found or
 //! imported is reported in the answer and its zones are silent; the load still succeeds.
 
 use std::collections::BTreeMap;
@@ -434,6 +436,40 @@ impl IpcState {
                 }
             }
         };
+        // Build the program now, outside the lock, as the edit's compile will (same chunk, media
+        // and rate), so that compile finds it in the cache instead of decoding every sample
+        // under the lock. Without a known engine rate the compile builds it.
+        let loading = state.iter().any(|chunk| chunk.format == STATE_FORMAT);
+        if loading && let Some(engine_rate) = target.sample_rate() {
+            let mut project = control.session().project().clone();
+            let ctx = control.ctx.clone();
+            drop(control);
+            for command in &commands {
+                if let EditCommand::AddMedia { item } = command {
+                    project.media_pool.insert(item.id, item.clone());
+                }
+            }
+            if let Some(after) = project.devices.get_mut(&id) {
+                after.state = state.clone();
+                let after = after.clone();
+                ctx.programs
+                    .prepare(&after, &project, &root, &ctx.sources, engine_rate);
+            }
+            control = lock(&self.control);
+            let project = control.session().project();
+            let taken = commands.iter().any(|command| {
+                matches!(command, EditCommand::AddMedia { item }
+                    if project.media_pool.contains_key(&item.id)
+                        || project.media_pool.values().any(|m| m.path == item.path))
+            });
+            if taken
+                || !project.devices.contains_key(&id)
+                || project.settings.sample_rate != rate
+                || control.media_root() != root
+            {
+                return Err("the project changed while the samples were loaded; load again".into());
+            }
+        }
         commands.push(EditCommand::SetDeviceState { device: id, state });
         control.command(
             UiCommand::Edit {
@@ -709,6 +745,70 @@ mod tests {
             .command(UiCommand::Edit { edit: batch }, &target)
             .unwrap();
         assert!(!control.session().project().media_pool.contains_key(&media));
+    }
+
+    #[test]
+    fn sampler_media_in_use_follows_the_edit_s_own_removals() {
+        let state = IpcState::new();
+        let target = CompilingTarget::default();
+        let sampler = add_track(&state, &target, "builtin.sampler");
+        let other = add_track(&state, &target, "builtin.synth");
+        state.sampler_load(sampler, &sfz_load(), &target).unwrap();
+        let control = lock(&state.control);
+        let project = control.session().project();
+        let media = MediaId(saved_state_of(project, sampler).samples[0].media);
+        let track_of = |device: u64| {
+            project
+                .tracks
+                .iter()
+                .find(|t| t.instrument == Some(DeviceId(device)))
+                .unwrap()
+                .id
+        };
+        let remove = EditCommand::RemoveMedia { id: media };
+        // Removing the sampler's track with the media: nothing uses it any more.
+        let with_track = EditCommand::Batch {
+            commands: vec![
+                EditCommand::RemoveTrack {
+                    id: track_of(sampler),
+                },
+                remove.clone(),
+            ],
+        };
+        assert_eq!(super::media_still_used(project, &with_track), None);
+        // Removing some other device does not free it.
+        let other_device = EditCommand::Batch {
+            commands: vec![
+                EditCommand::RemoveDevice {
+                    id: DeviceId(other),
+                },
+                remove.clone(),
+            ],
+        };
+        let reason = super::media_still_used(project, &other_device).unwrap();
+        assert!(
+            reason.contains(&format!("sampler device {sampler}")),
+            "{reason}"
+        );
+        // Removing the sampler device itself does.
+        let own_device = EditCommand::Batch {
+            commands: vec![
+                EditCommand::RemoveDevice {
+                    id: DeviceId(sampler),
+                },
+                remove,
+            ],
+        };
+        assert_eq!(super::media_still_used(project, &own_device), None);
+    }
+
+    fn saved_state_of(project: &ow_model::Project, device: u64) -> SamplerState {
+        let chunk = project.devices[&DeviceId(device)]
+            .state
+            .iter()
+            .find(|c| c.format == STATE_FORMAT)
+            .unwrap();
+        SamplerState::from_bytes(&decode_state(&chunk.data).unwrap()).unwrap()
     }
 
     #[test]

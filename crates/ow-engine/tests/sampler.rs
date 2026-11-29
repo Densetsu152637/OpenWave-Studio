@@ -150,6 +150,48 @@ fn a_missing_sample_is_reported_and_the_other_zones_still_play() {
 }
 
 #[test]
+fn an_undecodable_sample_is_not_built_again_on_every_compile() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = setup(dir.path(), &[(0.0, 69)]);
+    std::fs::write(dir.path().join("audio/bbb2.wav"), b"not audio at all").unwrap();
+    let ctx = CompileContext::new(dir.path());
+    for _ in 0..2 {
+        let compiled = compile_project(&s.project, &ctx, RATE, MAX_BLOCK).unwrap();
+        assert_eq!(compiled.missing_media, [s.media[1]]);
+    }
+    assert_eq!(
+        ctx.programs.builds(),
+        1,
+        "the unchanged bad file is not decoded again"
+    );
+    // Replaced by a good file: built again, and the zone plays.
+    write_sine(&dir.path().join("audio/bbb2.wav"), 330.0);
+    let compiled = compile_project(&s.project, &ctx, RATE, MAX_BLOCK).unwrap();
+    assert!(compiled.missing_media.is_empty());
+    assert_eq!(ctx.programs.builds(), 2);
+}
+
+#[test]
+fn a_prepared_program_makes_the_compile_a_cache_hit() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = setup(dir.path(), &[(0.0, 69)]);
+    let ctx = CompileContext::new(dir.path());
+    // Prepared on a clone (as the app does before taking its lock): the clone shares the cache.
+    let early = ctx.clone();
+    let device = &s.project.devices[&s.device];
+    let failed = early
+        .programs
+        .prepare(device, &s.project, dir.path(), &early.sources, RATE);
+    assert!(failed.is_empty());
+    assert_eq!(ctx.programs.builds(), 1);
+    compile_project(&s.project, &ctx, RATE, MAX_BLOCK).unwrap();
+    assert_eq!(ctx.programs.builds(), 1, "the compile found it");
+    // Another rate builds again.
+    compile_project(&s.project, &ctx, 44_100, MAX_BLOCK).unwrap();
+    assert_eq!(ctx.programs.builds(), 2);
+}
+
+#[test]
 fn a_sampler_without_a_program_chunk_is_silent() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = setup(dir.path(), &[(0.0, 69)]);

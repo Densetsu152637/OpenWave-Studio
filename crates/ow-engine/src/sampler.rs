@@ -39,18 +39,28 @@ struct Entry {
     program: Arc<Program>,
     warnings: Vec<String>,
     failed: Vec<MediaId>,
+    /// What each failed sample's file looked like when it failed (`None`: no file).
+    failed_files: Vec<Option<Fingerprint>>,
+}
+
+/// A file's length and modification time: enough to notice it was replaced.
+type Fingerprint = (u64, Option<std::time::SystemTime>);
+
+fn fingerprint(project: &Project, root: &Path, id: MediaId) -> Option<Fingerprint> {
+    let item = project.media_pool.get(&id)?;
+    let meta = std::fs::metadata(root.join(&item.path)).ok()?;
+    meta.is_file().then(|| (meta.len(), meta.modified().ok()))
 }
 
 impl Entry {
-    /// True when a sample that failed to load has a file again (restored, or copied back), so
-    /// the program is worth building again.
+    /// True when the file of a sample that failed to load appeared or changed since (restored,
+    /// copied back, replaced), so the program is worth building again. A file that stays
+    /// undecodable is not built again on every compile.
     fn restored(&self, project: &Project, root: &Path) -> bool {
-        self.failed.iter().any(|id| {
-            project
-                .media_pool
-                .get(id)
-                .is_some_and(|item| root.join(&item.path).is_file())
-        })
+        self.failed
+            .iter()
+            .zip(&self.failed_files)
+            .any(|(id, before)| fingerprint(project, root, *id) != *before)
     }
 }
 
@@ -69,6 +79,8 @@ pub struct ProgramReport {
 #[derive(Debug, Clone, Default)]
 pub struct ProgramCache {
     entries: Arc<Mutex<HashMap<DeviceId, Entry>>>,
+    /// Programs built so far (cache misses), for tests and diagnostics.
+    builds: Arc<std::sync::atomic::AtomicU64>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -158,7 +170,13 @@ impl ProgramCache {
             .map(MediaId)
             .filter(|id| project.media_pool.contains_key(id))
             .collect();
+        let failed_files = failed
+            .iter()
+            .map(|id| fingerprint(project, root, *id))
+            .collect();
         let program = Arc::new(program);
+        self.builds
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         lock(&self.entries).insert(
             device.id,
             Entry {
@@ -170,9 +188,33 @@ impl ProgramCache {
                 program: Arc::clone(&program),
                 warnings,
                 failed: failed.clone(),
+                failed_files,
             },
         );
         Some((program, failed))
+    }
+
+    /// Builds (or finds) `device`'s program ahead of a compile, for playback at `rate` with
+    /// samples under `root` loaded through `sources`, as the compile of `project` would. Call it
+    /// on a clone of the [`CompileContext`](crate::CompileContext) before taking a lock the
+    /// compile runs under: the compile then finds the program in the cache (a different rate,
+    /// root or chunk just builds again). Answers the media that could not be loaded.
+    pub fn prepare(
+        &self,
+        device: &Device,
+        project: &Project,
+        root: &Path,
+        sources: &SourceCache,
+        rate: u32,
+    ) -> Vec<MediaId> {
+        self.program(device, project, root, sources, rate)
+            .map(|(_, failed)| failed)
+            .unwrap_or_default()
+    }
+
+    /// Programs built so far by this cache (and its clones): every cache miss counts one.
+    pub fn builds(&self) -> u64 {
+        self.builds.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// What the latest build of `device`'s program reported; `None` before any compile built it.
