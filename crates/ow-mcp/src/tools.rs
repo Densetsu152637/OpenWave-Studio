@@ -369,6 +369,17 @@ pub struct PluginEditorArgs {
     pub device: u64,
 }
 
+/// Arguments of `read_device_readout`.
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceReadoutArgs {
+    /// The device id of a measuring device in the project (`builtin.tuner`,
+    /// `builtin.spectrum`, `builtin.eq`). Leave it out to read every measuring device the
+    /// engine runs.
+    #[serde(default)]
+    pub device: Option<u64>,
+}
+
 /// One tool as `tools/list` shows it.
 #[derive(Debug, Clone)]
 pub struct ToolSpec {
@@ -489,6 +500,8 @@ tools! {
         "Scan for third-party CLAP and VST3 plugins: the standard plugin folders of this OS, the CLAP_PATH folders and the extra plugin folders of the preferences (audio_settings set `{\"paths\":{\"pluginDirs\":[\"/absolute/folder\"]}}`). Each plugin file is loaded in a separate process, so a plugin that crashes or hangs is skipped and reported, not fatal; files that did not change are answered from the cache unless force is true. Answers the usable plugins (their `kind` is what a device's kind is set to) and the files that failed.";
     ListPlugins(NoArgs) = "list_plugins",
         "List the plugins the last scan found and the plugin files it had to skip (crashed, timed out or failed to load), without scanning again.";
+    ReadDeviceReadout(DeviceReadoutArgs) = "read_device_readout",
+        "Read what a measuring device hears right now, as its panel shows it: a tuner (`builtin.tuner`: detected, frequency_hz, note, note_name such as A4, cents -50 to 50, clarity, level_db), a spectrum analyzer (`builtin.spectrum`) or the analyzer of the EQ (`builtin.eq`): `spectrum.band_hz` (64 band centres, 20 Hz to 20 kHz) and `spectrum.levels_db` (dBFS, a full-scale sine reads 0, floor -120). Values come from the live engine while audio runs (play the project, or monitor an input); `generation` grows with every update, so an unchanged value means the device is not running (bypassed, or audio stopped). Without `device` every measuring device is read.";
     PluginEditor(PluginEditorArgs) = "plugin_editor",
         "Open or close a hosted plugin's own editor window (CLAP and VST3; Windows and macOS). `device` is the id of a plugin device in the project. Changes made in the window arrive as set_device_param edits (one undo step per gesture). On Linux the answer says the editor is unavailable; set the plugin's parameters with the edit tool instead.";
 }

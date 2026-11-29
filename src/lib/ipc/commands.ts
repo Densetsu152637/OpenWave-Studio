@@ -5,6 +5,7 @@ import type {
   AnalysisRequest,
   CommandReply,
   DeviceDescriptor,
+  DeviceReadout,
   EditCommand,
   ExportOptions,
   ExportResult,
@@ -302,4 +303,16 @@ export function deviceDescriptors(
   transport: IpcTransport = tauriTransport,
 ): Promise<DeviceDescriptor[]> {
   return transport.invoke<DeviceDescriptor[]>("device_descriptors");
+}
+
+/**
+ * The latest readout of a measuring device (tuner, spectrum analyzer, EQ analyzer): the raw words
+ * and their decoded form; `null` when the engine runs no such device with that id. Panels poll it
+ * while they are open. It does not go through the command queue (it changes nothing).
+ */
+export function deviceReadout(
+  device: number,
+  transport: IpcTransport = tauriTransport,
+): Promise<DeviceReadout | null> {
+  return transport.invoke<DeviceReadout | null>("device_readout", { device });
 }

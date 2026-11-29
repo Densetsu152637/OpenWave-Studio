@@ -91,6 +91,10 @@ Parallel scheduling: the plan is a DAG. Each cycle resets per-node atomic depend
 
 Plugin delay compensation: every node reports latency in samples; compilation computes the longest latency path to each mixer input and inserts preallocated delay lines on shorter paths. Automation and clip schedules are offset by the compensated latency. Latency changes reported by plugins trigger a recompile on the control thread, never on the audio thread.
 
+Device readouts (stage 20b): a built-in device that measures (tuner, spectrum analyzer, EQ analyzer) declares a fixed number of `f32` words (`DeviceInfo::readout`). After each block its node calls `Device::readout`, which copies the latest values into a buffer preallocated at compile time, and publishes them into the device's slot: a seqlock of `AtomicU32` words with a generation counter (`ow_engine::readout`), single writer, never waiting. Slots live in `CompileContext::readouts` keyed by device id and survive recompiles; the bank's mutex is only taken by the compiler and by readers on control threads. The UI polls `device_readout` while a panel is open; MCP reads the same through `read_device_readout`. `ow-dsp` keeps no app types: the device only fills a caller-provided slice.
+
+Tempo: every device node calls `Device::set_transport(tempo, playing)` before its first block and whenever the tempo at the block start (tempo map at the transport position) or the playing state changes, in live cycles and offline renders alike.
+
 Real-time safety is enforced, not assumed: `assert_no_alloc` (BSD-1-Clause) wraps the engine cycle in debug and test builds; a dedicated test renders fixture projects under it.
 
 Formats: processing in `f32`, non-interleaved buffers, maximum block 4096 frames; timeline positions as `f64` beats plus 64-bit sample counters; 960 PPQ for MIDI.

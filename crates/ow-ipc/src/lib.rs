@@ -20,6 +20,8 @@
 //!   scanned plugins the UI builds its generic device panels from.
 //! * [`analysis`]: the request and report types of offline analysis and of export with
 //!   loudness normalisation (the measurements come from `ow-media`).
+//! * [`readout`]: the decoded [`DeviceReadout`] of a measuring device (tuner, spectrum, EQ
+//!   analyzer), what the `device_readout` command answers.
 //! * [`peaks`]: the raw-byte waveform range response (format only; the data comes from the `ow-media` peak cache).
 //!
 //! # Threads
@@ -42,6 +44,7 @@ pub mod dto;
 pub mod library;
 pub mod mirror;
 pub mod peaks;
+pub mod readout;
 pub mod session;
 pub mod telemetry;
 
@@ -50,8 +53,8 @@ pub use analysis::{
     NormalizeOptions,
 };
 pub use devices::{
-    DeviceDescriptor, ParamDescriptorDto, ParamScale, ParamUnit, PluginScanFailure,
-    PluginScanSummary, device_descriptors,
+    DeviceDescriptor, ParamDescriptorDto, ParamScale, ParamUnit, ParamVisibility,
+    PluginScanFailure, PluginScanSummary, device_descriptors,
 };
 pub use dto::{
     CommandReply, HistoryState, MAX_ALLOC_IDS, MediaImportReply, MidiEditReply, MidiExportReply,
@@ -62,6 +65,7 @@ pub use library::{
     LibraryScanStatus, LibrarySearchReply,
 };
 pub use mirror::{Gap, Mirror, diff};
+pub use readout::{DeviceReadout, SpectrumReadout, TunerReadout};
 pub use session::{Outcome, Session};
 pub use telemetry::{
     FRAME_VERSION, Frame, FramePacker, HEADER_WORDS, MASTER_SLOT, METER_SLOTS, Overflow,

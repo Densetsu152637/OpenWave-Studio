@@ -156,6 +156,7 @@ impl ToolBackend for AppBackend {
             ToolCall::ScanPlugins(args) => Ok(self.scan_plugins(args.force)),
             ToolCall::ListPlugins(_) => Ok(self.list_plugins()),
             ToolCall::PluginEditor(args) => self.plugin_editor(&args),
+            ToolCall::ReadDeviceReadout(args) => Ok(self.read_device_readout(args.device)),
         };
         output.map_err(ToolError)
     }
@@ -291,6 +292,45 @@ impl AppBackend {
         let summary = self.plugins().summary();
         let text = scan_line(&summary);
         ToolOutput::new(to_json(&summary).unwrap_or(Value::Null), text)
+    }
+
+    /// What the measuring devices hear (tuner, spectrum analyzer, EQ analyzer).
+    fn read_device_readout(&self, device: Option<u64>) -> ToolOutput {
+        let readouts = self.ipc().device_readouts(device);
+        let lines: Vec<String> = readouts
+            .iter()
+            .map(|readout| match (&readout.tuner, &readout.spectrum) {
+                (Some(tuner), _) if tuner.detected => format!(
+                    "device {} (tuner): {} {:+.1} cents, {:.2} Hz",
+                    readout.device, tuner.note_name, tuner.cents, tuner.frequency_hz
+                ),
+                (Some(_), _) => format!("device {} (tuner): no pitch", readout.device),
+                (None, Some(spectrum)) => {
+                    let (index, level) = spectrum.levels_db.iter().enumerate().fold(
+                        (0, f32::MIN),
+                        |best, (i, db)| {
+                            if *db > best.1 { (i, *db) } else { best }
+                        },
+                    );
+                    format!(
+                        "device {} ({}): loudest band {:.0} Hz at {:.1} dBFS",
+                        readout.device,
+                        readout.kind,
+                        spectrum.band_hz.get(index).copied().unwrap_or(0.0),
+                        level
+                    )
+                }
+                (None, None) => format!("device {} ({})", readout.device, readout.kind),
+            })
+            .collect();
+        let summary = match (device, lines.is_empty()) {
+            (Some(device), true) => format!(
+                "Device {device} has no readout: it is not a tuner, spectrum or EQ, or the engine does not run it (disabled, or no project plan yet)."
+            ),
+            (None, true) => "No measuring device is running (add a builtin.tuner, builtin.spectrum or builtin.eq insert).".to_string(),
+            _ => lines.join("\n"),
+        };
+        ToolOutput::new(json!({"readouts": readouts}), summary)
     }
 
     /// Opens or closes the editor window of a hosted plugin.
@@ -973,6 +1013,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("ipc_command", "edit"),
     ("ipc_alloc_ids", "alloc_ids"),
     ("device_descriptors", "get_device_types"),
+    ("device_readout", "read_device_readout"),
     ("plugins_scan", "scan_plugins"),
     ("plugins_list", "list_plugins"),
     ("plugin_editor_open", "plugin_editor"),

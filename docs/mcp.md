@@ -40,7 +40,7 @@ Every tool returns structured content (JSON) and a short text summary. Argument 
 | Tool | What it does |
 | --- | --- |
 | `get_project` | The whole project: settings, tempo and time-signature maps, tracks and buses with their strips (volume, pan, mute, solo, output, sends), the master, clips with MIDI notes, the media pool, devices with their parameter values, automation, markers; plus history (`can_undo`, `dirty`, armed tracks, missing media, engine error) and the saved path. |
-| `get_device_types` | The built-in device kinds (synth, EQ, compressor, reverb, limiter) with their parameters (`builtin`), and the scanned third-party plugins with theirs (`plugins`, kinds `clap:<plugin id>` and `vst3:<class id>`; `editor: true` marks a plugin whose editor window this platform can show). |
+| `get_device_types` | The built-in device kinds (synths, sampler and the effects: EQ, compressor, reverb, limiter, delay, utility, gate, chorus, flanger, phaser, saturation, filter, bitcrusher, tuner, spectrum; `readout` marks the measuring ones) with their parameters (`builtin`), and the scanned third-party plugins with theirs (`plugins`, kinds `clap:<plugin id>` and `vst3:<class id>`; `editor: true` marks a plugin whose editor window this platform can show). |
 | `edit` | One or more `EditCommand`s, exactly the commands the UI sends. Several commands are one transaction and one undo step; if one is refused, none is applied. Answers a summary of the model changes. |
 | `alloc_ids` | Reserves entity ids. New tracks, buses, clips, devices and markers need ids that no other entity has; reserve them first. |
 | `undo`, `redo` | Step through history. |
@@ -59,6 +59,7 @@ Every tool returns structured content (JSON) and a short text summary. Argument 
 | `audio_settings` | List audio devices and MIDI inputs, get and set preferences, retry a failed device, toggle the test tone. |
 | `scan_plugins` | Scans for CLAP and VST3 plugins: the standard folders of the OS, `CLAP_PATH`, `VST3_PATH` and the extra folders in the preferences (`audio_settings` `set` with `{"paths": {"pluginDirs": ["/absolute/folder"]}}`). Each file is loaded in a child process, so a plugin that crashes or hangs is skipped and reported. `force: true` scans unchanged files again. |
 | `list_plugins` | The plugins the last scan found and the files it skipped, without scanning again. |
+| `read_device_readout` | What a measuring device hears right now, as its panel shows it: `builtin.tuner` (`tuner`: `detected`, `frequency_hz`, `note`, `note_name` such as `A4`, `cents` -50 to 50, `clarity`, `level_db`), `builtin.spectrum` and the analyzer of `builtin.eq` (`spectrum`: 64 `band_hz` centres from 20 Hz to 20 kHz and their `levels_db` in dBFS, a full-scale sine reads 0, floor -120). `device` picks one device; without it every measuring device the engine runs is read. `generation` grows with every update: an unchanged value means the device is not running (bypassed, or audio stopped). See [Effects with readouts](#effects-with-readouts). |
 | `plugin_editor` | `open` or `close` the editor window of a hosted plugin (`device`: the id of a plugin device in the project). Opening answers the window's size; opening an open editor brings it forward; closing a closed one is harmless. Changes made in the window arrive as `set_device_param` edits. Windows and macOS only: on Linux the answer is `{"available": false}` with the reason; a device that is not a loaded plugin, or a plugin without an editor, is an error. |
 
 The schema of every tool, including the full shape of each edit command, comes with `tools/list`.
@@ -130,6 +131,16 @@ Everything in the mixer view is an `edit` command:
 - **Sidechain**: `set_device_sidechain` with `device` and `source` (a track or bus, or `null`). The device receives the source's signal taken before the source's fader, mute and solo, delay-compensated with the device's own input. `builtin.compressor` uses it as its detector (ducking); devices whose type has no `sidechain` flag in `get_device_types` ignore it.
 - **Feedback is refused**: any `set_strip_settings`, `set_sends` or `set_device_sidechain` that would feed a strip back into itself (bus A into bus B into bus A, a key taken from the master or from a strip downstream of the device) fails with "the routing would feed a strip back into itself" and names the strips along the loop; nothing changes.
 
+### Effects with readouts
+
+The built-in effects are `get_device_types` entries like any device; three of them measure as well:
+
+- **EQ** (`builtin.eq`): eight bands, each with `On`, `Type` (low cut, low shelf, bell, high shelf, high cut, notch), `Freq`, `Gain` (shelves and bell only) and `Q`. The parameter ids of bands 1 to 3 are the old three-band ids (0 to 8: frequency, gain, Q of the low shelf, mid bell and high shelf), so older projects sound as they did; their type and on switches are ids 9 to 14, bands 4 to 8 use ids 15 to 39 (`15 + 5 * (band - 4)` plus 0 on, 1 type, 2 frequency, 3 gain, 4 Q), and id 40 is the analyzer (off, pre, post). Dragging a band's handle in the EQ graph is the same `set_device_param` edit on its frequency and gain; the wheel changes its Q.
+- **Tuner** (`builtin.tuner`): passes audio through (or mutes it with `Output`), reference pitch `A4`.
+- **Spectrum** (`builtin.spectrum`): passes audio through; `Resolution` (FFT size) and `Release`.
+
+Their panels poll the live engine (the `device_readout` command) and so does `read_device_readout`: put the device on a track, play the project (or monitor an input) and read it. Offline renders (`analyze`, `export_wav`) do not update readouts.
+
 Live meters (peak and RMS per strip, the master's momentary, short-term and integrated loudness) are shown in the mixer view only; an agent measures with `analyze`, which reports the same loudness offline.
 
 ## Safety and file access
@@ -145,7 +156,7 @@ Live meters (peak and RMS per strip, the master's momentary, short-term and inte
 
 An agent must be able to do anything a user can do in OpenWave, except generate music. Three tests (`cargo test -p openwave-studio mcp_parity`) enforce it:
 
-- Every Tauri command registered in `src-tauri/src/lib.rs` is listed in `COMMANDS` there (the test checks the list against `generate_handler!` and against every `#[tauri::command]` in the crate) and has a tool route in `mcp::ROUTES`, or an entry in the test's exclusion list with a reason. The exclusions are the updater, the telemetry stream, the patch-channel attach and the waveform bytes. The plugin commands (`plugins_scan`, `plugins_list`, `plugin_editor_open`, `plugin_editor_close`) route to `scan_plugins`, `list_plugins` and `plugin_editor`.
+- Every Tauri command registered in `src-tauri/src/lib.rs` is listed in `COMMANDS` there (the test checks the list against `generate_handler!` and against every `#[tauri::command]` in the crate) and has a tool route in `mcp::ROUTES`, or an entry in the test's exclusion list with a reason. The exclusions are the updater, the telemetry stream, the patch-channel attach and the waveform bytes. The plugin commands (`plugins_scan`, `plugins_list`, `plugin_editor_open`, `plugin_editor_close`) route to `scan_plugins`, `list_plugins` and `plugin_editor`; `device_readout` routes to `read_device_readout`.
 - Every `UiCommand` variant has a route in `mcp::UI_ROUTES`.
 - The `edit` tool's schema lists every `EditCommand` variant, so a new edit command is reachable (and described) without further work.
 

@@ -121,6 +121,43 @@ export interface PanelControl {
 
 /** The most options a choice can have and still be shown as a row of buttons. */
 export const SEGMENTED_MAX = 4;
+/**
+ * The most characters the option labels of a row of buttons may add up to: longer lists (Filter's
+ * Lowpass / Highpass / Bandpass / Notch) do not fit the control column and get a drop-down.
+ */
+export const SEGMENTED_MAX_CHARS = 20;
+
+/** Whether a choice is shown as a row of buttons: few options with short labels. */
+export function isSegmented(param: Pick<ParamDescriptorDto, "choices">): boolean {
+  const chars = param.choices.reduce((sum, label) => sum + label.length, 0);
+  return param.choices.length > 0 && param.choices.length <= SEGMENTED_MAX && chars <= SEGMENTED_MAX_CHARS;
+}
+
+/**
+ * Whether a parameter's control is shown for the device's current values: always, unless its
+ * descriptor has `visibleWhen` and the choice parameter it names holds none of the listed values
+ * (Delay's Time shows in Free mode, its Note in Synced mode). Display only.
+ */
+export function isParamVisible(
+  param: ParamDescriptorDto,
+  device: Pick<Device, "params">,
+  descriptor: Pick<DeviceDescriptor, "params">,
+): boolean {
+  const rule = param.visibleWhen;
+  if (!rule) return true;
+  const other = descriptor.params.find((p) => p.id === rule.param);
+  if (!other) return true;
+  return rule.values.includes(paramValue(device, other));
+}
+
+/**
+ * The title a panel section shows: its name, or nothing when it only repeats the device's name
+ * (a Gate whose one section is "Gate").
+ */
+export function groupTitle(name: string, ...deviceNames: readonly string[]): string {
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  return deviceNames.some((deviceName) => same(name, deviceName)) ? "" : name;
+}
 
 /**
  * The name shown next to a control: `Osc 2 Level` in the section `Osc 2` reads `Level`. A name that
@@ -141,12 +178,14 @@ export interface PanelGroup {
   controls: PanelControl[];
 }
 
-/** The controls of a device's panel, in the descriptor's order. */
+/** The controls of a device's panel, in the descriptor's order; hidden parameters are left out. */
 export function panelControls(
   device: Pick<Device, "params">,
   descriptor: Pick<DeviceDescriptor, "params">,
 ): PanelControl[] {
-  return descriptor.params.map((param) => {
+  return descriptor.params
+    .filter((param) => isParamVisible(param, device, descriptor))
+    .map((param) => {
     const value = paramValue(device, param);
     return {
       param,
@@ -154,7 +193,7 @@ export function panelControls(
       position: valueToPosition(param, value),
       text: formatParam(param, value),
       choice: isChoice(param),
-      segmented: isChoice(param) && param.choices.length <= SEGMENTED_MAX,
+      segmented: isSegmented(param),
       label: shortName(param),
     };
   });

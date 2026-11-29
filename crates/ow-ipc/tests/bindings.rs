@@ -64,6 +64,7 @@ fn export_bindings() {
     LibraryScanAction::export_all(&cfg).unwrap();
     LibraryScanStatus::export_all(&cfg).unwrap();
     LibraryPreviewReply::export_all(&cfg).unwrap();
+    ow_ipc::DeviceReadout::export_all(&cfg).unwrap();
 }
 
 #[derive(Serialize)]

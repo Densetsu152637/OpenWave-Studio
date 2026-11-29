@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { formatParam, panelGroups, positionToValue } from "./params";
+  import { formatParam, groupTitle, panelGroups, positionToValue } from "./params";
   import type { PanelControl } from "./params";
   import type { Device, DeviceDescriptor, ParamDescriptorDto } from "../ipc/types";
+  import { effectPanelFor } from "./effects";
 
   /**
    * The generic panel of one device: a slider per continuous parameter and a selector per choice
@@ -9,7 +10,10 @@
    * name sections gets one collapsible section each (the first three open). It edits nothing
    * itself; `onParam` is called with the new value (once, when a slider is released). A plugin
    * whose editor this platform can show also gets an "Open editor" button, which calls
-   * `onEditor`.
+   * `onEditor`. An effect with a panel of its own (`./effects`: EQ graph, tuner, spectrum) shows
+   * it above the controls. Long or many-option choices use a drop-down, a section titled like the
+   * device has no title, and a parameter whose descriptor has `visibleWhen` shows only while the
+   * choice it names has one of the listed values.
    */
   let {
     device,
@@ -27,7 +31,11 @@
   let sliding = $state<{ id: number; value: number } | null>(null);
 
   const groups = $derived(panelGroups(device, descriptor));
-  const sectioned = $derived(groups.length > 1 || (groups[0]?.name ?? "") !== "");
+  /** A section title that only repeats the device's name is not shown. */
+  const title = (name: string) => groupTitle(name, device.name, descriptor.name);
+  const sectioned = $derived(groups.length > 1 || title(groups[0]?.name ?? "") !== "");
+  /** An effect with a panel of its own (EQ, tuner, spectrum) shows it above the controls. */
+  const CustomPanel = $derived(descriptor.instrument ? undefined : effectPanelFor(descriptor.kind));
   /** Sections that start open. */
   const OPEN_SECTIONS = 3;
 </script>
@@ -93,16 +101,27 @@
   {#if descriptor.editor && onEditor}
     <button type="button" class="editor" onclick={() => onEditor()}>Open editor</button>
   {/if}
+  {#if CustomPanel}
+    <CustomPanel {device} {descriptor} {onParam} />
+  {/if}
   {#if sectioned}
     {#each groups as group, index (group.name)}
-      <details class="group" open={index < OPEN_SECTIONS}>
-        <summary>{group.name || "Other"}</summary>
-        <div class="controls">
+      {#if title(group.name) === "" && group.name !== ""}
+        <div class="group controls">
           {#each group.controls as control (control.param.id)}
             {@render row(control)}
           {/each}
         </div>
-      </details>
+      {:else}
+        <details class="group" open={index < OPEN_SECTIONS}>
+          <summary>{group.name || "Other"}</summary>
+          <div class="controls">
+            {#each group.controls as control (control.param.id)}
+              {@render row(control)}
+            {/each}
+          </div>
+        </details>
+      {/if}
     {/each}
   {:else}
     <div class="controls">
@@ -165,6 +184,7 @@
   .segments {
     grid-column: 2 / 4;
     display: flex;
+    flex-wrap: wrap;
     gap: 2px;
   }
   .segment {
