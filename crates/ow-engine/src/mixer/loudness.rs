@@ -18,9 +18,6 @@
 //! [`LoudnessNode`]. The measurement therefore carries across plan swaps and restarts only when
 //! playback starts.
 
-// The shared meter state is an `UnsafeCell` guarded by an atomic flag (see `LoudnessState`).
-#![allow(unsafe_code)]
-
 use std::cell::UnsafeCell;
 use std::fmt;
 use std::sync::Arc;
@@ -259,9 +256,18 @@ struct Shared {
 }
 
 // SAFETY: `inner` is only reached through `with`, which holds `busy` for the whole access, so no
-// two threads ever touch it at once.
+// two threads ever touch it at once. (`Send` is automatic: every field is `Send`.)
+#[allow(unsafe_code)]
 unsafe impl Sync for LoudnessState {}
-unsafe impl Send for LoudnessState {}
+
+/// Clears the flag when dropped, so a panic inside `with` cannot leave metering disabled.
+struct Release<'a>(&'a AtomicBool);
+
+impl Drop for Release<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 
 impl LoudnessState {
     /// A fresh state (48 kHz until a node with another rate first runs). Control thread.
@@ -276,6 +282,7 @@ impl LoudnessState {
     }
 
     /// Runs `body` with exclusive access; `None` when another node holds it right now.
+    #[allow(unsafe_code)]
     fn with<R>(&self, body: impl FnOnce(&mut Shared) -> R) -> Option<R> {
         if self
             .busy
@@ -284,15 +291,16 @@ impl LoudnessState {
         {
             return None;
         }
-        // SAFETY: the flag was false and is now ours; see the `Sync` impl.
-        let result = body(unsafe { &mut *self.inner.get() });
-        self.busy.store(false, Ordering::Release);
-        Some(result)
+        let _release = Release(&self.busy);
+        // SAFETY: the flag was false and is now ours until `_release` drops; see the `Sync` impl.
+        Some(body(unsafe { &mut *self.inner.get() }))
     }
 
-    /// The current momentary, short-term and integrated loudness (`None` while a node holds the
-    /// state).
-    pub fn values(&self) -> Option<[f32; 3]> {
+    /// The current momentary, short-term and integrated loudness, for tests (`None` while a node
+    /// holds the state). Taking the flag from another thread makes the audio thread skip metering
+    /// that block, so the app reads loudness from the telemetry bank instead.
+    #[cfg(test)]
+    pub(crate) fn values(&self) -> Option<[f32; 3]> {
         self.with(|shared| shared.meter.values())
     }
 }
@@ -417,6 +425,52 @@ mod tests {
 
     /// EBU Tech 3341 case 3 style: -36 dBFS then -23 then -36; the relative gate drops the quiet
     /// parts, so the integrated value is about -23 LUFS.
+    /// While another holder has the flag, the node passes audio through untouched and publishes
+    /// nothing; once it is free the node meters again.
+    #[test]
+    fn mixer_loudness_node_skips_metering_while_the_state_is_held() {
+        use crate::graph::{Graph, nodes::OscillatorNode};
+        use crate::{OfflineRenderer, RenderPlan};
+        let state = Arc::new(LoudnessState::new());
+        let bank = Arc::new(TelemetryBank::new());
+        let plan = |state: &Arc<LoudnessState>, bank: &Arc<TelemetryBank>| -> RenderPlan {
+            let mut graph = Graph::new();
+            let osc = graph.add_node(Box::new(OscillatorNode::new(997.0, 0.1)));
+            let meter = graph.add_node(Box::new(LoudnessNode::new(
+                Arc::clone(state),
+                Arc::clone(bank),
+            )));
+            graph.connect(osc, 0, meter, 0).unwrap();
+            graph.connect(osc, 0, meter, 1).unwrap();
+            graph.set_master(meter).unwrap();
+            graph.compile(RATE, 256).unwrap()
+        };
+        state.busy.store(true, Ordering::Release);
+        let mut renderer = OfflineRenderer::new(plan(&state, &bank), 2);
+        let out = renderer.render(9600, 256);
+        let reference = sine(9600, 997.0, 0.1);
+        for (frame, expected) in out.chunks(2).zip(&reference) {
+            assert!((frame[0] - expected).abs() < 1e-6 && frame[0] == frame[1]);
+        }
+        assert_eq!(bank.loudness(), [f32::NEG_INFINITY; 3], "nothing published");
+        assert_eq!(state.values(), None, "still held");
+        state.busy.store(false, Ordering::Release);
+        renderer.render(9600, 256);
+        assert!(bank.loudness()[0].is_finite(), "metering resumed");
+        assert!(state.values().is_some());
+    }
+
+    /// A panic inside the guarded section releases the flag.
+    #[test]
+    fn mixer_loudness_state_is_released_after_a_panic() {
+        let state = LoudnessState::new();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            state.with(|_| panic!("inside"));
+        }));
+        assert!(caught.is_err());
+        assert!(state.values().is_some(), "the flag was released");
+    }
+
     #[test]
     fn mixer_loudness_meter_gates_quiet_passages() {
         let quiet = 10.0_f64.powf(-36.0 / 20.0);

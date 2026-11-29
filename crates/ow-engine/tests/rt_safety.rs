@@ -1441,6 +1441,44 @@ fn the_master_loudness_survives_plan_swaps_during_playback() {
     assert_eq!(bank.loudness()[2], f32::NEG_INFINITY, "restarted on play");
 }
 
+/// A loudness state created at 48 kHz feeding a node prepared at 44.1 kHz: the audio thread
+/// reconfigures the meter for the node's rate without allocating, and a 997 Hz sine at -20 dBFS on
+/// both channels still measures -20 LUFS.
+#[test]
+fn the_loudness_meter_reconfigures_for_a_new_rate_without_allocating() {
+    use ow_engine::{LoudnessNode, LoudnessState};
+    const RATE: u32 = 44_100;
+    let state = Arc::new(LoudnessState::new());
+    let bank = Arc::new(TelemetryBank::new());
+    let mut graph = Graph::new();
+    let amplitude = 10.0_f32.powf(-20.0 / 20.0);
+    let osc = graph.add_node(Box::new(OscillatorNode::new(997.0, amplitude)));
+    let meter = graph.add_node(Box::new(LoudnessNode::new(
+        Arc::clone(&state),
+        Arc::clone(&bank),
+    )));
+    graph.connect(osc, 0, meter, 0).unwrap();
+    graph.connect(osc, 0, meter, 1).unwrap();
+    graph.set_master(meter).unwrap();
+    let plan = graph.compile(RATE, MAX_BLOCK).unwrap();
+    let (mut link, mut core) = builder().build();
+    link.swap_plan(plan).unwrap();
+    assert!(link.send(Message::Transport(TransportCommand::Play)));
+    let mut buffer = vec![0.0_f32; 64 * 2];
+    // Five seconds at 44.1 kHz.
+    for _ in 0..(RATE as usize * 5 / 64) {
+        core.process(&mut buffer, 2, None);
+    }
+    let [momentary, short_term, integrated] = bank.loudness();
+    for (name, value) in [
+        ("momentary", momentary),
+        ("short-term", short_term),
+        ("integrated", integrated),
+    ] {
+        assert!((value + 20.0).abs() < 0.15, "{name}: {value}");
+    }
+}
+
 /// Live MIDI input under the allocation guard: messages stamped on the stream's frame clock reach
 /// an armed MIDI track's synth (a flip of the arming flag in the middle releases held keys) and
 /// the MIDI half of the record tap across loop wraps, with nothing allocated or freed.
