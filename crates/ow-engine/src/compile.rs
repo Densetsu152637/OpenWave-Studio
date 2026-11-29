@@ -49,6 +49,14 @@
 //!   pan a [`AutoPanNode`](crate::automation::AutoPanNode) (present even at the centre), and an
 //!   automated device parameter is set by its [`DeviceNode`] in sub-blocks. Lanes of a strip in
 //!   [`AutomationMode::Off`](ow_model::AutomationMode::Off) compile as if absent;
+//! * a built-in device with a readout (tuner, spectrum, EQ analyzer) publishes it into the slot
+//!   [`CompileContext::readouts`] keeps for its device id ([`crate::readout`]); slots of devices
+//!   that are gone or disabled are dropped after the compile;
+//! * a built-in instrument that plays sample programs (`builtin.sampler`) gets its program,
+//!   built from its `builtin.sampler` state chunk and cached in [`CompileContext::programs`],
+//!   installed before the plan is sent (see [`crate::sampler`]); a program sample whose media
+//!   file cannot be loaded is listed in [`Compiled::missing_media`] and only its zones are
+//!   silent;
 //! * a device of kind `clap:<id>` is a hosted plugin: the node wraps the instance that
 //!   [`CompileContext::plugins`] holds for the device id (created on the first compile, reused by
 //!   every later one, so a recompile never re-instantiates it), with the model's parameters and
@@ -93,6 +101,8 @@ use crate::graph::clip::{ClipPlacement, ClipSourceNode};
 use crate::graph::input::{ArmedTracks, InputBus, InputMonitorNode};
 use crate::graph::nodes::{GainNode, PanNode};
 use crate::mixer::{LoudnessNode, LoudnessState, MixState, db_to_linear, pan_gains};
+use crate::readout::ReadoutBank;
+use crate::sampler::{ProgramCache, install};
 use crate::{Graph, GraphError, MetronomeNode, NodeId, RenderPlan, Timeline};
 
 /// What the compiler needs besides the project to play its audio clips.
@@ -122,6 +132,13 @@ pub struct CompileContext {
     /// The live values of touched controls (see [`crate::automation`]), shared by every compile
     /// with this context. An offline render gets an empty table, so it plays the lanes alone.
     pub automation: Arc<AutomationControls>,
+    /// The readout slots of the measuring devices, by device id, shared by every compile with
+    /// this context (and its clones), so a reader keeps its slot across edits. An offline
+    /// context has its own.
+    pub readouts: ReadoutBank,
+    /// Built sampler programs by device, shared by every compile with this context (and its
+    /// clones, offline renders included), so a recompile does not decode the samples again.
+    pub programs: ProgramCache,
 }
 
 impl CompileContext {
@@ -136,6 +153,8 @@ impl CompileContext {
             metronome: false,
             loudness: Arc::default(),
             automation: Arc::default(),
+            readouts: ReadoutBank::default(),
+            programs: ProgramCache::new(),
         }
     }
 
@@ -168,6 +187,8 @@ impl CompileContext {
             metronome: false,
             loudness: Arc::default(),
             automation: Arc::default(),
+            readouts: ReadoutBank::default(),
+            programs: self.programs.clone(),
         }
     }
 }
@@ -409,6 +430,9 @@ fn compile_inner(
         project.time_signature_map.clone(),
     );
     let mut missing = BTreeSet::new();
+    // Programs of devices that left the project are not needed again.
+    ctx.programs
+        .retain(|device| project.devices.contains_key(&device));
     prerender_warps(project, ctx, &timeline, sample_rate);
     // The device input is read by the plan's monitor nodes: one bus when any track monitors.
     let monitors = ctx.input_channels > 0
@@ -435,6 +459,7 @@ fn compile_inner(
         .filter_map(|d| d.sidechain)
         .collect();
     let shared = Shared {
+        readouts: &ctx.readouts,
         meters,
         sample_rate,
         max_block,
@@ -583,6 +608,15 @@ fn compile_inner(
     }
 
     let mut plan = graph.compile(sample_rate, max_block)?;
+    // Readout slots of devices that no longer measure in this project are dropped.
+    let measuring = project
+        .devices
+        .values()
+        .filter(|device| device.enabled)
+        .filter(|device| ow_dsp::find(&device.kind).is_some_and(|info| info.readout > 0))
+        .map(|device| device.id.0)
+        .collect();
+    ctx.readouts.retain(&measuring);
     if let Some(bus) = bus {
         plan.set_input_bus(bus);
     }
@@ -607,6 +641,8 @@ fn compile_inner(
 /// What every strip build shares.
 #[derive(Clone, Copy)]
 struct Shared<'a> {
+    /// Where measuring devices publish their readouts.
+    readouts: &'a ReadoutBank,
     meters: Option<&'a Arc<TelemetryBank>>,
     sample_rate: u32,
     max_block: usize,
@@ -989,7 +1025,7 @@ fn hosted_device(
 fn add_instrument(
     graph: &mut Graph,
     add: &mut AddNode<'_>,
-    env: &ClipEnv<'_>,
+    env: &mut ClipEnv<'_>,
     project: &Project,
     track: &Track,
     instrument: DeviceId,
@@ -1030,9 +1066,23 @@ fn add_instrument(
         .with_automation(device_automation(auto, device, None))
     } else {
         let info = ow_dsp::find(&device.kind).filter(|info| info.instrument)?;
+        let mut made = make_device(info, device, env.sample_rate, env.max_block);
+        if info.programs {
+            let built = env.ctx.programs.program(
+                device,
+                project,
+                &env.ctx.media_root,
+                &env.ctx.sources,
+                env.sample_rate,
+            );
+            if let Some((program, failed)) = built {
+                env.missing.extend(failed);
+                install(made.as_mut(), program);
+            }
+        }
         DeviceNode::instrument(
             info,
-            make_device(info, device, env.sample_rate, env.max_block),
+            made,
             MidiClipPlayer::new(events()).with_controllers(controllers()),
         )
         .with_automation(device_automation(auto, device, Some(info)))
@@ -1056,6 +1106,7 @@ fn add_insert(
         sample_rate,
         max_block,
         plugins,
+        readouts,
         ..
     } = shared;
     let enabled = project.devices.get(&id).filter(|d| d.enabled);
@@ -1076,18 +1127,24 @@ fn add_insert(
             Some(info) => {
                 let made = make_device(info, device, sample_rate, max_block);
                 let automation = device_automation(shared.auto, device, Some(info));
+                let measured = |node: DeviceNode| {
+                    let node = node.with_automation(automation);
+                    if info.readout > 0 {
+                        node.with_readout(readouts.slot(id.0, info.kind, info.readout))
+                    } else {
+                        node
+                    }
+                };
                 match device.sidechain.filter(|_| info.sidechain) {
                     Some(source) => {
                         let node = add(
                             graph,
                             NodeKey::Device(id),
-                            Box::new(
-                                DeviceNode::keyed_effect(info, made).with_automation(automation),
-                            ),
+                            Box::new(measured(DeviceNode::keyed_effect(info, made))),
                         );
                         return (node, Some(source));
                     }
-                    None => Box::new(DeviceNode::effect(info, made).with_automation(automation)),
+                    None => Box::new(measured(DeviceNode::effect(info, made))),
                 }
             }
             None => Box::new(GainNode::new(2, 1.0)),

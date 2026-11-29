@@ -29,6 +29,12 @@ pub trait PlanTarget {
     /// Compiles and swaps in the plan for `project`, loading its media through `ctx`. Returns
     /// the ids of the media items whose files could not be loaded (their clips are silent).
     fn apply_project(&self, project: &Project, ctx: &CompileContext) -> Result<Vec<u64>, String>;
+
+    /// The sample rate plans are compiled for, when known ahead of a compile (lets work such as
+    /// building a sampler's program happen before the control lock is taken).
+    fn sample_rate(&self) -> Option<u32> {
+        None
+    }
 }
 
 impl PlanTarget for Engine {
@@ -36,6 +42,10 @@ impl PlanTarget for Engine {
         self.set_project(project.clone(), ctx.clone())
             .map(|swap| swap.missing_media.iter().map(|id| id.0).collect())
             .map_err(|error| error.to_string())
+    }
+
+    fn sample_rate(&self) -> Option<u32> {
+        Engine::sample_rate(self)
     }
 }
 
@@ -359,6 +369,11 @@ impl Control {
         target: &dyn PlanTarget,
         keep_patch: bool,
     ) -> (Result<CommandReply, String>, Option<ModelPatch>) {
+        if let UiCommand::Edit { edit } = &command
+            && let Some(reason) = super::sampler::media_still_used(self.session.project(), edit)
+        {
+            return (Err(reason), None);
+        }
         let outcome = self.session.handle(command);
         self.finish(outcome, target, keep_patch)
     }

@@ -1,4 +1,4 @@
-import type { AutomationTarget, TouchReply } from "../ipc/types";
+import type { AutomationTarget, MixerRef, TouchReply } from "../ipc/types";
 import { targetKey } from "./targets";
 
 /**
@@ -26,6 +26,36 @@ const browserTimers: Timers = {
 
 /** How long a value-only control stays touched after its last change. */
 export const RELEASE_MS = 400;
+
+/** What a mixer strip needs to record its fader and pan (built by {@link stripRecorder}). */
+export interface StripRecorder {
+  /** Moving a control records now (playing, strip in a recording mode). */
+  active(): boolean;
+  /** A new value; resolves false when the backend did not record it. */
+  change(param: "gain" | "pan", value: number): Promise<boolean>;
+  /** The control was let go. */
+  release(param: "gain" | "pan"): Promise<void>;
+}
+
+/** A {@link StripRecorder} for `strip` over `router`; `active` says whether moves record. */
+export function stripRecorder(
+  router: TouchRouter,
+  strip: MixerRef,
+  active: () => boolean,
+): StripRecorder {
+  const target = (param: "gain" | "pan"): AutomationTarget => ({ type: "strip", strip, param });
+  return {
+    active,
+    async change(param, value) {
+      let recorded = true;
+      await router.change(target(param), value, true, async () => {
+        recorded = false;
+      });
+      return recorded;
+    },
+    release: (param) => router.release(target(param)),
+  };
+}
 
 export class TouchRouter {
   private readonly held = new Map<string, { target: AutomationTarget; timer: unknown }>();

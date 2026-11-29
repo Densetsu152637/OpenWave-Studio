@@ -281,6 +281,53 @@ pub struct MediaImportReply {
     pub key: Option<KeyInfo>,
 }
 
+/// What `sampler_load` puts into a sampler device (a device whose kind plays sample programs,
+/// `builtin.sampler`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SamplerLoad {
+    /// An SFZ file: its samples (resolved next to the file) are imported into the media pool.
+    Sfz {
+        /// Absolute path of the `.sfz` file.
+        path: String,
+    },
+    /// One audio file across the keyboard.
+    Sample {
+        /// Absolute path of the audio file.
+        path: String,
+        /// The key it plays at its recorded pitch; omitted, the root key stored in the file
+        /// (a WAV `smpl` chunk), else 60 (middle C).
+        #[serde(default)]
+        root_key: Option<u8>,
+        /// Plays to its end whatever the key does (drum hits); otherwise the note-off releases
+        /// it and a loop stored in the file sustains it.
+        #[serde(default)]
+        one_shot: bool,
+    },
+    /// Removes the program: the sampler is silent.
+    Clear,
+}
+
+/// What `sampler_load` answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub struct SamplerLoadReply {
+    /// Display name of the program (the file name); empty after `clear`.
+    pub name: String,
+    /// Zones that play: the SFZ regions whose sample was imported (regions of missing samples
+    /// are left out; silent choke regions count).
+    pub zones: u32,
+    /// Samples imported into the media pool (or found there).
+    pub samples: u32,
+    /// Lowest and highest key the zones cover.
+    pub keys: Option<[u8; 2]>,
+    /// Sample paths the SFZ names that could not be found or imported (their zones are silent).
+    pub missing: Vec<String>,
+    /// What the SFZ reader and the import skipped, one line each.
+    pub warnings: Vec<String>,
+}
+
 /// What `midi_import` answers: what the file became in the project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

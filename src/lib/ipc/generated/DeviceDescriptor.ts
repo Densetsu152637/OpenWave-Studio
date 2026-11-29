@@ -37,4 +37,9 @@ editor?: boolean,
 /**
  * True when the device takes a sidechain (key) input; absent otherwise.
  */
-sidechain?: boolean, };
+sidechain?: boolean, 
+/**
+ * Words of the device's readout (a tuner's pitch, an analyzer's spectrum), read with the
+ * `device_readout` command; absent for a device that measures nothing.
+ */
+readout?: number, };

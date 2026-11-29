@@ -7,6 +7,7 @@ import type {
   AutomationTarget,
   CommandReply,
   DeviceDescriptor,
+  DeviceReadout,
   EditCommand,
   ExportOptions,
   ExportResult,
@@ -15,6 +16,8 @@ import type {
   LibraryScanStatus,
   LibrarySearchReply,
   MediaImportReply,
+  SamplerLoad,
+  SamplerLoadReply,
   MidiEdit,
   MidiEditReply,
   ModelPatch,
@@ -151,6 +154,19 @@ export function mediaImport(
   transport: IpcTransport = tauriTransport,
 ): Promise<MediaImportReply> {
   return queued(transport, () => transport.invoke<MediaImportReply>("media_import", { path }));
+}
+
+/**
+ * Loads an SFZ file or a single sample into the sampler `device`, or clears it (`kind: "clear"`).
+ * The backend imports the samples into the media pool and sets the device's state as one undo
+ * step; the answer lists the zones, the samples that could not be found and the warnings.
+ */
+export function samplerLoad(
+  device: number,
+  load: SamplerLoad,
+  transport: IpcTransport = tauriTransport,
+): Promise<SamplerLoadReply> {
+  return queued(transport, () => transport.invoke<SamplerLoadReply>("sampler_load", { device, load }));
 }
 
 /**
@@ -338,4 +354,16 @@ export function deviceDescriptors(
   transport: IpcTransport = tauriTransport,
 ): Promise<DeviceDescriptor[]> {
   return transport.invoke<DeviceDescriptor[]>("device_descriptors");
+}
+
+/**
+ * The latest readout of a measuring device (tuner, spectrum analyzer, EQ analyzer): the raw words
+ * and their decoded form; `null` when the engine runs no such device with that id. Panels poll it
+ * while they are open. It does not go through the command queue (it changes nothing).
+ */
+export function deviceReadout(
+  device: number,
+  transport: IpcTransport = tauriTransport,
+): Promise<DeviceReadout | null> {
+  return transport.invoke<DeviceReadout | null>("device_readout", { device });
 }

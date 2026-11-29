@@ -1,0 +1,15 @@
+// OpenWave Studio sampler fixture: two looped tones (their loops come from the WAV `smpl`
+// chunks), a one-shot click, and one sample that does not exist (reported as missing).
+<control>
+default_path=samples/
+
+<global>
+ampeg_release=0.3
+
+<group> loop_mode=loop_sustain
+<region> sample=tone_low.wav lokey=0 hikey=64 pitch_keycenter=59
+<region> sample=tone_high.wav lokey=65 hikey=127 pitch_keycenter=71
+
+<group> loop_mode=one_shot
+<region> sample=click.wav key=36
+<region> sample=not_here.wav key=37

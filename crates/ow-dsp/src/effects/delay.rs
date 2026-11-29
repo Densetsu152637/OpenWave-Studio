@@ -74,8 +74,11 @@ const PARAMS: &[ParamDescriptor] = &[
     ParamDescriptor::choice(PARAM_MODE, "Mode", &["Free", "Synced"], 0).group("Time"),
     ParamDescriptor::log(PARAM_TIME, "Time", 0.001, 2.0, 0.35, Unit::Seconds)
         .group("Time")
+        .visible_when(PARAM_MODE, &[0])
         .smoothed(60.0),
-    ParamDescriptor::choice(PARAM_NOTE, "Note", NOTES, 7).group("Time"),
+    ParamDescriptor::choice(PARAM_NOTE, "Note", NOTES, 7)
+        .group("Time")
+        .visible_when(PARAM_MODE, &[1]),
     ParamDescriptor::linear(PARAM_FEEDBACK, "Feedback", 0.0, 95.0, 35.0, Unit::Percent)
         .group("Feedback")
         .smoothed(20.0),

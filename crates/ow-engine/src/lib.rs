@@ -21,8 +21,10 @@ pub mod offline;
 pub mod pdc;
 pub mod plan;
 pub mod preview;
+pub mod readout;
 pub mod record;
 pub mod rings;
+pub mod sampler;
 pub mod sched;
 pub mod transport;
 pub mod workgroup;
@@ -70,12 +72,14 @@ pub use offline::OfflineRenderer;
 pub use pdc::DelayNode;
 pub use plan::RenderPlan;
 pub use preview::{Preview, PreviewHandle};
+pub use readout::{Readout, ReadoutBank, ReadoutValues};
 pub use record::{
     FinishedTake, MAX_LOOP_TAKES, MIDI_RECORD_CAPACITY, MidiPass, MidiTakes, RecordError,
     RecordPlan, RecordSet, RecordShared, RecordTrack, RecordedMidi, Recording, Stopped,
     TakeFailure, TrackTakes,
 };
 pub use rings::{ProducerRing, RingSender, producer_ring};
+pub use sampler::{ProgramCache, ProgramReport};
 pub use transport::{
     BlockTiming, Click, MetronomeNode, Span, Spans, Timeline, TimelineSwapError, Transport,
     TransportCommand,
@@ -533,16 +537,19 @@ impl Engine {
         send_message(live, Message::Transport(command))
     }
 
+    /// The sample rate of the open stream, which the live plans are compiled for; `None` when no
+    /// stream is open.
+    pub fn sample_rate(&self) -> Option<u32> {
+        lock(&self.live).as_ref().map(|live| live.sample_rate)
+    }
+
     /// Plays `pcm` once, through the output, on top of whatever the project plays (the loop
     /// browser's audition); a preview that is still playing is replaced. The audio is converted
     /// to the stream's sample rate here, on the calling (control) thread, and at most
     /// [`MAX_PREVIEW_FRAMES`] frames are used. Fails when no stream is open. Returns the handle
     /// that tells how far it is and ends it.
     pub fn start_preview(&self, pcm: ow_media::Pcm) -> Result<Arc<PreviewHandle>, String> {
-        let rate = lock(&self.live)
-            .as_ref()
-            .map(|live| live.sample_rate)
-            .ok_or("no audio output is open")?;
+        let rate = self.sample_rate().ok_or("no audio output is open")?;
         let mut pcm = if pcm.sample_rate == rate {
             pcm
         } else {

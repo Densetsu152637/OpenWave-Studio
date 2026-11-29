@@ -176,3 +176,185 @@ fn graphs_without_latency_get_no_delay_nodes() {
     assert_eq!(plan.node_count(), 3);
     assert_eq!(plan.output_latency(), 0);
 }
+
+// Stage 20: the built-in lookahead effects through the project compiler. Two audio tracks play
+// the same impulse; one has a lookahead effect inserted. The strips meet at the master, so the
+// dry strip must be delayed by the effect's latency and both copies land on one frame.
+
+mod lookahead_effects {
+    use std::path::Path;
+
+    use ow_dsp::effects::{gate, limiter};
+    use ow_engine::{CompileContext, MAX_BLOCK, Message, OfflineRenderer, TransportCommand};
+    use ow_model::{
+        Clip, ClipContent, Device, DeviceId, EditCommand, Editor, MediaItem, Owned, Project, Strip,
+        Track, TrackId, TrackKind,
+    };
+
+    const RATE: u32 = 48_000;
+    /// Frame of the impulse in the media file.
+    const AT: usize = 1_000;
+
+    fn write_impulse(root: &Path) {
+        std::fs::create_dir_all(root.join("audio")).unwrap();
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: RATE,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut writer = hound::WavWriter::create(root.join("audio/click.wav"), spec).unwrap();
+        for i in 0..RATE as usize {
+            writer
+                .write_sample(if i == AT { 0.5_f32 } else { 0.0 })
+                .unwrap();
+        }
+        writer.finalize().unwrap();
+    }
+
+    /// Two tracks playing the click; the first has `insert` (kind and parameters).
+    fn project(insert: (&str, &[(u32, f64)])) -> Project {
+        let mut editor = Editor::new(Project::new("pdc"));
+        let media = editor.alloc_id().unwrap();
+        editor
+            .apply(EditCommand::AddMedia {
+                item: MediaItem {
+                    id: media,
+                    name: "click".into(),
+                    path: "audio/click.wav".into(),
+                    hash: "00".into(),
+                    sample_rate: RATE,
+                    channels: 1,
+                    frames: u64::from(RATE),
+                    tempo: None,
+                    key: None,
+                },
+            })
+            .unwrap();
+        for index in 0..2 {
+            let track: TrackId = editor.alloc_id().unwrap();
+            let device: DeviceId = editor.alloc_id().unwrap();
+            let clip = editor.alloc_id().unwrap();
+            let (inserts, devices) = if index == 0 {
+                (
+                    vec![device],
+                    vec![Device {
+                        id: device,
+                        kind: insert.0.into(),
+                        name: insert.0.into(),
+                        enabled: true,
+                        params: insert.1.iter().copied().collect(),
+                        state: vec![],
+                        sidechain: None,
+                    }],
+                )
+            } else {
+                (vec![], vec![])
+            };
+            editor
+                .apply(EditCommand::InsertTrack {
+                    index,
+                    bundle: Box::new(Owned {
+                        item: Track {
+                            id: track,
+                            name: format!("Track {index}"),
+                            color: 0,
+                            kind: TrackKind::Audio,
+                            strip: Strip {
+                                inserts,
+                                ..Strip::default()
+                            },
+                            instrument: None,
+                            input: None,
+                            monitor: Default::default(),
+                        },
+                        clips: vec![Clip {
+                            id: clip,
+                            track,
+                            name: "click".into(),
+                            start: 0.0,
+                            length: 2.0,
+                            muted: false,
+                            content: ClipContent::Audio {
+                                media,
+                                source_offset: 0,
+                                gain_db: 0.0,
+                                fade_in: 0.0,
+                                fade_out: 0.0,
+                                warp: None,
+                            },
+                            take: None,
+                        }],
+                        devices,
+                        lanes: vec![],
+                    }),
+                })
+                .unwrap();
+        }
+        editor.project().clone()
+    }
+
+    /// The plan's output latency and the frames where the left master channel is not silent.
+    fn render(root: &Path, project: &Project, block: usize) -> (u32, Vec<usize>) {
+        let compiled =
+            ow_engine::compile_project(project, &CompileContext::new(root), RATE, MAX_BLOCK)
+                .unwrap();
+        let latency = compiled.plan.output_latency();
+        let mut renderer = OfflineRenderer::new(compiled.plan, 2);
+        assert!(renderer.link().swap_timeline(compiled.timeline).is_ok());
+        assert!(renderer.send(Message::Transport(TransportCommand::Play)));
+        let out = renderer.render(4_000, block);
+        let hits = out
+            .chunks(2)
+            .enumerate()
+            .filter(|(_, frame)| frame[0].abs() > 1.0e-4)
+            .map(|(index, _)| index)
+            .collect();
+        (latency, hits)
+    }
+
+    #[test]
+    fn the_limiters_lookahead_is_compensated_against_a_dry_strip() {
+        let root = tempfile::tempdir().unwrap();
+        write_impulse(root.path());
+        for (lookahead, frames) in [(0.001, 48), (0.002, 96), (0.005, 240)] {
+            // A 0 dB ceiling leaves the 0.5 click alone: the limiter is a pure delay here.
+            let project = project((
+                limiter::KIND,
+                &[
+                    (limiter::PARAM_CEILING, 0.0),
+                    (limiter::PARAM_LOOKAHEAD, lookahead),
+                ],
+            ));
+            for block in [64, 333, 512] {
+                let (latency, hits) = render(root.path(), &project, block);
+                assert_eq!(latency, frames, "{lookahead} s");
+                assert_eq!(
+                    hits,
+                    vec![AT + frames as usize],
+                    "{lookahead} s, block {block}: both strips on one frame"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_gate_lookahead_choice_is_compensated_against_a_dry_strip() {
+        let root = tempfile::tempdir().unwrap();
+        write_impulse(root.path());
+        for (choice, seconds) in gate::LOOKAHEADS.iter().enumerate() {
+            let frames = (seconds * f64::from(RATE)).round() as u32;
+            // A ratio of 1 never attenuates: the gate is a pure delay of its lookahead.
+            let project = project((
+                gate::KIND,
+                &[
+                    (gate::PARAM_RATIO, 1.0),
+                    (gate::PARAM_LOOKAHEAD, choice as f64),
+                ],
+            ));
+            let (latency, hits) = render(root.path(), &project, 128);
+            assert_eq!(latency, frames, "choice {choice}");
+            assert_eq!(hits, vec![AT + frames as usize], "choice {choice}");
+        }
+    }
+}

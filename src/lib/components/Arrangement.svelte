@@ -62,9 +62,8 @@
   } from "../mixer/mixer";
   import {
     deviceLabel,
-    instrumentDescriptors,
+    otherInstruments,
     loadDescriptors,
-    pluginDescriptors,
     resetDescriptors,
     watchPlugins,
   } from "../devices/descriptors";
@@ -766,8 +765,11 @@
       selection = new Set([result.clipId]);
     });
 
-  /** Plugin instruments, which the instrument picker offers next to the built-in synth. */
-  const pluginInstruments = $derived(instrumentDescriptors(pluginDescriptors(descriptors)));
+  /**
+   * The other built-in instruments (FM synth, sampler) and the plugin instruments, which the
+   * instrument picker offers next to the default synth.
+   */
+  const pluginInstruments = $derived(otherInstruments(descriptors));
 
   const addInstrumentTrack = (instrument?: DeviceDescriptor) =>
     run(async () => {
@@ -972,11 +974,26 @@
    * A track fader moved: while playing on a strip whose mode records, it is a touch that records
    * (released after a pause); otherwise `edit` changes the value.
    */
-  async function controlChange(track: number, param: "gain" | "pan", value: number, edit: () => Promise<void>) {
+  async function controlChange(
+    strip: MixerRef,
+    param: "gain" | "pan",
+    value: number,
+    edit: () => Promise<void>,
+  ) {
     if (!project) return;
-    const target: AutomationTarget = { type: "strip", strip: { track }, param };
+    const target: AutomationTarget = { type: "strip", strip, param };
     await touchRouter.change(target, value, playing && modeRecords(modeOf(project, target)), edit);
   }
+
+  /** A bus or master fader or pan moved: a recording touch, or the edit. */
+  const stripControl = (ref: MixerRef, param: "gain" | "pan", value: number) =>
+    run(() =>
+      controlChange(ref, param, value, async () => {
+        const strip = project ? stripOf(project, ref) : undefined;
+        const change = param === "gain" ? { gain_db: value } : { pan: value };
+        if (strip) await commandsApi.edit(setStripCommand(ref, strip.settings, change));
+      }),
+    );
 
   function selectTrack(id: number) {
     if (selectedTrack !== id || selectedBus !== null) selectedDevice = null;
@@ -1011,7 +1028,7 @@
     </button>
     {#if pluginInstruments.length > 0}
       <select
-        aria-label="Add MIDI track with a plugin instrument"
+        aria-label="Add MIDI track with another instrument"
         value=""
         disabled={!project}
         onchange={(event) => {
@@ -1021,7 +1038,7 @@
           if (instrument) addInstrumentTrack(instrument);
         }}
       >
-        <option value="" disabled>MIDI track with plugin&hellip;</option>
+        <option value="" disabled>MIDI track with&hellip;</option>
         {#each pluginInstruments as instrument (instrument.kind)}
           <option value={instrument.kind}>{deviceLabel(instrument)}</option>
         {/each}
@@ -1296,10 +1313,14 @@
                 onSolo={(solo) => run(() => setTrackStrip(commandsApi, track, { solo }))}
                 onVolume={(gain_db) =>
                   run(() =>
-                    controlChange(track.id, "gain", gain_db, () => setTrackStrip(commandsApi, track, { gain_db })),
+                    controlChange({ track: track.id }, "gain", gain_db, () =>
+                      setTrackStrip(commandsApi, track, { gain_db }),
+                    ),
                   )}
                 onPan={(pan) =>
-                  run(() => controlChange(track.id, "pan", pan, () => setTrackStrip(commandsApi, track, { pan })))}
+                  run(() =>
+                    controlChange({ track: track.id }, "pan", pan, () => setTrackStrip(commandsApi, track, { pan })),
+                  )}
                 onOutput={(output) => run(() => setTrackStrip(commandsApi, track, { output }))}
                 onDelete={() => run(async () => project && (await removeTrack(commandsApi, project, track.id)))}
                 onColor={(color) => run(() => setTrackColor(commandsApi, track, color))}
@@ -1398,8 +1419,8 @@
                 onSelect={() => selectBus(bus.id)}
                 onRename={(name) => run(() => renameBus(commandsApi, bus, name))}
                 onMute={(mute) => setStrip({ bus: bus.id }, { mute })}
-                onVolume={(gain_db) => setStrip({ bus: bus.id }, { gain_db })}
-                onPan={(pan) => setStrip({ bus: bus.id }, { pan })}
+                onVolume={(gain_db) => stripControl({ bus: bus.id }, "gain", gain_db)}
+                onPan={(pan) => stripControl({ bus: bus.id }, "pan", pan)}
                 onOutput={(output) => setStrip({ bus: bus.id }, { output })}
                 onDelete={() => deleteBus(bus)}
                 onColor={(color) => run(() => setBusColor(commandsApi, bus, color))}
@@ -1426,8 +1447,8 @@
               onSelect={() => selectBus("master")}
               onRename={() => {}}
               onMute={(mute) => setStrip("master", { mute })}
-              onVolume={(gain_db) => setStrip("master", { gain_db })}
-              onPan={(pan) => setStrip("master", { pan })}
+              onVolume={(gain_db) => stripControl("master", "gain", gain_db)}
+              onPan={(pan) => stripControl("master", "pan", pan)}
               onOutput={() => {}}
               onDelete={() => {}}
             />
@@ -1537,6 +1558,7 @@
           <DevicePanel
             device={dockDevice}
             descriptor={dockDescriptor}
+            missingMedia={missing}
             onParam={(param, value) => setParam(dockDevice, param, value)}
             onEditor={() => run(() => pluginEditorOpen(dockDevice.id))}
           />

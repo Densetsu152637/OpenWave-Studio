@@ -17,7 +17,7 @@ import {
   tensionFromDrag,
 } from "./points";
 import { modeOf, modeRecords, ownerOf, sameTarget, staticValue, targetKey, trackLanes, trackTargets } from "./targets";
-import { type Timers, TouchRouter } from "./touch";
+import { stripRecorder, type Timers, TouchRouter } from "./touch";
 
 const p = (beat: number, value: number, curve = 0, shape: AutomationPoint["shape"] = "curve"): AutomationPoint => ({
   beat,
@@ -277,6 +277,34 @@ describe("touch router", () => {
     ]);
     expect(edits).toBe(0);
     expect(router.isHeld(target)).toBe(false);
+  });
+
+  it("records a mixer strip's fader and reports when the backend did not", async () => {
+    const { timers } = fake();
+    const seen: [string, AutomationTarget, number | null][] = [];
+    let answer = true;
+    const router = new TouchRouter(
+      {
+        touch: async (t, phase, value) => {
+          seen.push([phase, t, value]);
+          return { recording: answer };
+        },
+      },
+      timers,
+    );
+    const recorder = stripRecorder(router, { bus: 4 }, () => true);
+    expect(recorder.active()).toBe(true);
+    expect(await recorder.change("gain", -3)).toBe(true);
+    await recorder.release("gain");
+    answer = false;
+    expect(await recorder.change("pan", 0.5)).toBe(false);
+    const gainTarget: AutomationTarget = { type: "strip", strip: { bus: 4 }, param: "gain" };
+    const panTarget: AutomationTarget = { type: "strip", strip: { bus: 4 }, param: "pan" };
+    expect(seen).toEqual([
+      ["begin", gainTarget, -3],
+      ["end", gainTarget, null],
+      ["begin", panTarget, 0.5],
+    ]);
   });
 
   it("falls back to the edit when nothing records", async () => {
