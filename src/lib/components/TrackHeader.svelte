@@ -1,6 +1,7 @@
 <script lang="ts">
   import { cssColor } from "../arrange/view";
-  import type { Bus, MonitorMode, Output, Track, TrackInput } from "../ipc/types";
+  import type { AutomationMode, Bus, MonitorMode, Output, Track, TrackInput } from "../ipc/types";
+  import { MODES } from "../automation/points";
   import { inputId, inputOptions, monitorView, nextMonitor, optionById } from "../record/input";
   import ColorPicker from "./ColorPicker.svelte";
   import StripMixer from "./StripMixer.svelte";
@@ -29,6 +30,9 @@
     inputChannels,
     onInput,
     onMonitor,
+    automationShown = false,
+    onToggleAutomation = () => {},
+    onAutomationMode = () => {},
   }: {
     track: Track;
     selected: boolean;
@@ -62,6 +66,11 @@
     onInput: (input: TrackInput | null) => void;
     /** Called with the next monitoring mode when the monitor button is clicked. */
     onMonitor: (mode: MonitorMode) => void;
+    /** The track's automation lanes are shown under it. */
+    automationShown?: boolean;
+    onToggleAutomation?: () => void;
+    /** Called with the automation mode chosen for the track's strip. */
+    onAutomationMode?: (mode: AutomationMode) => void;
   } = $props();
 
   const inputChoices = $derived(inputOptions(inputChannels, track.input));
@@ -147,6 +156,27 @@
     >
       S
     </button>
+    <button
+      type="button"
+      class="auto"
+      class:on={automationShown}
+      aria-pressed={automationShown}
+      title="Show automation lanes"
+      onclick={onToggleAutomation}
+    >
+      A
+    </button>
+    <select
+      class="auto-mode"
+      title="Automation mode"
+      aria-label="Automation mode"
+      value={track.strip.automation}
+      onchange={(e) => onAutomationMode((e.currentTarget as HTMLSelectElement).value as AutomationMode)}
+    >
+      {#each MODES as choice (choice.mode)}
+        <option value={choice.mode}>{choice.label}</option>
+      {/each}
+    </select>
     <button type="button" class="delete" title="Delete track" aria-label="Delete track" onclick={onDelete}>
       &times;
     </button>

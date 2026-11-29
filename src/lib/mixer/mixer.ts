@@ -138,6 +138,7 @@ export function newBus(id: number, name: string, color: number): Owned<Bus> {
         },
         sends: [],
         inserts: [],
+        automation: "read",
       },
     },
     clips: [],

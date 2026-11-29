@@ -6,6 +6,7 @@ import type {
   HistoryState,
   Marker,
   MediaItem,
+  MidiMapping,
   ModelPatch,
   Pattern,
   PatchOp,
@@ -38,6 +39,7 @@ export interface MirrorProject {
   readonly devices: ReadonlyMap<number, Device>;
   readonly automation: ReadonlyMap<number, AutomationLane>;
   readonly markers: ReadonlyMap<number, Marker>;
+  readonly midi_mappings: readonly MidiMapping[];
   readonly next_id: number;
 }
 
@@ -60,6 +62,7 @@ export function fromProject(project: Project): MirrorProject {
     devices: byId(project.devices),
     automation: byId(project.automation),
     markers: byId(project.markers),
+    midi_mappings: project.midi_mappings,
     next_id: project.next_id,
   };
 }
@@ -83,6 +86,7 @@ export function toProject(project: MirrorProject): Project {
     devices: sorted(project.devices),
     automation: sorted(project.automation),
     markers: sorted(project.markers),
+    midi_mappings: [...project.midi_mappings],
     next_id: project.next_id,
   };
 }
@@ -204,6 +208,9 @@ function applyOp(draft: Draft, op: PatchOp, own: Set<string>): Draft {
       break;
     case "remove_lane":
       map("automation").delete(op.id);
+      break;
+    case "set_midi_mappings":
+      draft.midi_mappings = [...op.mappings];
       break;
     case "upsert_marker":
       map("markers").set(op.marker.id, op.marker);

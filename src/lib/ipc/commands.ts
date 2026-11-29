@@ -3,6 +3,8 @@ import { tauriTransport } from "./transport";
 import type {
   AnalysisReport,
   AnalysisRequest,
+  AutomationStatus,
+  AutomationTarget,
   CommandReply,
   DeviceDescriptor,
   EditCommand,
@@ -18,6 +20,7 @@ import type {
   ModelPatch,
   PluginScanSummary,
   Snapshot,
+  TouchReply,
   UiCommand,
 } from "./types";
 
@@ -241,6 +244,39 @@ export function recordSetArm(
   transport: IpcTransport = tauriTransport,
 ): Promise<void> {
   return queued(transport, () => transport.invoke<void>("record_set_arm", { track, armed }));
+}
+
+/**
+ * A touch gesture on a control while the transport plays: `begin` and `move` with the value,
+ * `end`. While the control's strip is in touch, latch or write mode the value overrides the lane
+ * and is recorded into it when playback stops; otherwise `recording` is false and the caller makes
+ * an ordinary edit. Queued behind edits so it sees the mode they set.
+ */
+export function automationTouch(
+  target: AutomationTarget,
+  phase: "begin" | "move" | "end",
+  value: number | null,
+  transport: IpcTransport = tauriTransport,
+): Promise<TouchReply> {
+  return queued(transport, () =>
+    transport.invoke<TouchReply>("automation_touch", { target, phase, value }),
+  );
+}
+
+/**
+ * Arms MIDI learn for `target` (the next control change from a MIDI input maps to it, over
+ * `min..max`, by default the target's range), or disarms it with null.
+ */
+export function midiLearn(
+  target: AutomationTarget | null,
+  range: { min?: number; max?: number } = {},
+  transport: IpcTransport = tauriTransport,
+): Promise<AutomationStatus> {
+  return transport.invoke<AutomationStatus>("midi_learn", {
+    target,
+    min: range.min ?? null,
+    max: range.max ?? null,
+  });
 }
 
 /**
