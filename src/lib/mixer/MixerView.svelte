@@ -181,7 +181,7 @@
 </script>
 
 <section class="mixer" aria-label="Mixer" style={LAYOUT_VARS} bind:clientHeight={viewHeight}>
-  <header class="bar" bind:clientHeight={barHeight}>
+  <header class="bar" bind:offsetHeight={barHeight}>
     <h2>Mixer</h2>
     <label>
       Pan law

@@ -32,12 +32,19 @@ describe("applyEdit", () => {
   });
 
   it("handles a quick on then off toggle", () => {
-    const on = applyEdit("master", base, {}, { mute: true });
-    const off = applyEdit("master", base, on.pending, { mute: !effectiveSettings(base, on.pending).mute });
+    // Starts muted, so toggling off and on again ends on a non-default value.
+    const muted: StripSettings = { ...base, mute: true };
+    const off = applyEdit("master", muted, {}, { mute: false });
+    const on = applyEdit("master", muted, off.pending, {
+      mute: !effectiveSettings(muted, off.pending).mute,
+    });
     expect(settingsOf(off.command).mute).toBe(false);
-    // The first edit finishing must not resurrect or settle the newer value.
-    const afterFirst = settleEdit(off.pending, { mute: true }, base, true);
-    expect(effectiveSettings(base, afterFirst).mute).toBe(false);
+    expect(settingsOf(on.command).mute).toBe(true);
+    // The first edit finishing, accepted or refused, must not change the newer value.
+    const accepted = settleEdit(on.pending, { mute: false }, muted, true);
+    expect(effectiveSettings(muted, accepted).mute).toBe(true);
+    const refused = settleEdit(on.pending, { mute: false }, muted, false);
+    expect(effectiveSettings(muted, refused).mute).toBe(true);
   });
 
   it("carries a refused edit's field in a command built meanwhile, but not later ones", () => {
@@ -78,6 +85,17 @@ describe("reconcilePending", () => {
     const edit = applyEdit("master", base, {}, { gain_db: -6.04 }).pending;
     const rounded: StripSettings = { ...base, gain_db: -6 };
     expect(settleEdit(edit, { gain_db: -6.04 }, rounded, true)).toEqual({});
+  });
+
+  it("pins the caveat: a same-value edit in flight is settled by the first one finishing", () => {
+    const first = applyEdit("master", base, {}, { gain_db: -6 });
+    const second = applyEdit("master", base, first.pending, { gain_db: -6 });
+    // The first accept also marks the second edit's entry settled ...
+    const settled = settleEdit(second.pending, { gain_db: -6 }, base, true);
+    expect(settled.gain_db?.settled).toBe(true);
+    // ... so an unrelated mirror change drops it before the second edit was accepted.
+    const next = reconcilePending(settled, { ...base, pan: 0.5 });
+    expect(next.gain_db).toBeUndefined();
   });
 
   it("keeps an unaccepted edit when an unrelated mirror change arrives", () => {
