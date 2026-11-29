@@ -22,8 +22,8 @@ use ow_ipc::{EditCommand, SamplerLoad, SamplerLoadReply, UiCommand};
 use ow_media::import::{Imported, probe_rate};
 use ow_media::peaks::Pyramid;
 use ow_media::sampler::{
-    MAX_SFZ_BYTES, STATE_FORMAT, STATE_VERSION, SampleRef, SamplerSource, SamplerState,
-    read_wav_sampler_info, scale_loop, single_sample_sfz, summarize,
+    MAX_SFZ_BYTES, STATE_FORMAT, STATE_VERSION, SampleRef, SamplerSource, SamplerState, clear_pad,
+    pad_sample_path, read_wav_sampler_info, scale_loop, set_pad, single_sample_sfz, summarize,
 };
 use ow_model::{DeviceId, MediaId, MediaItem, Project, StateChunk};
 use ow_plugin_host::{decode_state, encode_state};
@@ -40,6 +40,9 @@ pub const MAX_SAMPLES: usize = 2048;
 
 /// What a load found before anything is registered.
 struct Prepared {
+    /// Set for a drum pad load: the pad and whether it plays one-shot. The one file goes onto
+    /// that pad of the device's current pads.
+    pad: Option<(u8, bool)>,
     name: String,
     source: SamplerSource,
     sfz: String,
@@ -159,6 +162,7 @@ fn prepare_sfz(root: &Path, rate: u32, path: &Path) -> Result<Prepared, String> 
         }
     }
     Ok(Prepared {
+        pad: None,
         name: stem(path),
         source: SamplerSource::Sfz {
             path: path.to_string_lossy().into_owned(),
@@ -188,6 +192,7 @@ fn prepare_sample(
     let (prepared, stored_key) = import_sample(root, rate, sample.clone(), path)?;
     let key = root_key.or(stored_key).unwrap_or(60);
     Ok(Prepared {
+        pad: None,
         name: stem(path),
         source: SamplerSource::Sample {
             root_key: key,
@@ -198,6 +203,68 @@ fn prepare_sample(
         missing: vec![],
         warnings: vec![],
     })
+}
+
+/// Imports one sample for drum machine pad `pad`.
+fn prepare_pad(
+    root: &Path,
+    rate: u32,
+    pad: u8,
+    path: &Path,
+    one_shot: bool,
+) -> Result<Prepared, String> {
+    if usize::from(pad) >= ow_dsp::instruments::drum::PADS {
+        return Err(format!(
+            "pad must be 0 to {}",
+            ow_dsp::instruments::drum::PADS - 1
+        ));
+    }
+    let sample = pad_sample_path(pad, &file_name(path));
+    let (prepared, _) = import_sample(root, rate, sample, path)?;
+    Ok(Prepared {
+        pad: Some((pad, one_shot)),
+        name: stem(path),
+        source: SamplerSource::Drum { pads: Vec::new() },
+        sfz: String::new(),
+        files: vec![prepared],
+        missing: vec![],
+        warnings: vec![],
+    })
+}
+
+/// The program state stored in `chunks`, if any.
+fn current_program(chunks: &[StateChunk]) -> Option<SamplerState> {
+    chunks
+        .iter()
+        .find(|chunk| chunk.format == STATE_FORMAT)
+        .and_then(|chunk| decode_state(&chunk.data))
+        .and_then(|bytes| SamplerState::from_bytes(&bytes))
+}
+
+/// What a load answers for the program `saved` (or `None`: nothing loaded).
+fn reply_for(
+    saved: Option<&SamplerState>,
+    missing: Vec<String>,
+    warnings: Vec<String>,
+) -> SamplerLoadReply {
+    match saved {
+        Some(saved) => SamplerLoadReply {
+            name: saved.name.clone(),
+            zones: saved.summary.zones as u32,
+            samples: saved.samples.len() as u32,
+            keys: saved.summary.keys,
+            missing,
+            warnings,
+        },
+        None => SamplerLoadReply {
+            name: String::new(),
+            zones: 0,
+            samples: 0,
+            keys: None,
+            missing: vec![],
+            warnings: vec![],
+        },
+    }
 }
 
 /// Why `edit` must be refused: it removes media that a sampler's program still uses once the
@@ -307,6 +374,13 @@ impl IpcState {
                     "device {device} ({kind}) does not play sample programs; use a builtin.sampler"
                 ));
             }
+            let pad_load = matches!(load, SamplerLoad::Pad { .. } | SamplerLoad::ClearPad { .. });
+            if pad_load && kind != ow_dsp::instruments::drum::KIND {
+                return Err(format!(
+                    "device {device} ({kind}) has no pads; pads belong to a {}",
+                    ow_dsp::instruments::drum::KIND
+                ));
+            }
             (
                 control.media_root_for_import()?,
                 control.session().project().settings.sample_rate,
@@ -314,7 +388,12 @@ impl IpcState {
             )
         };
         let prepared = match load {
-            SamplerLoad::Clear => None,
+            SamplerLoad::Clear | SamplerLoad::ClearPad { .. } => None,
+            SamplerLoad::Pad {
+                pad,
+                path,
+                one_shot,
+            } => Some(prepare_pad(&root, rate, *pad, Path::new(path), *one_shot)?),
             SamplerLoad::Sfz { path } => Some(prepare_sfz(&root, rate, Path::new(path))?),
             SamplerLoad::Sample {
                 path,
@@ -344,6 +423,7 @@ impl IpcState {
             .ok_or_else(|| format!("device {device} does not exist"))?
             .state
             .clone();
+        let program = current_program(&existing);
         let mut state: Vec<StateChunk> = existing
             .into_iter()
             .filter(|chunk| chunk.format != STATE_FORMAT)
@@ -353,14 +433,28 @@ impl IpcState {
         // when the edit is applied.
         let mut reused: Vec<(MediaId, String)> = Vec::new();
         let reply = match prepared {
-            None => SamplerLoadReply {
-                name: String::new(),
-                zones: 0,
-                samples: 0,
-                keys: None,
-                missing: vec![],
-                warnings: vec![],
-            },
+            None => {
+                // `clear` empties the device; `clear_pad` keeps the other pads.
+                let kept = match load {
+                    SamplerLoad::ClearPad { pad } => clear_pad(program.as_ref(), *pad),
+                    _ => None,
+                };
+                if let Some(kept) = &kept {
+                    let pool = &control.session().project().media_pool;
+                    for media in kept.media() {
+                        if let Some(item) = pool.get(&MediaId(media))
+                            && !reused.iter().any(|(r, _)| r.0 == media)
+                        {
+                            reused.push((item.id, item.path.clone()));
+                        }
+                    }
+                    state.push(StateChunk {
+                        format: STATE_FORMAT.into(),
+                        data: encode_state(&kept.to_bytes()),
+                    });
+                }
+                reply_for(kept.as_ref(), vec![], vec![])
+            }
             Some(prepared) => {
                 // Media the pool already has (same content at the same rate) is reused; the
                 // rest gets new ids.
@@ -434,31 +528,43 @@ impl IpcState {
                         })
                     })
                     .collect();
-                let summary = summarize(&prepared.sfz, |path| {
-                    samples.iter().any(|sample| sample.path == path)
-                });
-                let saved = SamplerState {
-                    version: STATE_VERSION,
-                    name: prepared.name.clone(),
-                    source: prepared.source,
-                    sfz: prepared.sfz,
-                    samples,
-                    missing: prepared.missing.clone(),
-                    warnings: prepared.warnings.clone(),
-                    summary: summary.clone(),
+                let saved = if let Some((pad, one_shot)) = prepared.pad {
+                    let sample = samples
+                        .into_iter()
+                        .next()
+                        .ok_or("the pad's sample was not imported")?;
+                    // The other pads keep their samples; their media must still be in the pool
+                    // when the edit applies.
+                    let saved = set_pad(program.as_ref(), pad, sample, one_shot);
+                    let pool = &control.session().project().media_pool;
+                    for media in saved.media() {
+                        if let Some(item) = pool.get(&MediaId(media))
+                            && !reused.iter().any(|(r, _)| r.0 == media)
+                        {
+                            reused.push((item.id, item.path.clone()));
+                        }
+                    }
+                    saved
+                } else {
+                    let summary = summarize(&prepared.sfz, |path| {
+                        samples.iter().any(|sample| sample.path == path)
+                    });
+                    SamplerState {
+                        version: STATE_VERSION,
+                        name: prepared.name.clone(),
+                        source: prepared.source,
+                        sfz: prepared.sfz,
+                        samples,
+                        missing: prepared.missing.clone(),
+                        warnings: prepared.warnings.clone(),
+                        summary,
+                    }
                 };
                 state.push(StateChunk {
                     format: STATE_FORMAT.into(),
                     data: encode_state(&saved.to_bytes()),
                 });
-                SamplerLoadReply {
-                    name: prepared.name,
-                    zones: summary.zones as u32,
-                    samples: saved.samples.len() as u32,
-                    keys: summary.keys,
-                    missing: prepared.missing,
-                    warnings: prepared.warnings,
-                }
+                reply_for(Some(&saved), prepared.missing, prepared.warnings)
             }
         };
         // Build the program now, outside the lock, as the edit's compile will (same chunk, media
@@ -670,6 +776,77 @@ mod tests {
         let snapshot = third.project_open(&bundle, &target).unwrap();
         assert_eq!(snapshot.history.missing_media, [item.id.0]);
         assert!(saved_state(&third, device).is_some());
+    }
+
+    #[test]
+    fn sampler_load_pad_fills_drum_pads_one_at_a_time() {
+        let state = IpcState::new();
+        let target = CompilingTarget::default();
+        let drum = add_track(&state, &target, "builtin.drum");
+        let samples = fixture().with_file_name("samples");
+        let pad = |pad: u8, file: &str| SamplerLoad::Pad {
+            pad,
+            path: samples.join(file).to_string_lossy().into_owned(),
+            one_shot: true,
+        };
+        let reply = state
+            .sampler_load(drum, &pad(0, "tone_low.wav"), &target)
+            .unwrap();
+        assert_eq!(
+            (reply.zones, reply.samples, reply.keys),
+            (1, 1, Some([36, 36]))
+        );
+        let reply = state
+            .sampler_load(drum, &pad(2, "tone_high.wav"), &target)
+            .unwrap();
+        assert_eq!(
+            (reply.zones, reply.samples, reply.keys),
+            (2, 2, Some([36, 38]))
+        );
+        let saved = saved_state(&state, drum).unwrap();
+        let SamplerSource::Drum { pads } = &saved.source else {
+            panic!("a drum state: {:?}", saved.source);
+        };
+        assert_eq!(pads.iter().map(|p| p.pad).collect::<Vec<_>>(), [0, 2]);
+        // The compiled program has one zone per pad, on the pad's key.
+        let project = lock(&state.control).session().project().clone();
+        let media_root = lock(&state.control).media_root().to_path_buf();
+        let ctx = CompileContext::new(&media_root);
+        ow_engine::compile_project(&project, &ctx, 48_000, 512).unwrap();
+        let program = ctx.programs.built(DeviceId(drum)).unwrap();
+        let keys: Vec<u8> = program.zones().iter().map(|z| z.lokey).collect();
+        assert_eq!(keys, [36, 38]);
+        // Clearing one pad keeps the other; pads need a drum machine; pads are 0 to 15.
+        let reply = state
+            .sampler_load(drum, &SamplerLoad::ClearPad { pad: 0 }, &target)
+            .unwrap();
+        assert_eq!((reply.zones, reply.keys), (1, Some([38, 38])));
+        assert!(
+            state
+                .sampler_load(drum, &pad(16, "tone_low.wav"), &target)
+                .is_err()
+        );
+        let sampler = add_track(&state, &target, "builtin.sampler");
+        assert!(
+            state
+                .sampler_load(sampler, &pad(0, "tone_low.wav"), &target)
+                .is_err()
+        );
+        // Undo removes the sampler track, then restores the cleared pad.
+        lock(&state.control)
+            .command(UiCommand::Undo, &target)
+            .unwrap();
+        lock(&state.control)
+            .command(UiCommand::Undo, &target)
+            .unwrap();
+        assert_eq!(saved_state(&state, drum).unwrap().samples.len(), 2);
+        state
+            .sampler_load(drum, &SamplerLoad::ClearPad { pad: 0 }, &target)
+            .unwrap();
+        state
+            .sampler_load(drum, &SamplerLoad::ClearPad { pad: 2 }, &target)
+            .unwrap();
+        assert!(saved_state(&state, drum).is_none());
     }
 
     #[test]

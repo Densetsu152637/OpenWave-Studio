@@ -590,14 +590,21 @@ impl AppBackend {
                 .clone()
                 .ok_or_else(|| "this action needs `path`".to_owned())
         };
+        let pad = || args.pad.ok_or_else(|| "this action needs `pad`".to_owned());
         let load = match args.action {
             SamplerAction::LoadSfz => ow_ipc::SamplerLoad::Sfz { path: path()? },
             SamplerAction::LoadSample => ow_ipc::SamplerLoad::Sample {
                 path: path()?,
                 root_key: args.root_key,
-                one_shot: args.one_shot,
+                one_shot: args.one_shot.unwrap_or(false),
             },
             SamplerAction::Clear => ow_ipc::SamplerLoad::Clear,
+            SamplerAction::LoadPad => ow_ipc::SamplerLoad::Pad {
+                pad: pad()?,
+                path: path()?,
+                one_shot: args.one_shot.unwrap_or(true),
+            },
+            SamplerAction::ClearPad => ow_ipc::SamplerLoad::ClearPad { pad: pad()? },
         };
         let engine = self.engine_state().engine();
         let reply = self.ipc().sampler_load(args.device, &load, engine)?;
@@ -605,6 +612,22 @@ impl AppBackend {
             format!(
                 "Cleared the program of sampler {}; it is silent.",
                 args.device
+            )
+        } else if matches!(
+            args.action,
+            SamplerAction::LoadPad | SamplerAction::ClearPad
+        ) {
+            let pad = args.pad.unwrap_or(0);
+            let verb = if args.action == SamplerAction::LoadPad {
+                "Loaded"
+            } else {
+                "Cleared"
+            };
+            format!(
+                "{verb} pad {pad} (key {}) of drum machine {}: {} pads hold samples.",
+                ow_dsp::instruments::drum::pad_key(usize::from(pad)),
+                args.device,
+                reply.zones
             )
         } else {
             let keys = reply
@@ -2347,6 +2370,95 @@ mod tests {
                 project.devices[&ow_model::DeviceId(sampler)].state.len(),
                 1,
                 "undo brings the program back"
+            );
+        });
+    }
+
+    /// Drum pads load one at a time through `sampler`, and a pattern with a step grid, its
+    /// instances and make unique go through `edit`, as the channel rack and playlist do.
+    #[test]
+    fn mcp_drum_pads_and_patterns() {
+        let fixture = Fixture::start();
+        let samples = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../crates/ow-media/tests/fixtures/sampler/samples");
+        block_on(async {
+            let mut client = fixture.client().await;
+            let ids = client.call("alloc_ids", json!({"count": 6})).await["ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|id| id.as_u64().unwrap())
+                .collect::<Vec<_>>();
+            let (track, drum, pattern, a, b, copy) =
+                (ids[0], ids[1], ids[2], ids[3], ids[4], ids[5]);
+            let mut bundle = insert_track(track);
+            bundle["bundle"]["item"]["kind"] = json!("midi");
+            bundle["bundle"]["item"]["instrument"] = json!(drum);
+            bundle["bundle"]["devices"] = json!([
+                {"id": drum, "kind": "builtin.drum", "name": "Drums", "enabled": true,
+                 "params": {}, "state": [], "sidechain": null},
+            ]);
+            client.call("edit", json!({"commands": [bundle]})).await;
+            for (pad, file) in [(0, "tone_low.wav"), (3, "click.wav")] {
+                client
+                    .call(
+                        "sampler",
+                        json!({"device": drum, "action": "load_pad", "pad": pad,
+                               "path": samples.join(file).to_string_lossy()}),
+                    )
+                    .await;
+            }
+            let cleared = client
+                .call(
+                    "sampler",
+                    json!({"device": drum, "action": "clear_pad", "pad": 0}),
+                )
+                .await;
+            assert_eq!(cleared["zones"], 1);
+            assert_eq!(cleared["keys"], json!([39, 39]));
+            let no_pad = client
+                .call_error(
+                    "sampler",
+                    json!({"device": drum, "action": "load_pad",
+                           "path": samples.join("click.wav").to_string_lossy()}),
+                )
+                .await;
+            assert!(no_pad.contains("pad"), "{no_pad}");
+
+            let steps: Vec<serde_json::Value> = (0..16)
+                .map(|i| json!({"on": i % 4 == 0, "velocity": 100, "probability": 1.0, "pitch": 0}))
+                .collect();
+            let grid = json!({"id": pattern, "name": "Beat", "color": 0xFF8800, "length": 4.0,
+                "notes": [], "steps": 16, "step_length": 0.25, "swing": 0.5, "seed": 3,
+                "channels": [{"name": "Hat", "key": 39, "muted": false, "gate": 0.5,
+                              "steps": steps}]});
+            let clip = |id: u64, start: f64| {
+                json!({"command": "add_clip", "clip": {"id": id, "track": track, "name": "Beat",
+                    "start": start, "length": 4.0, "muted": false,
+                    "content": {"type": "pattern", "pattern": pattern}, "take": null}})
+            };
+            client
+                .call(
+                    "edit",
+                    json!({"commands": [{"command": "add_pattern", "pattern": grid},
+                                        clip(a, 0.0), clip(b, 4.0)]}),
+                )
+                .await;
+            client
+                .call(
+                    "edit",
+                    json!({"commands": [{"command": "make_unique", "clip": b, "pattern": copy}]}),
+                )
+                .await;
+            let project = fixture.host.ipc.snapshot().project;
+            assert_eq!(project.patterns.len(), 2);
+            assert_eq!(
+                project.patterns[&ow_model::PatternId(copy)].channels.len(),
+                1
+            );
+            assert_eq!(
+                ow_model::pattern::instance_ids(&project, ow_model::PatternId(pattern)),
+                [ow_model::ClipId(a)]
             );
         });
     }
