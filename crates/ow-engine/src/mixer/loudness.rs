@@ -423,8 +423,6 @@ mod tests {
         assert!((f64::from(integrated) - offline).abs() < 0.1);
     }
 
-    /// EBU Tech 3341 case 3 style: -36 dBFS then -23 then -36; the relative gate drops the quiet
-    /// parts, so the integrated value is about -23 LUFS.
     /// While another holder has the flag, the node passes audio through untouched and publishes
     /// nothing; once it is free the node meters again.
     #[test]
@@ -471,6 +469,8 @@ mod tests {
         assert!(state.values().is_some(), "the flag was released");
     }
 
+    /// EBU Tech 3341 case 3 style: -36 dBFS then -23 then -36; the relative gate drops the quiet
+    /// parts, so the integrated value is about -23 LUFS.
     #[test]
     fn mixer_loudness_meter_gates_quiet_passages() {
         let quiet = 10.0_f64.powf(-36.0 / 20.0);
