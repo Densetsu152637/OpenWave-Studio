@@ -6,8 +6,8 @@
 //!
 //! # Realtime contract
 //!
-//! [`Device::process`], [`Device::process_sidechain`], [`Device::set_param`] and
-//! [`Device::reset`] run on the audio thread: they must not allocate, lock, block or perform I/O.
+//! [`Device::process`], [`Device::process_sidechain`], [`Device::set_param`],
+//! [`Device::reset`] and [`Device::swap_program`] run on the audio thread: they must not allocate, lock, block or perform I/O.
 //! Everything is preallocated in [`DeviceInfo::create`] or [`Device::prepare`], both called on a
 //! control thread, as are [`Device::save_state`] and [`Device::load_state`].
 //!
@@ -24,8 +24,13 @@
 //! * **Sidechain** ([`DeviceInfo::sidechain`], [`Device::process_sidechain`]): a device that takes
 //!   a second stereo signal (a compressor keyed from another strip) says so in its info and
 //!   receives the signal in `process_sidechain`.
+//! * **Sample programs** ([`DeviceInfo::programs`], [`Device::swap_program`]): a device that
+//!   plays samples (the sampler) says so in its info and takes decoded audio as a
+//!   [`LoadedProgram`] built on a control thread ([`program`](crate::program)).
 
 use std::fmt;
+
+use crate::program::LoadedProgram;
 
 /// What a parameter's number means, for panels and for converting stored values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,6 +301,21 @@ pub trait Device: Send {
         let _ = data;
         Ok(())
     }
+
+    /// Installs a sample program (`None` removes it) and returns the one the device held before.
+    /// Only a device whose [`DeviceInfo::programs`] is set takes programs; any other returns
+    /// `program` itself, unchanged (the default), so check the flag before building one. Either
+    /// way the caller gets back the box it must dispose of.
+    ///
+    /// Realtime contract: the swap runs on the audio thread between two
+    /// [`process`](Self::process) calls (or on a control thread before the device is shared).
+    /// It neither allocates nor frees: the caller builds the [`LoadedProgram`] on a control
+    /// thread and sends the returned one back there to be dropped (the engine's retire ring,
+    /// as for old plans). Voices playing the old program stop, declicked; see
+    /// [`sampler`](crate::instruments::sampler).
+    fn swap_program(&mut self, program: Option<Box<LoadedProgram>>) -> Option<Box<LoadedProgram>> {
+        program
+    }
 }
 
 /// Why [`Device::load_state`] refused some bytes.
@@ -499,6 +519,8 @@ pub struct DeviceInfo {
     pub params: &'static [ParamDescriptor],
     /// True for a device that takes a sidechain (key) input.
     pub sidechain: bool,
+    /// True for a device that plays a sample program installed with [`Device::swap_program`].
+    pub programs: bool,
     create: fn() -> Box<dyn Device>,
 }
 
@@ -517,6 +539,7 @@ impl DeviceInfo {
             instrument,
             params,
             sidechain: false,
+            programs: false,
             create,
         }
     }
@@ -525,6 +548,14 @@ impl DeviceInfo {
     pub const fn with_sidechain(self) -> Self {
         Self {
             sidechain: true,
+            ..self
+        }
+    }
+
+    /// The same info for a device that plays sample programs ([`Device::swap_program`]).
+    pub const fn with_programs(self) -> Self {
+        Self {
+            programs: true,
             ..self
         }
     }

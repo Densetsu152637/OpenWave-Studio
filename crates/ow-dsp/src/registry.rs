@@ -5,12 +5,13 @@
 
 use crate::device::DeviceInfo;
 use crate::effects::{compressor, eq, limiter, reverb};
-use crate::instruments::{fm, synth};
+use crate::instruments::{fm, sampler, synth};
 
 /// Every built-in device kind, instruments first.
 pub static ALL: &[DeviceInfo] = &[
     synth::INFO,
     fm::INFO,
+    sampler::INFO,
     eq::INFO,
     compressor::INFO,
     reverb::INFO,
