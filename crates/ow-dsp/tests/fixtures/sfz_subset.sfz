@@ -35,6 +35,7 @@ lovel=64 hivel=127 ampeg_release=0.2
 <region> sample=hat_open.wav
 <region> sample=hat_choke.wav key=44 end=-1
 <region> sample=hat_choke0.wav key=45 end=0
+<region> sample=*silence key=43 end=-1
 <region> sample=never.wav hikey=-1
 
 <master> transpose=-12

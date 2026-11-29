@@ -12,7 +12,7 @@ const FIXTURE: &str = include_str!("fixtures/sfz_subset.sfz");
 const RATE: f32 = 48_000.0;
 
 /// Every sample the fixture names, in order of first use.
-const PATHS: [&str; 12] = [
+const PATHS: [&str; 13] = [
     "samples/piano_c3_soft.wav",
     "samples/piano_f3_soft.wav",
     "samples/piano_c3_loud.wav",
@@ -24,6 +24,7 @@ const PATHS: [&str; 12] = [
     "samples/hat_open.wav",
     "samples/hat_choke.wav",
     "samples/hat_choke0.wav",
+    "*silence",
     "samples/pad.wav",
 ];
 
@@ -91,7 +92,12 @@ fn sfz_fixture_maps_regions_with_inheritance() {
         .zone;
     assert_eq!((clamped.seq_length, clamped.seq_position), (2, 2));
 
-    let pad = region(&map, PATHS[11]).zone;
+    assert!(
+        region(&map, "*silence").zone.silent,
+        "no `default_path` on `*silence`"
+    );
+
+    let pad = region(&map, PATHS[12]).zone;
     assert_eq!(
         (pad.lokey, pad.hikey, pad.keycenter, pad.transpose),
         (72, 84, 78, -12)
@@ -126,7 +132,15 @@ fn sfz_fixture_reports_unsupported_input_as_warnings() {
     expect(line_of("trigger=release"), "trigger=release");
     expect(line_of("lokey=85"), "no `sample`");
     expect(line_of("<curve>"), "<curve>");
-    expect(line_of("never.wav"), "never triggered by a key");
+    let keyless = map
+        .warnings
+        .iter()
+        .find(|w| w.line == line_of("never.wav"))
+        .unwrap();
+    assert_eq!(
+        keyless.message,
+        "region is never triggered by a key (`lokey`/`hikey`/`key` -1) and is skipped"
+    );
     expect(
         line_of("seq_position=5"),
         "`seq_position=5` is past `seq_length=2`",
@@ -154,8 +168,9 @@ fn fixture_sampler() -> (Sampler, Vec<sfz::SfzWarning>) {
             ))
         })
         .unwrap();
-    assert_eq!(program.samples().len(), PATHS.len());
-    assert_eq!(program.zones().len(), 13);
+    // The three silent regions share one empty sample instead of loading theirs.
+    assert_eq!(program.samples().len(), PATHS.len() - 2);
+    assert_eq!(program.zones().len(), 14);
     let mut dev = Sampler::new();
     dev.prepare(RATE, 1024);
     assert!(
@@ -207,7 +222,7 @@ fn sfz_fixture_program_plays_the_mapped_zones() {
     }
 
     // Each silent choke region stops a ringing open hat and plays nothing itself.
-    for choke in [44, 45] {
+    for choke in [43, 44, 45] {
         dev.reset();
         assert!(close(play(&mut dev, 46, 100).0, 0.9), "the open hat rings");
         assert_eq!(play(&mut dev, choke, 100), (0.0, 0.0), "key {choke}");
@@ -262,7 +277,7 @@ fn sfz_samples_that_fail_to_load_drop_their_regions() {
             }
         })
         .unwrap();
-    assert_eq!(program.zones().len(), 10);
+    assert_eq!(program.zones().len(), 11);
     let failures: Vec<_> = warnings
         .iter()
         .filter(|w| w.message.contains("could not be loaded"))
@@ -322,4 +337,29 @@ fn sfz_header_order_resets_inherited_opcodes() {
     assert_eq!((d.volume, d.pan), (0.0, 0.0));
     assert_eq!(get("e.wav").volume, 1.0);
     assert_eq!(get("x/f.wav").volume, 0.0);
+}
+
+#[test]
+fn sfz_choke_only_regions_need_no_loadable_sample() {
+    // Every sample but the open hat fails to load, `*silence` included were it asked for.
+    let (program, warnings) = sfz::parse(FIXTURE)
+        .into_program(|path| {
+            assert_ne!(path, sfz::SILENCE, "the loader never sees `*silence`");
+            if path == PATHS[8] {
+                Ok(Arc::new(SampleData::mono(vec![0.9; 48_000], RATE).unwrap()))
+            } else {
+                Err("missing")
+            }
+        })
+        .unwrap();
+    assert!(warnings.iter().all(|w| !w.message.contains("hat_choke")));
+    let mut dev = Sampler::new();
+    dev.prepare(RATE, 1024);
+    dev.swap_program(Some(LoadedProgram::boxed(Arc::new(program))));
+    for choke in [43, 44, 45] {
+        dev.reset();
+        assert_eq!(play(&mut dev, 46, 100).0, 0.9);
+        assert_eq!(play(&mut dev, choke, 100), (0.0, 0.0), "key {choke}");
+        assert_eq!(dev.active_voices(), 0);
+    }
 }

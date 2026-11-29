@@ -593,6 +593,13 @@ fn busy_sampler() -> Sampler {
                 loop_mode: Some(LoopMode::OneShot),
                 seq_length: 2,
                 seq_position: 2,
+                // A complete envelope, as SFZ zones carry: its coefficients are fixed per note.
+                envelope: ow_dsp::program::ZoneEnvelope {
+                    attack: Some(0.002),
+                    decay: Some(0.05),
+                    sustain: Some(0.6),
+                    release: Some(0.03),
+                },
                 ..zone(3, (36, 39), (1, 127))
             },
         ],

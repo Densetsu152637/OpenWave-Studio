@@ -26,7 +26,7 @@
 //! | Opcode | Meaning | [`Zone`] field |
 //! | --- | --- | --- |
 //! | `default_path` | prefix of the `sample=` paths after it; usually in `<control>`, accepted under any header | |
-//! | `sample` | sample path | (the region's `sample`) |
+//! | `sample` | sample path; `*silence` is a built-in empty sample (other `*` generators are passed to the loader unprefixed) | (the region's `sample`) |
 //! | `lokey`, `hikey` | key range, inclusive; -1 (never key-triggered) skips the region with a warning | `lokey`, `hikey` |
 //! | `key` | sets `lokey`, `hikey` and `pitch_keycenter`; -1 as above | |
 //! | `pitch_keycenter` | key of the recorded pitch (default 60) | `keycenter` |
@@ -61,6 +61,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::program::{LoopMode, OffMode, Program, ProgramError, SampleData, Zone, ZoneEnvelope};
+
+/// The `sample=` value of SFZ's built-in silent sample.
+pub const SILENCE: &str = "*silence";
 
 /// The SFZ amplitude envelope defaults: attack 0, decay 0, sustain 100 %, release 1 ms.
 pub const SFZ_ENVELOPE: ZoneEnvelope = ZoneEnvelope {
@@ -118,7 +121,9 @@ impl SfzMap {
 
     /// Builds a [`Program`]: `load` decodes each distinct sample path once (on the calling
     /// thread; it is where file access belongs). A path that fails to load drops its regions
-    /// and adds a warning. Returns the program and every warning (the parser's first).
+    /// and adds a warning. Silent regions (`end=0`/`end=-1`) and `sample=*silence` never reach
+    /// the loader: they share one empty sample, so choke-only regions work whatever their
+    /// `sample` names. Returns the program and every warning (the parser's first).
     pub fn into_program<F, E>(self, mut load: F) -> Result<(Program, Vec<SfzWarning>), ProgramError>
     where
         F: FnMut(&str) -> Result<Arc<SampleData>, E>,
@@ -128,7 +133,24 @@ impl SfzMap {
         let mut samples = Vec::new();
         let mut index: HashMap<String, Option<usize>> = HashMap::new();
         let mut zones = Vec::with_capacity(self.regions.len());
+        // One shared empty sample for zones that never read audio, added on first use.
+        let mut empty = None;
         for region in self.regions {
+            if region.zone.silent || region.sample == SILENCE {
+                let sample = *empty.get_or_insert_with(|| {
+                    samples.push(Arc::new(
+                        SampleData::mono(Vec::new(), 48_000.0).unwrap_or_else(|_| {
+                            unreachable!("an empty mono sample at 48 kHz is valid")
+                        }),
+                    ));
+                    samples.len() - 1
+                });
+                zones.push(Zone {
+                    sample,
+                    ..region.zone
+                });
+                continue;
+            }
             let slot = match index.get(&region.sample) {
                 Some(slot) => *slot,
                 None => {
@@ -485,8 +507,9 @@ impl Parser {
         if keyless != [false; 2] {
             self.warnings.push(SfzWarning {
                 line,
-                message: "region is never triggered by a key (`lokey`/`hikey`/`key` -1) and is                           skipped"
-                    .into(),
+                message:
+                    "region is never triggered by a key (`lokey`/`hikey`/`key` -1) and is skipped"
+                        .into(),
             });
             return;
         }
@@ -566,7 +589,12 @@ fn read_op(name: &str, value: &str, default_path: &str) -> Result<Op, String> {
             if value.is_empty() {
                 return Err(bad());
             }
-            Op::Sample(format!("{default_path}{value}"))
+            // `*silence` and the other built-in generators are names, not paths.
+            if value.starts_with('*') {
+                Op::Sample(value.to_owned())
+            } else {
+                Op::Sample(format!("{default_path}{value}"))
+            }
         }
         "lokey" | "hikey" | "key" if number() == Some(-1.0) => Op::NoKey {
             lo: name != "hikey",

@@ -47,6 +47,9 @@ pub(super) struct Voice {
     velocity: f32,
     pub amp: Envelope,
     coefs: EnvCoefs,
+    /// `coefs` cannot change for the rest of the note: the zone sets all four envelope values
+    /// (every SFZ zone does), so the device's parameters do not reach it.
+    coefs_fixed: bool,
     /// The last frame this voice added (before the device gain), to declick a cut.
     pub last: [f32; 2],
 }
@@ -70,6 +73,7 @@ impl Voice {
             velocity: 0.0,
             amp: Envelope::idle(),
             coefs: EnvCoefs::default(),
+            coefs_fixed: false,
             last: [0.0; 2],
         }
     }
@@ -102,12 +106,15 @@ impl Voice {
         self.velocity = (1.0 - track * (1.0 - v * v)) as f32;
         self.amp.trigger();
         self.update_control(zone, frame);
+        self.coefs_fixed = is_complete(&zone.envelope);
     }
 
     /// Recomputes pitch and envelope timing for the control interval that starts now.
     pub fn update_control(&mut self, zone: &Zone, frame: &Frame) {
         self.step = ((self.cents + frame.cents) / 1200.0).exp2() * self.rate;
-        self.coefs = envelope(&zone.envelope, frame, self.choked);
+        if !self.coefs_fixed {
+            self.coefs = envelope(&zone.envelope, frame, self.choked);
+        }
     }
 
     /// The key was let go (or the pedal lifted): releases the voice unless it is a one-shot.
@@ -125,7 +132,9 @@ impl Voice {
         self.sustained = false;
         self.choked = zone.off_mode == OffMode::Fast;
         self.amp.release();
+        self.coefs_fixed = false;
         self.update_control(zone, frame);
+        self.coefs_fixed = is_complete(&zone.envelope);
     }
 
     /// Adds `left.len()` frames of this voice into the output; frees the voice at the end of the
@@ -183,6 +192,15 @@ impl Voice {
             }
         }
     }
+}
+
+/// True when `overrides` sets every envelope value, so the coefficients depend on the zone
+/// (and a choke) alone.
+fn is_complete(overrides: &ZoneEnvelope) -> bool {
+    overrides.attack.is_some()
+        && overrides.decay.is_some()
+        && overrides.sustain.is_some()
+        && overrides.release.is_some()
 }
 
 /// Envelope coefficients for a zone's overrides, the device's envelope and a choke.
