@@ -18,7 +18,7 @@ Functional requirements:
 
 Non-goals for the first major version: VST2 (hosting or export), AAX, mobile platforms, collaboration or cloud sync, video tracks, notation editing, MP3 export (see section 11), and bundling the WebView2 runtime.
 
-Constraints: the application stays MIT-licensed, so every linked dependency in official binaries must be MIT-compatible (permissive, or file-level copyleft such as MPL-2.0). Official binaries are built by GitHub Actions on hosted runners.
+Constraints: the application is under the MIT + No AI License (MIT terms plus an AI-vendor exclusion), so every linked dependency in official binaries must be MIT-compatible (permissive, or file-level copyleft such as MPL-2.0). Official binaries are built by GitHub Actions on hosted runners.
 
 ## 2. Repository layout
 
