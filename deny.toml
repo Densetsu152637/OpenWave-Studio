@@ -1,9 +1,10 @@
-# cargo-deny policy. Official binaries stay MIT-compatible: only the licenses listed here are
+# cargo-deny policy. Dependencies stay permissive: only the licenses listed here are
 # accepted, so GPL, LGPL and AGPL dependencies (including `GPL-3.0-only`) are rejected. An
 # `OR` expression passes when at least one alternative is allowed.
 [licenses]
 confidence-threshold = 0.9
 allow = [
+  "LicenseRef-AGPL-3.0-No-AI", # this workspace's own license (see LICENSE)
   "MIT",
   "Apache-2.0",
   "Apache-2.0 WITH LLVM-exception",

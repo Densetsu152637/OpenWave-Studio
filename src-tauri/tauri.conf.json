@@ -21,7 +21,7 @@
     "active": true,
     "targets": "all",
     "category": "Music",
-    "shortDescription": "A free, open source, portable DAW",
+    "shortDescription": "A free, source-available, portable DAW",
     "licenseFile": "../LICENSE",
     "icon": [
       "icons/32x32.png",
