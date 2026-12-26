@@ -15,9 +15,11 @@ pub mod device;
 pub mod export;
 pub mod graph;
 pub mod midi_hub;
+pub mod mixer;
 pub mod offline;
 pub mod pdc;
 pub mod plan;
+pub mod preview;
 pub mod record;
 pub mod rings;
 pub mod sched;
@@ -43,24 +45,32 @@ use crate::midi_hub::MidiRings;
 pub use clips::{LoadedMedia, SourceCache};
 pub use compile::{
     Carry, CompileContext, CompileError, Compiled, NodeDiff, NodeKey, NodeMap, compile_project,
-    compile_project_metered, compile_project_tap, fader_gain, pan_gains,
+    compile_project_metered, compile_project_tap,
 };
-pub use device::{DeviceNode, MAX_EVENTS_PER_BLOCK};
+pub use device::{DeviceNode, LiveGate, MAX_EVENTS_PER_BLOCK};
 pub use graph::clip::{ClipPlacement, ClipSourceNode};
+pub use graph::input::{ArmedTracks, InputBus, InputMonitorNode};
 pub use graph::nodes::{GainNode, MasterNode, OscillatorNode, PanNode, SumNode, TestToneNode};
 pub use graph::{
     AudioCore, ControlLink, CoreBuilder, Graph, GraphError, Inputs, MAX_BLOCK, MAX_WORKERS,
-    Message, MidiMessage, Node, NodeId, Outputs, ProcessContext, RecordSwapError, SwapError,
-    Telemetry, default_worker_count,
+    Message, MidiClock, MidiMessage, Node, NodeId, Outputs, PreviewSwapError, ProcessContext,
+    RecordSwapError, SwapError, Telemetry, default_worker_count,
 };
 pub use midi_hub::{
     MIDI_RING_CAPACITY, MIDI_RINGS, MidiHub, MidiInputSelection, MidiPortState, MidiStatus,
 };
+pub use mixer::{
+    LoudnessMeter, LoudnessNode, LoudnessState, MixState, balance_gains, fader_gain, pan_gains,
+    send_gain, strip_audible,
+};
 pub use offline::OfflineRenderer;
 pub use pdc::DelayNode;
 pub use plan::RenderPlan;
+pub use preview::{Preview, PreviewHandle};
 pub use record::{
-    FinishedTake, RecordError, RecordSet, RecordShared, Recording, Stopped, TakeFailure,
+    FinishedTake, MAX_LOOP_TAKES, MIDI_RECORD_CAPACITY, MidiPass, MidiTakes, RecordError,
+    RecordPlan, RecordSet, RecordShared, RecordTrack, RecordedMidi, Recording, Stopped,
+    TakeFailure, TrackTakes,
 };
 pub use rings::{ProducerRing, RingSender, producer_ring};
 pub use transport::{
@@ -221,6 +231,8 @@ pub struct EngineConfig {
     pub recovery: RecoveryPolicy,
     /// MIDI inputs to connect once audio is running.
     pub midi_inputs: Vec<MidiInputSelection>,
+    /// The clock that places live MIDI timestamps on the audio stream; only tests change it.
+    pub midi_clock: MidiClock,
 }
 
 /// Compiles the smoke-path graph (test tone to stereo master) for `sample_rate`.
@@ -233,6 +245,9 @@ fn smoke_plan(sample_rate: u32) -> Result<(RenderPlan, NodeId), GraphError> {
     graph.set_master(master)?;
     Ok((graph.compile(sample_rate, MAX_BLOCK)?, tone))
 }
+
+/// The longest preview, in frames per channel (two minutes at 48 kHz).
+pub const MAX_PREVIEW_FRAMES: usize = 6_000_000;
 
 /// Handle to the running engine. `Send + Sync`; dropping it stops audio.
 ///
@@ -254,6 +269,8 @@ pub struct Engine {
     supervisor: Supervisor,
     project: ProjectSlot,
     bank: Arc<TelemetryBank>,
+    /// The loop browser's audition that was started last.
+    preview: Mutex<Option<Arc<PreviewHandle>>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -296,6 +313,7 @@ impl Engine {
         let bank = Arc::new(TelemetryBank::new());
         let midi = Arc::new(MidiHub::new(midi_backend));
         midi.set_inputs(config.midi_inputs);
+        let midi_clock = config.midi_clock;
 
         let opener: Opener = {
             let shared = Arc::clone(&shared);
@@ -315,7 +333,14 @@ impl Engine {
                 let opened = registry.open(
                     selection,
                     Box::new(move |info: &StreamInfo| {
-                        make_callback(info, callback_shared, callback_bank, wanted, started_tx)
+                        make_callback(
+                            info,
+                            callback_shared,
+                            callback_bank,
+                            wanted,
+                            started_tx,
+                            midi_clock,
+                        )
                     }),
                 );
                 let stream = opened?;
@@ -355,6 +380,7 @@ impl Engine {
             supervisor,
             project,
             bank,
+            preview: Mutex::new(None),
         }
     }
 
@@ -416,7 +442,12 @@ impl Engine {
     /// State of the audio device: running, recovering after a failure, or failed, with the
     /// opened device and format and the last error.
     pub fn audio_status(&self) -> AudioStatus {
-        self.supervisor.status()
+        let status = self.supervisor.status();
+        // A stream that is down plays nothing; the audio thread cannot clear its last flags.
+        if !matches!(status.state, ow_io::AudioState::Running) {
+            self.bank.set_transport_flags(0);
+        }
+        status
     }
 
     /// Switches device, backend, sample rate or buffer size. Audio stops briefly while the old
@@ -484,22 +515,90 @@ impl Engine {
         send_message(live, Message::Transport(command))
     }
 
-    /// Starts recording one take per `(track, wav path)`: creates the files, hands the record
-    /// tap to the audio thread, and arms and starts the transport from where it is. The takes
-    /// are 32-bit float WAVs at the stream's sample rate, mono when the input has one channel
-    /// and stereo (input channels 0 and 1) otherwise. Fails when no stream or no input is open,
-    /// when `takes` is empty, or when a file cannot be created. See [`record`] for how takes are
-    /// placed. Runs on the control thread; creates files and threads.
+    /// Plays `pcm` once, through the output, on top of whatever the project plays (the loop
+    /// browser's audition); a preview that is still playing is replaced. The audio is converted
+    /// to the stream's sample rate here, on the calling (control) thread, and at most
+    /// [`MAX_PREVIEW_FRAMES`] frames are used. Fails when no stream is open. Returns the handle
+    /// that tells how far it is and ends it.
+    pub fn start_preview(&self, pcm: ow_media::Pcm) -> Result<Arc<PreviewHandle>, String> {
+        let rate = lock(&self.live)
+            .as_ref()
+            .map(|live| live.sample_rate)
+            .ok_or("no audio output is open")?;
+        let mut pcm = if pcm.sample_rate == rate {
+            pcm
+        } else {
+            ow_media::import::resample(pcm, rate, MAX_PREVIEW_FRAMES as u64 * 2)
+                .map_err(|error| format!("could not convert the preview: {error}"))?
+        };
+        for channel in &mut pcm.channels {
+            channel.truncate(MAX_PREVIEW_FRAMES);
+        }
+        let (mut preview, handle) = Preview::new(pcm);
+        for attempt in 0..SEND_ATTEMPTS {
+            let mut guard = lock(&self.live);
+            let live = guard.as_mut().ok_or("no audio output is open")?;
+            match live.control.swap_preview(preview) {
+                Ok(()) => {
+                    drop(guard);
+                    if let Some(old) = lock(&self.preview).replace(Arc::clone(&handle)) {
+                        old.stop();
+                    }
+                    return Ok(handle);
+                }
+                Err(PreviewSwapError(returned)) => {
+                    preview = *returned;
+                    drop(guard);
+                    if attempt + 1 < SEND_ATTEMPTS {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
+            }
+        }
+        Err("the audio engine is busy; try again".into())
+    }
+
+    /// Fades out and ends the preview that is playing, if any.
+    pub fn stop_preview(&self) {
+        if let Some(handle) = lock(&self.preview).take() {
+            handle.stop();
+        }
+    }
+
+    /// Whether a preview is playing.
+    pub fn preview_playing(&self) -> bool {
+        lock(&self.preview)
+            .as_ref()
+            .is_some_and(|handle| !handle.finished())
+    }
+
+    /// Starts recording one take per `(track, wav path)` on the default input with no loop,
+    /// punch or count-in; see [`start_recording_plan`](Self::start_recording_plan).
     pub fn start_recording(&self, takes: &[(TrackId, PathBuf)]) -> Result<Recording, RecordError> {
+        self.start_recording_plan(&RecordPlan::simple(takes))
+    }
+
+    /// Starts recording `plan`: creates the take files, hands the record tap to the audio
+    /// thread, sets the transport's loop, punch and count-in for the recording, and arms and
+    /// starts the transport from where it is. The takes are 32-bit float WAVs at the stream's
+    /// sample rate, mono or stereo as each track's input says (by default mono on a one-channel
+    /// input and channels 0 and 1 on a wider one). Fails when no stream or no input is open,
+    /// when `plan` has no takes, when a track's channels are not on the input device, or when
+    /// a file cannot be created. See [`record`] for how takes are placed (and for recording MIDI,
+    /// which needs no input device). Runs on the control
+    /// thread; creates files and threads.
+    pub fn start_recording_plan(&self, plan: &RecordPlan) -> Result<Recording, RecordError> {
         let mut guard = lock(&self.live);
         let live = guard.as_mut().ok_or(RecordError::NoStream)?;
-        if live.input_channels == 0 {
+        // Audio takes need an input device; MIDI alone does not.
+        if live.input_channels == 0 && !plan.tracks.is_empty() {
             return Err(RecordError::NoInput);
         }
         let (recording, set) = Recording::begin(
-            takes,
+            &plan.tracks,
+            &plan.midi_tracks,
             live.sample_rate,
-            live.input_channels.min(2),
+            live.input_channels,
             live.latency_frames,
         )?;
         let mut pending = set;
@@ -515,7 +614,36 @@ impl Engine {
                 }
             }
         }
+        // Loop, punch and count-in first, then arm and play, so the count-in sees them all.
+        let (loop_on, (loop_start, loop_end)) = match plan.loop_beats {
+            Some(range) => (true, range),
+            None => (false, (0.0, 0.0)),
+        };
+        let (punch_on, (punch_in, punch_out)) = match plan.punch_beats {
+            Some(range) => (true, range),
+            None => (false, (0.0, 0.0)),
+        };
         let started = send_message(
+            live,
+            Message::Transport(TransportCommand::SetLoop {
+                enabled: loop_on,
+                start_beats: loop_start,
+                end_beats: loop_end,
+            }),
+        ) && send_message(
+            live,
+            Message::Transport(TransportCommand::SetPunch {
+                enabled: punch_on,
+                in_beats: punch_in,
+                out_beats: punch_out,
+            }),
+        ) && send_message(
+            live,
+            Message::Transport(TransportCommand::SetMetronome {
+                enabled: false,
+                count_in_bars: plan.count_in_bars,
+            }),
+        ) && send_message(
             live,
             Message::Transport(TransportCommand::SetRecordArm(true)),
         ) && send_message(live, Message::Transport(TransportCommand::Play));
@@ -526,6 +654,7 @@ impl Engine {
                 live,
                 Message::Transport(TransportCommand::SetRecordArm(false)),
             );
+            reset_recording_transport(live);
             return Err(RecordError::Busy);
         }
         Ok(recording)
@@ -533,9 +662,10 @@ impl Engine {
 
     /// Stops the transport, ends `recording` and finishes its take files. The audio thread
     /// confirms it will push no more frames before the files are finished, so each take holds
-    /// every frame that was captured ([`RecordShared::captured`]). Waits up to
+    /// every frame that was captured in its pass ([`RecordShared::pass_captured`]). Waits up to
     /// [`STOP_WAIT`] for that confirmation (an audio stream that was closed meanwhile counts as
-    /// confirmed); [`Stopped::complete`] is false when it did not arrive.
+    /// confirmed); [`Stopped::complete`] is false when it did not arrive. The loop, punch and
+    /// count-in the recording set are cleared.
     pub fn stop_recording(&self, recording: Recording) -> Result<Stopped, RecordError> {
         {
             let mut guard = lock(&self.live);
@@ -546,6 +676,7 @@ impl Engine {
                     Message::Transport(TransportCommand::SetRecordArm(false)),
                 );
                 send_message(live, Message::EndRecording);
+                reset_recording_transport(live);
             }
         }
         let deadline = Instant::now() + STOP_WAIT;
@@ -563,11 +694,14 @@ impl Engine {
             live.control.collect_retired();
         }
         let complete = complete && recording.shared.skipped() == 0;
-        let (takes, failures) = recording.finish();
+        let dropped_passes = recording.shared.dropped_passes();
+        let (takes, failures, midi) = recording.finish();
         Ok(Stopped {
             takes,
             complete,
             failures,
+            dropped_passes,
+            midi,
         })
     }
 
@@ -589,6 +723,33 @@ impl Engine {
     pub fn cpu_load(&self) -> f32 {
         f32::from_bits(self.shared.cpu.load(Ordering::Relaxed))
     }
+}
+
+/// Clears the loop, punch range and count-in a recording set on the transport.
+fn reset_recording_transport(live: &mut Live) {
+    send_message(
+        live,
+        Message::Transport(TransportCommand::SetLoop {
+            enabled: false,
+            start_beats: 0.0,
+            end_beats: 0.0,
+        }),
+    );
+    send_message(
+        live,
+        Message::Transport(TransportCommand::SetPunch {
+            enabled: false,
+            in_beats: 0.0,
+            out_beats: 0.0,
+        }),
+    );
+    send_message(
+        live,
+        Message::Transport(TransportCommand::SetMetronome {
+            enabled: false,
+            count_in_bars: 0,
+        }),
+    );
 }
 
 /// Sends one control message to the audio thread, retrying briefly while its ring is full.
@@ -620,7 +781,8 @@ fn install_project(
     if let Some(pending) = live.pending_timeline.take() {
         live.pending_timeline = send_timeline(&mut live.control, pending);
     }
-    let compiled = compile_project_metered(&project, ctx, live.sample_rate, MAX_BLOCK, Some(bank))
+    let ctx = ctx.for_live(live.input_channels);
+    let compiled = compile_project_metered(&project, &ctx, live.sample_rate, MAX_BLOCK, Some(bank))
         .map_err(ProjectError::Compile)?;
     let Compiled {
         mut plan,
@@ -675,12 +837,14 @@ fn first_plan(
     link: &mut ControlLink,
     wanted: Option<&Wanted>,
     sample_rate: u32,
+    input_channels: u16,
     bank: &Arc<TelemetryBank>,
 ) -> Result<(Option<NodeId>, NodeMap, NodeId), String> {
     match wanted {
         Some(Wanted { project, ctx }) => {
+            let ctx = ctx.for_live(input_channels);
             let compiled =
-                compile_project_metered(project, ctx, sample_rate, MAX_BLOCK, Some(bank))
+                compile_project_metered(project, &ctx, sample_rate, MAX_BLOCK, Some(bank))
                     .map_err(|error| error.to_string())?;
             let target = compiled
                 .nodes
@@ -708,8 +872,10 @@ fn make_callback(
     bank: Arc<TelemetryBank>,
     wanted: Option<Wanted>,
     started_tx: mpsc::Sender<Started>,
+    midi_clock: MidiClock,
 ) -> AudioCallback {
     let mut builder = CoreBuilder::new()
+        .midi_clock(midi_clock)
         .workers(default_worker_count())
         .realtime_workers(info.sample_rate, info.buffer_frames.unwrap_or(0));
     if let Ok(workgroup) = AudioWorkgroup::default_output() {
@@ -721,31 +887,36 @@ fn make_callback(
     let control_surface = builder.producer_ring(MIDI_RING_CAPACITY);
     let (mut link, mut core) = builder.build();
     let telemetry = Arc::clone(link.telemetry());
-    let started = first_plan(&mut link, wanted.as_ref(), info.sample_rate, &bank).map(
-        |(tone_node, nodes, target)| {
-            (
-                Live {
-                    telemetry: Arc::clone(&telemetry),
-                    control: link,
-                    tone_node,
-                    nodes,
-                    project: wanted.as_ref().map(|w| Arc::clone(&w.project)),
-                    sample_rate: info.sample_rate,
-                    input_channels: info.input_channels,
-                    latency_frames: info.latency_frames,
-                    pending_timeline: None,
-                },
-                MidiRings {
-                    pool,
-                    control_surface,
-                    // Until the MIDI stages route to instruments, MIDI goes to a node that
-                    // ignores it (the tone, or the master fader); the ring path and counters
-                    // are exercised end to end.
-                    target,
-                },
-            )
-        },
-    );
+    let started = first_plan(
+        &mut link,
+        wanted.as_ref(),
+        info.sample_rate,
+        info.input_channels,
+        &bank,
+    )
+    .map(|(tone_node, nodes, target)| {
+        (
+            Live {
+                telemetry: Arc::clone(&telemetry),
+                control: link,
+                tone_node,
+                nodes,
+                project: wanted.as_ref().map(|w| Arc::clone(&w.project)),
+                sample_rate: info.sample_rate,
+                input_channels: info.input_channels,
+                latency_frames: info.latency_frames,
+                pending_timeline: None,
+            },
+            MidiRings {
+                pool,
+                control_surface,
+                // Until the MIDI stages route to instruments, MIDI goes to a node that
+                // ignores it (the tone, or the master fader); the ring path and counters
+                // are exercised end to end.
+                target,
+            },
+        )
+    });
     let _ = started_tx.send(started);
     let sample_rate = info.sample_rate.max(1) as f32;
     let channels = usize::from(info.output_channels).max(1);
@@ -762,6 +933,7 @@ fn make_callback(
         }
         // Relaxed atomic stores into the preallocated bank: nothing here allocates or locks.
         bank.set_position(telemetry.transport_position());
+        bank.set_transport_flags(telemetry.transport_flags());
         bank.set_cpu_load(cpu);
         bank.set_overflow(Overflow::Ring, core.overflow_total());
         bank.set_overflow(Overflow::Unrouted, telemetry.unrouted());

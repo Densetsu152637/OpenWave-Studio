@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Clip, EditCommand, Track } from "../ipc/types";
+import type { Clip, Device, EditCommand, MixerRef, Track } from "../ipc/types";
 import {
   addTrack,
   clipNameFromPath,
@@ -8,9 +8,11 @@ import {
   inTransaction,
   moveClip,
   newAudioTrack,
+  removeTrack,
   renameTrack,
   setTrackStrip,
   validName,
+  unkeyCommands,
   type ArrangeApi,
 } from "./edits";
 import { TempoMap } from "./time";
@@ -38,7 +40,7 @@ function recorder(failOn?: string) {
     },
     mediaImport: async (path) => {
       await step(`import:${path}`);
-      return { media: 7, frames: 96_000, sampleRate: 48_000, channels: 2 };
+      return { media: 7, frames: 96_000, sampleRate: 48_000, channels: 2, tempo: null, key: null };
     },
   };
   return { api, calls, edits };
@@ -52,6 +54,7 @@ const clip: Clip = {
   length: 8,
   muted: false,
   content: { type: "audio", media: 7, source_offset: 480, gain_db: -3, fade_in: 0, fade_out: 0 },
+  take: null,
 };
 
 const tempo = new TempoMap([{ beat: 0, bpm: 120, ramp: false }]);
@@ -112,6 +115,7 @@ describe("import", () => {
             fade_in: 0,
             fade_out: 0,
           },
+          take: null,
         },
       },
     ]);
@@ -214,5 +218,49 @@ describe("transaction helper", () => {
     const { api, calls } = recorder();
     expect(await inTransaction(api, "x", async () => 42)).toBe(42);
     expect(calls).toEqual(["begin:x", "end"]);
+  });
+});
+
+describe("track deletion", () => {
+  const keyed = (id: number, sidechain: MixerRef | null): Device => ({
+    id,
+    kind: "builtin.compressor",
+    name: "Compressor",
+    enabled: true,
+    params: {},
+    state: [],
+    sidechain,
+  });
+
+  it("deletes a track nothing is keyed from with one edit", async () => {
+    const { api, calls, edits } = recorder();
+    await removeTrack(api, { devices: new Map([[50, keyed(50, { track: 9 })]]) }, 3);
+    expect(calls).toEqual(["remove_track"]);
+    expect(edits).toEqual([{ command: "remove_track", id: 3 }]);
+  });
+
+  it("disconnects the keys taken from the track first, in the same undo step", async () => {
+    const devices = new Map([
+      [50, keyed(50, { track: 3 })],
+      [51, keyed(51, { bus: 3 })],
+      [52, keyed(52, null)],
+      [53, keyed(53, { track: 3 })],
+    ]);
+    const { api, calls, edits } = recorder();
+    await removeTrack(api, { devices }, 3);
+    expect(calls).toEqual([
+      "begin:Delete track",
+      "set_device_sidechain",
+      "set_device_sidechain",
+      "remove_track",
+      "end",
+    ]);
+    expect(edits).toEqual([
+      { command: "set_device_sidechain", device: 50, source: null },
+      { command: "set_device_sidechain", device: 53, source: null },
+      { command: "remove_track", id: 3 },
+    ]);
+    expect(unkeyCommands(devices, "master")).toEqual([]);
+    expect(unkeyCommands(undefined, { track: 3 })).toEqual([]);
   });
 });

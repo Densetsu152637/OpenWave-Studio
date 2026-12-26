@@ -2,19 +2,37 @@
   import { onMount } from "svelte";
   import MenuBar from "./lib/components/MenuBar.svelte";
   import Arrangement from "./lib/components/Arrangement.svelte";
+  import MixerView from "./lib/mixer/MixerView.svelte";
   import Transport from "./lib/components/Transport.svelte";
   import StatusBar from "./lib/components/StatusBar.svelte";
   import SettingsDialog from "./routes/settings/SettingsDialog.svelte";
   import { nativeDialogs } from "./lib/arrange/dialogs";
   import { fileActions } from "./lib/arrange/files";
-  import { positionLabel, transportLocate, transportPlay, transportStop } from "./lib/arrange/playback";
+  import {
+    mergeTransport,
+    positionLabel,
+    transportLocate,
+    transportPlay,
+    transportStop,
+  } from "./lib/arrange/playback";
+  import { commandsApi } from "./lib/arrange/edits";
   import { armedSet, canRecord, recordApi, startRecording } from "./lib/arrange/record";
+  import {
+    commitRange,
+    defaultLoop,
+    setSettings,
+    stopNotice,
+    withCountIn,
+    withPunchEnabled,
+  } from "./lib/record";
+  import type { BeatRange } from "./lib/ipc/types";
   import { SignatureMap, TempoMap } from "./lib/arrange/time";
   import {
     engineStatus,
     exportMix,
     exportWav,
     offlineStatus,
+    audioDevices,
     prefsGet,
     projectNew,
     projectOpen,
@@ -25,14 +43,22 @@
     type EngineStatus,
   } from "./lib/ipc";
   import { applyTheme } from "./lib/prefs";
+  import { inputChannelCount } from "./lib/record";
   import { modelMirror, telemetryStore, type MirrorState } from "./lib/stores";
 
   const POLL_MS = 500;
+  /** When the UI last started or stopped the transport itself; older status replies are stale. */
+  let actionAt = Number.NEGATIVE_INFINITY;
+  const acted = () => (actionAt = performance.now());
 
   let status = $state<EngineStatus>(offlineStatus);
   let settingsOpen = $state(false);
+  /** The Settings section to open at; the version button opens it at About › Updates. */
+  let settingsTab = $state<"audio" | "about">("audio");
   let mirror = $state.raw<MirrorState>(modelMirror.state);
   let notice = $state<string | null>(null);
+  /** The main area: the arrangement or the mixer. */
+  let view = $state<"arrange" | "mixer">("arrange");
   let playing = $state(false);
   /** A recording is running: Stop ends it and the takes arrive as clips. */
   let recording = $state(false);
@@ -51,6 +77,7 @@
   // A new or opened project replaces the one that was playing: stop, so Play is usable again.
   const stopAfter = (op: () => Promise<unknown>) => async () => {
     const result = await op();
+    acted();
     playing = false;
     recording = false;
     await transportStop().catch(() => {});
@@ -77,6 +104,7 @@
   async function play() {
     try {
       await transportPlay();
+      acted();
       playing = true;
     } catch (error) {
       playing = false;
@@ -87,6 +115,7 @@
   async function record() {
     try {
       await startRecording(recordApi, armedSet(mirror.history));
+      acted();
       recording = true;
       playing = true;
     } catch (error) {
@@ -95,14 +124,64 @@
     }
   }
 
+  /** The loop range as it was before looping was turned off, so turning it on restores it. */
+  /** Channels of the input device, for the tracks' input selectors; null without one. */
+  let inputChannels = $state<number | null>(null);
+
+  async function refreshInputChannels() {
+    try {
+      const [snapshot, devices] = await Promise.all([prefsGet(), audioDevices()]);
+      inputChannels = inputChannelCount(devices, snapshot.prefs.audio);
+    } catch {
+      inputChannels = null;
+    }
+  }
+
+  let lastLoop: BeatRange | null = null;
+  const settings = $derived(mirror.project?.settings);
+
+  /** Runs a settings change as one undo step, reporting a failure. */
+  async function editSettings(change: () => Promise<unknown>) {
+    try {
+      await change();
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  const setCountIn = (bars: number) =>
+    settings &&
+    editSettings(() => setSettings(commandsApi, "Set count-in", withCountIn(settings, bars)));
+
+  const togglePunch = () =>
+    settings &&
+    editSettings(() =>
+      setSettings(
+        commandsApi,
+        settings.punch_enabled ? "Punch off" : "Punch on",
+        withPunchEnabled(settings, !settings.punch_enabled),
+      ),
+    );
+
+  function toggleLoop() {
+    if (!settings) return;
+    const current = settings;
+    if (current.loop_range) lastLoop = current.loop_range;
+    const next = current.loop_range ? null : (lastLoop ?? defaultLoop(playheadBeat, signatures));
+    void editSettings(() => commitRange(commandsApi, current, "loop", next));
+  }
+
   async function stop() {
+    const wasRecording = recording;
     try {
       // While recording this also finishes the takes and adds them to the project.
       await transportStop();
     } catch (error) {
-      fail(error);
+      // After a recording this lists what went wrong; the takes that could be added were.
+      notice = stopNotice(error, wasRecording);
     } finally {
       // Whatever the engine is doing, Play must stay usable.
+      acted();
       playing = false;
       recording = false;
     }
@@ -123,7 +202,10 @@
     const typing = target?.closest("input, textarea, select, [contenteditable]");
     const command = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
-    if (command && !typing && (key === "z" || key === "y")) {
+    if (event.key === "F3" && !command) {
+      event.preventDefault();
+      view = view === "mixer" || !mirror.project ? "arrange" : "mixer";
+    } else if (command && !typing && (key === "z" || key === "y")) {
       event.preventDefault();
       const redoing = key === "y" || event.shiftKey;
       void (redoing ? redo() : undo()).catch(fail);
@@ -135,9 +217,17 @@
 
   async function refresh() {
     try {
-      status = await engineStatus();
+      const issuedAt = performance.now();
+      const reply = await engineStatus();
+      status = reply;
+      // The engine's own state wins: it stops by itself, and agents play and stop it too.
+      const next = mergeTransport({ playing, recording }, reply, issuedAt, actionAt);
+      playing = next.playing;
+      recording = next.recording;
     } catch (error) {
       status = { ...offlineStatus, error: String(error) };
+      playing = false;
+      recording = false;
     }
   }
 
@@ -151,6 +241,7 @@
 
   onMount(() => {
     void refresh();
+    void refreshInputChannels();
     // The project mirror: patches (including engine swap failures) arrive on its channel.
     const stopMirror = modelMirror.subscribe((state) => (mirror = state));
     void modelMirror.attach();
@@ -174,11 +265,20 @@
 
 <div class="shell">
   <MenuBar
-    onSettings={() => (settingsOpen = true)}
+    onSettings={() => {
+      settingsTab = "audio";
+      settingsOpen = true;
+    }}
+    onUpdates={() => {
+      settingsTab = "about";
+      settingsOpen = true;
+    }}
     file={files}
     title={mirror.history?.dirty ? `${projectName} *` : projectName}
     hasProject={mirror.project !== null}
     onError={fail}
+    {view}
+    onView={(next) => (view = next)}
   />
   <Transport
     {status}
@@ -190,8 +290,19 @@
     onPlay={play}
     onRecord={record}
     onStop={stop}
+    countIn={settings?.count_in_bars ?? 0}
+    punchOn={settings?.punch_enabled ?? false}
+    punchSet={settings?.punch_range != null}
+    loopOn={settings?.loop_range != null}
+    onCountIn={setCountIn}
+    onPunch={togglePunch}
+    onLoop={toggleLoop}
   />
-  <Arrangement {mirror} {playheadBeat} {recording} onLocate={locate} onError={fail} />
+  {#if view === "mixer" && mirror.project}
+    <MixerView project={mirror.project} onError={fail} />
+  {:else}
+    <Arrangement {mirror} {playheadBeat} {recording} {inputChannels} onLocate={locate} onError={fail} />
+  {/if}
   <StatusBar {status} engineError={mirror.history?.engineError ?? null} />
 </div>
 
@@ -203,7 +314,10 @@
 {/if}
 
 {#if settingsOpen}
-  <SettingsDialog {status} onStatus={(next) => (status = next)} onClose={() => (settingsOpen = false)} />
+  <SettingsDialog initialTab={settingsTab} {status} onStatus={(next) => (status = next)} onClose={() => {
+      settingsOpen = false;
+      void refreshInputChannels();
+    }} />
 {/if}
 
 <style>

@@ -39,6 +39,7 @@
 pub mod analysis;
 pub mod devices;
 pub mod dto;
+pub mod library;
 pub mod mirror;
 pub mod peaks;
 pub mod session;
@@ -53,14 +54,19 @@ pub use devices::{
     PluginScanSummary, device_descriptors,
 };
 pub use dto::{
-    CommandReply, HistoryState, MAX_ALLOC_IDS, MediaImportReply, ModelPatch, PatchOp, Snapshot,
-    UiCommand,
+    CommandReply, HistoryState, MAX_ALLOC_IDS, MediaImportReply, MidiEditReply, MidiExportReply,
+    MidiImportReply, ModelPatch, PatchOp, Snapshot, UiCommand,
+};
+pub use library::{
+    LibraryEntryInfo, LibraryKey, LibraryPreviewReply, LibraryQuery, LibraryScanAction,
+    LibraryScanStatus, LibrarySearchReply,
 };
 pub use mirror::{Gap, Mirror, diff};
 pub use session::{Outcome, Session};
 pub use telemetry::{
     FRAME_VERSION, Frame, FramePacker, HEADER_WORDS, MASTER_SLOT, METER_SLOTS, Overflow,
-    STRIP_WORDS, StripMeter, Subscriptions, TelemetryBank, meter_slot,
+    STRIP_WORDS, StripMeter, Subscriptions, TRANSPORT_COUNTING_IN, TRANSPORT_PLAYING,
+    TRANSPORT_RECORDING, TelemetryBank, meter_slot,
 };
 
 /// The model types the DTOs carry, re-exported so the app crate needs only `ow-ipc` for them.

@@ -103,6 +103,8 @@ fn media_item(ed: &mut Editor, seed: u16) -> MediaItem {
         sample_rate: 48_000,
         channels: 1 + (seed % 2),
         frames: u64::from(seed) * 100,
+        tempo: None,
+        key: None,
     }
 }
 
@@ -117,6 +119,7 @@ fn clip_for(ed: &mut Editor, track: &Track, op: Op) -> Option<Clip> {
                 gain_db: -f64::from(op.c % 12),
                 fade_in: 0.0,
                 fade_out: f64::from(op.c % 4) * 0.25,
+                warp: None,
             }
         }
         TrackKind::Midi => {
@@ -146,6 +149,7 @@ fn clip_for(ed: &mut Editor, track: &Track, op: Op) -> Option<Clip> {
         length: len_beats(op.c),
         muted: op.a % 9 == 0,
         content,
+        take: None,
     })
 }
 
@@ -182,6 +186,8 @@ pub fn make_command(ed: &mut Editor, op: Op) -> Option<EditCommand> {
                     inserts: vec![],
                 },
                 instrument: None,
+                input: None,
+                monitor: Default::default(),
             };
             if let Some(bus) = pick(&buses, op.c) {
                 track.strip.settings.output = Output::Bus(bus);
@@ -486,6 +492,9 @@ pub fn make_command(ed: &mut Editor, op: Op) -> Option<EditCommand> {
                     None
                 },
                 count_in_bars: (op.c % 5) as u8,
+                punch_enabled: false,
+                punch_range: None,
+                pan_law: PanLaw::ALL[(op.c % 4) as usize],
             },
         },
         35 => {
@@ -500,6 +509,8 @@ pub fn make_command(ed: &mut Editor, op: Op) -> Option<EditCommand> {
                 kind: TrackKind::Midi,
                 strip: Strip::default(),
                 instrument: Some(dev.id),
+                input: None,
+                monitor: Default::default(),
             };
             track.strip.sends = pick(&buses, op.c)
                 .map(|target| {
@@ -526,6 +537,7 @@ pub fn make_command(ed: &mut Editor, op: Op) -> Option<EditCommand> {
                             notes: vec![note(op.c)],
                             controllers: vec![],
                         },
+                        take: None,
                     }],
                     lanes: vec![AutomationLane {
                         id: lane_id,
@@ -572,6 +584,7 @@ pub fn make_command(ed: &mut Editor, op: Op) -> Option<EditCommand> {
                     notes: vec![],
                     controllers: vec![],
                 },
+                take: None,
             }),
         },
         38 => EditCommand::SetStripSettings {
@@ -585,6 +598,61 @@ pub fn make_command(ed: &mut Editor, op: Op) -> Option<EditCommand> {
             id: TrackId(u64::from(op.a) + 1_000_000),
         },
     })
+}
+
+/// The reference project with the version 3 fields set: a detected tempo and key on the media
+/// item and a warp with markers and a transposition on the audio clip (the v3 golden file).
+pub fn reference_project_v3() -> Project {
+    let mut project = reference_project();
+    for item in project.media_pool.values_mut() {
+        item.tempo = Some(98.5);
+        item.key = Some(KeyInfo {
+            tonic: 9,
+            minor: true,
+            confidence: 0.75,
+        });
+    }
+    for clip in project.clips.values_mut() {
+        if let ClipContent::Audio { warp, .. } = &mut clip.content {
+            *warp = Some(Warp {
+                mode: WarpMode::FollowTempo,
+                source_bpm: 98.5,
+                markers: vec![
+                    WarpMarker {
+                        source_frame: 48_000,
+                        beat: 2.0,
+                    },
+                    WarpMarker {
+                        source_frame: 192_000,
+                        beat: 7.5,
+                    },
+                ],
+                transpose_semitones: -2.0,
+            });
+        }
+    }
+    project
+}
+
+/// The version-4 reference: the v3 one with a non-default pan law and the drum bus compressor
+/// keyed from the vocal track.
+pub fn reference_project_v4() -> Project {
+    let mut project = reference_project_v3();
+    project.settings.pan_law = PanLaw::Compromise4_5Db;
+    let vocals = project
+        .tracks
+        .iter()
+        .find(|t| t.name == "Vocals")
+        .unwrap()
+        .id;
+    let compressor = project
+        .buses
+        .iter()
+        .find(|b| b.name == "Drums")
+        .map(|b| b.strip.inserts[0])
+        .unwrap();
+    project.devices.get_mut(&compressor).unwrap().sidechain = Some(MixerRef::Track(vocals));
+    project
 }
 
 /// A project that uses every entity kind, with fixed ids (the committed golden file).
@@ -623,6 +691,9 @@ pub fn reference_project() -> Project {
                     end: 12.0,
                 }),
                 count_in_bars: 1,
+                punch_enabled: false,
+                punch_range: None,
+                pan_law: PanLaw::default(),
             },
         },
     );
@@ -651,7 +722,7 @@ pub fn reference_project() -> Project {
                     enabled: true,
                     params: BTreeMap::from([(0, -18.0), (1, 4.0)]),
                     state: vec![],
-                    sidechain: Some(MixerRef::Master),
+                    sidechain: None,
                 }],
                 lanes: vec![],
             }),
@@ -669,6 +740,8 @@ pub fn reference_project() -> Project {
                 sample_rate: 48_000,
                 channels: 2,
                 frames: 480_000,
+                tempo: None,
+                key: None,
             },
         },
     );
@@ -696,6 +769,8 @@ pub fn reference_project() -> Project {
                     inserts: vec![],
                 },
                 instrument: None,
+                input: None,
+                monitor: Default::default(),
             })),
         },
     );
@@ -716,7 +791,9 @@ pub fn reference_project() -> Project {
                     gain_db: -1.5,
                     fade_in: 0.25,
                     fade_out: 0.5,
+                    warp: None,
                 },
+                take: None,
             }),
         },
     );
@@ -742,6 +819,8 @@ pub fn reference_project() -> Project {
                         inserts: vec![],
                     },
                     instrument: Some(synth),
+                    input: None,
+                    monitor: Default::default(),
                 },
                 clips: vec![],
                 devices: vec![Device {
@@ -817,6 +896,7 @@ pub fn reference_project() -> Project {
                 length: 16.0,
                 muted: false,
                 content: ClipContent::Pattern { pattern },
+                take: None,
             }),
         },
     );
@@ -844,6 +924,7 @@ pub fn reference_project() -> Project {
                         value: 64,
                     }],
                 },
+                take: None,
             }),
         },
     );

@@ -1,19 +1,29 @@
 <script lang="ts">
   import type { FileActions } from "../arrange/files";
+  import UpdateControl from "./UpdateControl.svelte";
 
   let {
     onSettings,
+    onUpdates,
     file,
     title,
     hasProject,
     onError,
+    view = "arrange",
+    onView,
   }: {
     onSettings: () => void;
+    /** Opens Settings at the Updates section. */
+    onUpdates: () => void;
     file: FileActions;
     /** The project's name, with a mark when it has unsaved changes. */
     title: string;
     hasProject: boolean;
     onError: (message: string) => void;
+    /** The main view shown: the arrangement or the mixer. */
+    view?: "arrange" | "mixer";
+    /** Switches the main view (F3 toggles too). */
+    onView?: (view: "arrange" | "mixer") => void;
   } = $props();
 
   const menus = ["Edit", "View", "Track", "Help"];
@@ -75,8 +85,32 @@
   {#each menus as menu (menu)}
     <button type="button" class="menu">{menu}</button>
   {/each}
+  {#if onView}
+    <div class="views" role="group" aria-label="Main view">
+      <button
+        type="button"
+        class="menu"
+        class:on={view === "arrange"}
+        aria-pressed={view === "arrange"}
+        title="Arrangement (F3 toggles)"
+        onclick={() => onView("arrange")}>Arrange</button
+      >
+      <button
+        type="button"
+        class="menu"
+        class:on={view === "mixer"}
+        aria-pressed={view === "mixer"}
+        title="Mixer (F3 toggles)"
+        disabled={!hasProject}
+        onclick={() => onView("mixer")}>Mixer</button
+      >
+    </div>
+  {/if}
   <span class="title" title="Project">{title}</span>
-  <button type="button" class="menu settings" onclick={onSettings}>Settings</button>
+  <span class="end">
+    <UpdateControl onOpen={onUpdates} />
+    <button type="button" class="menu" onclick={onSettings}>Settings</button>
+  </span>
 </nav>
 
 <style>
@@ -99,8 +133,11 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .settings {
+  .end {
     margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
   }
   .menu {
     background: transparent;
@@ -109,6 +146,16 @@
   }
   .file-menu {
     position: relative;
+  }
+  .views {
+    display: flex;
+    margin-left: 12px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+  }
+  .views .on {
+    background: var(--accent);
+    color: var(--bg);
   }
   .dropdown {
     position: absolute;

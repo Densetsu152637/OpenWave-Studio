@@ -131,6 +131,8 @@ fn add_clip(state: &IpcState, target: &dyn PlanTarget, media: u64) {
                 kind: TrackKind::Audio,
                 strip: Strip::default(),
                 instrument: None,
+                input: None,
+                monitor: Default::default(),
             })),
         },
     );
@@ -151,7 +153,9 @@ fn add_clip(state: &IpcState, target: &dyn PlanTarget, media: u64) {
                     gain_db: 0.0,
                     fade_in: 0.0,
                     fade_out: 0.0,
+                    warp: None,
                 },
+                take: None,
             }),
         },
     );

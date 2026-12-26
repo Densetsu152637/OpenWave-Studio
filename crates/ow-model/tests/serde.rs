@@ -5,7 +5,7 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::{make_command, ops, reference_project};
+use common::{make_command, ops, reference_project, reference_project_v3, reference_project_v4};
 use ow_model::migrate::{Migration, migrate_chain};
 use ow_model::*;
 use proptest::prelude::*;
@@ -27,22 +27,230 @@ fn golden_v1() -> Vec<u8> {
     normalised.into_bytes()
 }
 
-/// `OW_UPDATE_GOLDEN=1 cargo test -p ow-model serde_golden_v1` rewrites the fixture. Never do
-/// that for a version that has shipped: the file is what old projects look like.
+/// The committed file of `version` with line endings normalised.
+fn golden(version: u32) -> Vec<u8> {
+    let text = std::fs::read_to_string(golden_path(version)).expect("golden file");
+    let mut normalised = text.lines().collect::<Vec<_>>().join("\n");
+    normalised.push('\n');
+    normalised.into_bytes()
+}
+
+/// The v1 file is what projects looked like before stage 14: it loads through the v1 to v2
+/// migration and equals the reference project. Never rewrite it.
 #[test]
-fn serde_golden_v1_loads() {
-    if std::env::var_os("OW_UPDATE_GOLDEN").is_some() {
-        let path = golden_path(1);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, to_json(&reference_project()).unwrap()).unwrap();
-    }
+fn serde_golden_v1_loads_through_migration() {
     let loaded = from_json(&golden_v1()).expect("the committed v1 file loads");
     assert_eq!(loaded, reference_project());
     assert_eq!(loaded.tracks.len(), 2);
     assert_eq!(loaded.devices.len(), 2);
     assert_eq!(loaded.clips.len(), 3);
-    // Reading the golden file and writing it again is stable.
-    assert_eq!(to_json(&loaded).unwrap(), golden_v1());
+}
+
+/// The v2 file is what projects looked like before stage 22: it loads through the v2 to v3
+/// migration (which adds nothing) and equals the reference project. Never rewrite it.
+#[test]
+fn serde_golden_v2_loads_through_migration() {
+    let bytes = golden(2);
+    let loaded = from_json(&bytes).expect("the committed v2 file loads");
+    assert_eq!(loaded, reference_project());
+    assert!(
+        loaded
+            .media_pool
+            .values()
+            .all(|m| m.tempo.is_none() && m.key.is_none())
+    );
+    assert!(
+        loaded
+            .clips
+            .values()
+            .all(|c| !matches!(&c.content, ClipContent::Audio { warp: Some(_), .. }))
+    );
+    // Saving it writes the current version, and loads back equal.
+    let saved = to_json(&loaded).unwrap();
+    assert_eq!(from_json(&saved).unwrap(), loaded);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&saved).unwrap()["format_version"],
+        json!(FORMAT_VERSION)
+    );
+}
+
+/// The v3 file is what projects looked like before stage 19: it loads through the v3 to v4
+/// migration, which writes in the -3 dB constant-power pan law every earlier version used, and
+/// equals the v3 reference. Never rewrite it.
+#[test]
+fn serde_golden_v3_loads_through_migration() {
+    let bytes = golden(3);
+    let doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(
+        doc["settings"].get("pan_law").is_none(),
+        "v3 has no pan law"
+    );
+    let loaded = from_json(&bytes).expect("the committed v3 file loads");
+    assert_eq!(loaded, reference_project_v3());
+    assert_eq!(loaded.settings.pan_law, PanLaw::ConstantPower3Db);
+    // The step itself writes the law, and clears the drum bus compressor's key from the master
+    // (which the bus feeds: a loop once sidechains are connected).
+    let mut migrated = doc.clone();
+    let keyed = |doc: &Value| {
+        doc["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["sidechain"] == json!("master"))
+            .count()
+    };
+    assert_eq!(keyed(&migrated), 1);
+    migrate_chain(&mut migrated, 3, 4, 1, migrate::CHAIN).unwrap();
+    assert_eq!(migrated["settings"]["pan_law"], json!("constant_power_3db"));
+    assert_eq!(migrated["format_version"], json!(4));
+    assert_eq!(keyed(&migrated), 0);
+    // A valid v3 key (the drum bus compressor keyed from the vocal track, no loop) is cleared
+    // too: it was never connected before version 4, so clearing it keeps the sound.
+    let mut valid = doc.clone();
+    let vocals = valid["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == json!("Vocals"))
+        .unwrap()["id"]
+        .clone();
+    for device in valid["devices"].as_array_mut().unwrap() {
+        if device["sidechain"] == json!("master") {
+            device["sidechain"] = json!({ "track": vocals });
+        }
+    }
+    let loaded_valid = from_json(valid.to_string().as_bytes()).expect("loads");
+    assert!(loaded_valid.devices.values().all(|d| d.sidechain.is_none()));
+    assert_eq!(loaded_valid, reference_project_v3());
+    // Saving it writes the current version, and loads back equal.
+    let saved = to_json(&loaded).unwrap();
+    assert_eq!(from_json(&saved).unwrap(), loaded);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&saved).unwrap()["format_version"],
+        json!(FORMAT_VERSION)
+    );
+}
+
+/// `OW_UPDATE_GOLDEN=1 cargo test -p ow-model serde_golden_v4` rewrites the fixture. Never do
+/// that for a version that has shipped: the file is what old projects look like.
+#[test]
+fn serde_golden_v4_loads_and_rewrites_identically() {
+    if std::env::var_os("OW_UPDATE_GOLDEN").is_some() {
+        let path = golden_path(4);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, to_json(&reference_project_v4()).unwrap()).unwrap();
+    }
+    let bytes = golden(4);
+    let loaded = from_json(&bytes).expect("the committed v4 file loads");
+    assert_eq!(loaded, reference_project_v4());
+    assert_eq!(loaded.settings.pan_law, PanLaw::Compromise4_5Db);
+    assert_eq!(to_json(&loaded).unwrap(), bytes);
+    // A file the next version wrote is refused, not read with fields dropped.
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    doc["format_version"] = json!(5);
+    assert!(matches!(
+        from_json(doc.to_string().as_bytes()),
+        Err(FormatError::TooNew {
+            found: 5,
+            supported: 4
+        })
+    ));
+    // An unknown pan law is refused.
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    doc["settings"]["pan_law"] = json!("minus_twelve");
+    assert!(from_json(doc.to_string().as_bytes()).is_err());
+}
+
+/// Warp settings and detected analysis are validated like every other field.
+#[test]
+fn serde_rejects_invalid_warp_and_analysis() {
+    let mut project = reference_project_v3();
+    let media = *project.media_pool.keys().next().unwrap();
+    let clip = *project.clips.keys().next().unwrap();
+    let set_warp = |project: &mut Project, change: &dyn Fn(&mut Warp)| {
+        if let ClipContent::Audio { warp: Some(w), .. } =
+            &mut project.clips.get_mut(&clip).unwrap().content
+        {
+            change(w);
+        }
+    };
+    assert!(project.validate().is_ok());
+    for change in [
+        (&|w: &mut Warp| w.source_bpm = 0.0) as &dyn Fn(&mut Warp),
+        &|w| w.source_bpm = f64::NAN,
+        &|w| w.transpose_semitones = 99.0,
+        &|w| w.markers[1].beat = 1.0,
+        &|w| w.markers[1].source_frame = 10,
+        &|w| w.markers = vec![w.markers[0]; 300],
+        &|w| w.markers[1].source_frame = u64::MAX,
+        &|w| w.markers[1].source_frame = (1 << 40) + 1,
+    ] {
+        let mut broken = project.clone();
+        set_warp(&mut broken, change);
+        assert!(broken.validate().is_err());
+    }
+    let mut broken = project.clone();
+    broken.media_pool.get_mut(&media).unwrap().tempo = Some(5000.0);
+    assert!(broken.validate().is_err());
+    let mut broken = project.clone();
+    broken.media_pool.get_mut(&media).unwrap().key = Some(KeyInfo {
+        tonic: 12,
+        minor: false,
+        confidence: 0.5,
+    });
+    assert!(broken.validate().is_err());
+    set_warp(&mut project, &|w| w.mode = WarpMode::Off);
+    assert!(project.validate().is_ok());
+}
+
+/// A file written before stage 14 has none of its fields; it loads with the defaults and the
+/// new fields survive a save and load.
+#[test]
+fn serde_files_without_recording_fields_load_with_defaults() {
+    let golden: Value = serde_json::from_slice(&golden_v1()).unwrap();
+    let text = golden.to_string();
+    for key in [
+        "\"input\"",
+        "\"monitor\"",
+        "\"take\"",
+        "\"punch_range\"",
+        "\"punch_enabled\"",
+    ] {
+        assert!(!text.contains(key), "the golden file predates {key}");
+    }
+    let mut project = from_json(&golden_v1()).unwrap();
+    assert!(project.tracks.iter().all(|t| t.input.is_none()));
+    assert!(project.tracks.iter().all(|t| t.monitor == MonitorMode::Off));
+    assert!(project.clips.values().all(|c| c.take.is_none()));
+    assert_eq!(project.settings.punch_range, None);
+    assert!(!project.settings.punch_enabled);
+
+    let audio = project
+        .tracks
+        .iter_mut()
+        .find(|t| t.kind == TrackKind::Audio)
+        .unwrap();
+    audio.input = Some(TrackInput {
+        channels: InputChannels::Stereo(2),
+    });
+    audio.monitor = MonitorMode::Auto;
+    project.settings.punch_range = Some(BeatRange {
+        start: 4.0,
+        end: 8.0,
+    });
+    project.settings.punch_enabled = true;
+    let take = project
+        .clips
+        .values_mut()
+        .find(|c| matches!(c.content, ClipContent::Audio { .. }))
+        .unwrap();
+    take.take = Some(TakeInfo {
+        group: 9,
+        index: 1,
+        active: true,
+    });
+    let loaded = from_json(&to_json(&project).unwrap()).unwrap();
+    assert_eq!(loaded, project);
 }
 
 #[test]
@@ -469,4 +677,160 @@ fn serde_current_version_has_a_golden_file() {
         );
         from_json(&std::fs::read(golden_path(version)).unwrap()).unwrap();
     }
+}
+
+/// An arrangement edited the way stage 13 edits it (trims, a split, fades, clip gain and mute,
+/// a split MIDI clip) saves and reloads identically.
+#[test]
+fn serde_edited_arrangement_round_trips() {
+    let mut ed = Editor::new(Project::new("Edited"));
+    let media: MediaId = ed.alloc_id().unwrap();
+    ed.apply(EditCommand::AddMedia {
+        item: MediaItem {
+            id: media,
+            name: "Loop".into(),
+            path: "audio/loop.wav".into(),
+            hash: "abc123".into(),
+            sample_rate: 44_100,
+            channels: 2,
+            frames: 441_000,
+            tempo: None,
+            key: None,
+        },
+    })
+    .unwrap();
+    let track = |ed: &mut Editor, kind: TrackKind| -> TrackId {
+        let id: TrackId = ed.alloc_id().unwrap();
+        ed.apply(EditCommand::InsertTrack {
+            index: ed.project().tracks.len(),
+            bundle: Box::new(Owned::new(Track {
+                id,
+                name: "t".into(),
+                color: 0x4aa3ff,
+                kind,
+                strip: Strip::default(),
+                instrument: None,
+                input: None,
+                monitor: Default::default(),
+            })),
+        })
+        .unwrap();
+        id
+    };
+    let audio_track = track(&mut ed, TrackKind::Audio);
+    let midi_track = track(&mut ed, TrackKind::Midi);
+    let audio = |id: ClipId, start: f64, length: f64, offset: u64| Clip {
+        id,
+        track: audio_track,
+        name: "loop".into(),
+        start,
+        length,
+        muted: false,
+        content: ClipContent::Audio {
+            media,
+            source_offset: offset,
+            gain_db: 0.0,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            warp: None,
+        },
+        take: None,
+    };
+    let whole: ClipId = ed.alloc_id().unwrap();
+    ed.apply(EditCommand::AddClip {
+        clip: Box::new(audio(whole, 4.0, 16.0, 0)),
+    })
+    .unwrap();
+    // Left trim by 2 beats (1 s at 120 BPM = 44100 frames), right trim by 2 beats, fades,
+    // gain and mute, as ReplaceClip commands.
+    let mut trimmed = audio(whole, 6.0, 12.0, 44_100);
+    if let ClipContent::Audio {
+        gain_db,
+        fade_in,
+        fade_out,
+        ..
+    } = &mut trimmed.content
+    {
+        *gain_db = -6.5;
+        *fade_in = 1.25;
+        *fade_out = 0.5;
+    }
+    ed.apply(EditCommand::ReplaceClip {
+        clip: Box::new(trimmed.clone()),
+    })
+    .unwrap();
+    // Split at beat 12: the left part keeps the id, the right part gets a fresh one.
+    let right: ClipId = ed.alloc_id().unwrap();
+    let mut left = trimmed.clone();
+    left.length = 6.0;
+    if let ClipContent::Audio { fade_out, .. } = &mut left.content {
+        *fade_out = 0.0;
+    }
+    let mut second = audio(right, 12.0, 6.0, 44_100 + 6 * 22_050);
+    second.muted = true;
+    if let ClipContent::Audio {
+        gain_db, fade_out, ..
+    } = &mut second.content
+    {
+        *gain_db = -6.5;
+        *fade_out = 0.5;
+    }
+    ed.apply(EditCommand::ReplaceClip {
+        clip: Box::new(left),
+    })
+    .unwrap();
+    ed.apply(EditCommand::AddClip {
+        clip: Box::new(second),
+    })
+    .unwrap();
+    // A MIDI clip split at beat 2: notes after the split move to the right clip, rebased.
+    let note = |start, key| Note {
+        start,
+        length: 1.0,
+        key,
+        velocity: 100,
+    };
+    let midi = |id: ClipId, start: f64, length: f64, notes: Vec<Note>| Clip {
+        id,
+        track: midi_track,
+        name: "riff".into(),
+        start,
+        length,
+        muted: false,
+        content: ClipContent::Midi {
+            notes,
+            controllers: vec![],
+        },
+        take: None,
+    };
+    let riff: ClipId = ed.alloc_id().unwrap();
+    ed.apply(EditCommand::AddClip {
+        clip: Box::new(midi(riff, 0.0, 4.0, vec![note(0.0, 60), note(2.5, 64)])),
+    })
+    .unwrap();
+    let riff_right: ClipId = ed.alloc_id().unwrap();
+    ed.apply(EditCommand::ReplaceClip {
+        clip: Box::new(midi(riff, 0.0, 2.0, vec![note(0.0, 60)])),
+    })
+    .unwrap();
+    ed.apply(EditCommand::AddClip {
+        clip: Box::new(midi(riff_right, 2.0, 2.0, vec![note(0.5, 64)])),
+    })
+    .unwrap();
+
+    let project = ed.project().clone();
+    let bytes = to_json(&project).unwrap();
+    let loaded = from_json(&bytes).unwrap();
+    assert_eq!(loaded, project);
+    // Writing the loaded project again is byte-identical.
+    assert_eq!(to_json(&loaded).unwrap(), bytes);
+    assert_eq!(loaded.clips.len(), 4);
+    let clip = &loaded.clips[&right];
+    assert!(clip.muted);
+    assert_eq!(clip.start, 12.0);
+    assert!(matches!(
+        clip.content,
+        ClipContent::Audio { source_offset: 176_400, gain_db, fade_out, .. }
+            if gain_db == -6.5 && fade_out == 0.5
+    ));
 }

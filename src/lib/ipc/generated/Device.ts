@@ -32,6 +32,9 @@ params: { [key in number]: number },
  */
 state: Array<StateChunk>, 
 /**
- * Sidechain source strip, if the device takes one.
+ * Sidechain source strip, if the device takes one. The engine feeds the device the source's
+ * pre-fader signal (after its inserts and pan, before its fader, mute and solo) as a graph
+ * edge with delay compensation; a device without a sidechain input ignores it. The source
+ * may not lie downstream of the device's own strip (see [`crate::routing`]).
  */
 sidechain: MixerRef | null, };

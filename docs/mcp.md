@@ -44,10 +44,16 @@ Every tool returns structured content (JSON) and a short text summary. Argument 
 | `edit` | One or more `EditCommand`s, exactly the commands the UI sends. Several commands are one transaction and one undo step; if one is refused, none is applied. Answers a summary of the model changes. |
 | `alloc_ids` | Reserves entity ids. New tracks, buses, clips, devices and markers need ids that no other entity has; reserve them first. |
 | `undo`, `redo` | Step through history. |
-| `transport` | `play`, `stop`, `locate` (to a beat), `status` (audio state, position in frames and beats, whether it is moving). |
+| `transport` | `play`, `stop`, `locate` (to a beat), `status` (audio state, position in frames and beats, `moving`, true while playing or counting in; `counting_in` and `recording` tell them apart). |
 | `project` | `new`, `open`, `save`, `save_as` (a `.owave` bundle directory). |
-| `import_audio` | Decodes an audio file into the media pool and answers the media id; a clip that references it is added with `edit`. |
-| `record` | `arm` or disarm an audio track, `start` and `stop` recording. The takes become clips when recording stops. |
+| `import_audio` | Decodes an audio file into the media pool and answers the media id, plus the `tempo` and `key` detected in it (nothing for a file without a clear beat or over ten minutes); a clip that references it is added with `edit`. |
+| `library_scan` | Scans the loop and sample library (the folders in the preferences, `audio_settings` `set` with `{"paths": {"libraryDirs": ["/absolute/folder"]}}`) for tempo, key and length. It starts the scan and answers at once (`scanning: true`); `action: "status"` reports progress and the end, `"cancel"` stops it, and `force: true` analyses unchanged files again. |
+| `library_search` | Searches the scanned library by words, tags, tempo range (`bpm_min`, `bpm_max`, `include_half_double`) and `key` (such as `Am`); answers path, tempo, key, length and tags. |
+| `library_preview` | `start` plays a library file (`path` from `library_search`) through the output, stretched to the project tempo, optionally shifted by `semitones`; `stop` ends it. |
+| `record` | `arm` or disarm an audio or MIDI track, `start` and `stop` recording (`midi_mode` on `start` for MIDI tracks). The takes become clips when recording stops. |
+| `midi_edit` | Quantize, legato, humanize, transpose, scale or set velocity on the notes of a MIDI clip (or on chosen notes), computed by OpenWave, as one undo step. |
+| `import_midi` | Reads a `.mid` file (format 0 or 1) into MIDI clips, on new MIDI tracks with a synth or on one existing MIDI track. |
+| `export_midi` | Writes MIDI clips, the clips of tracks or every MIDI track to a `.mid` file. |
 | `analyze` | Renders the project (the master, or one strip after its fader; whole project or a beat range) and measures integrated, short-term and momentary loudness, true peak, sample peak, RMS, crest factor, stereo correlation and eight band energies. |
 | `export_wav` | Renders to a 32-bit float WAV, optionally normalised to a target integrated loudness with a true-peak ceiling. |
 | `audio_settings` | List audio devices and MIDI inputs, get and set preferences, retry a failed device, toggle the test tone. |
@@ -56,6 +62,44 @@ Every tool returns structured content (JSON) and a short text summary. Argument 
 | `plugin_editor` | `open` or `close` the editor window of a hosted plugin (`device`: the id of a plugin device in the project). Opening answers the window's size; opening an open editor brings it forward; closing a closed one is harmless. Changes made in the window arrive as `set_device_param` edits. Windows and macOS only: on Linux the answer is `{"available": false}` with the reason; a device that is not a loaded plugin, or a plugin without an editor, is an error. |
 
 The schema of every tool, including the full shape of each edit command, comes with `tools/list`.
+
+### Recording
+
+`record` records audio from the open input device (`audio_settings` lists devices and chooses one). A track must be an audio track and armed (`record` `arm`); `start` records on every armed track from the current position and `stop` ends it, after which each take is a clip on its track (one undo step, "Record"). How a recording runs comes from the project, which `get_project` shows and `edit` changes:
+
+- **Input.** `set_track_input` with `track` and `input` sets the channels a track records: `{"channels": {"mono": 2}}` records input channel 2 (a mono take), `{"channels": {"stereo": 0}}` records the pair 0 and 1; `null` is the default (channel 0 on a one-channel input, channels 0 and 1 on a wider one). Channels count from 0 on the open device; starting a recording with a track routed to channels the device does not have is an error that names the track.
+- **Monitoring.** `set_track_monitor` with `track` and `monitor`: `off`, `auto` (the input is heard while the track is armed) or `on`. The input is played through the track's strip before its inserts, so effects, fader and pan apply. It needs an open input device; changing the mode recompiles the audio graph, arming does not.
+- **Punch.** `set_settings` with `punch_range` (`{"start": 8, "end": 16}`, in beats) and `punch_enabled: true`: only the part of the take inside the range is recorded, and the take starts at punch-in.
+- **Count-in.** `count_in_bars` (0 to 16) in the same settings: the metronome counts in, the transport reports `counting_in`, and nothing is recorded until the start position.
+- **Loop takes.** With `loop_range` set, the transport loops while recording and every pass of the loop is a take of its own (up to 16 per recording; later passes are not recorded and `stop` reports it). The takes of one recording on a track are clips that share `take.group`, with `take.index` counting the passes from 0. Exactly one take of a group is active and plays: the last pass at first. `set_active_take` with `track`, `group` and `index` plays another one and silences the rest (one undo step). Takes are whole clips, so a take is a recording of the loop region and can be moved, trimmed, split or deleted like any clip (a split or duplicate is no longer a take).
+- **Takes are plain clips.** Mute and clip gain belong to the clip they are set on, so switching the active take can change what is muted or how loud it plays. Moving a take (in the app) carries the whole group; split, duplicate and trim-left/right need a group with a single take. A group whose active take was deleted has no playing take until `set_active_take` chooses one.
+
+Monitoring feeds the input to the output: when the input device hears the output (speakers, or a digital loopback), `auto` or `on` monitoring feeds back. Whether to monitor is the user's choice; wear headphones or use `off`. The number of loop takes is 16 for up to four armed tracks and fewer with more (a track keeps at least 2).
+
+The timeline placement already compensates the device's round-trip latency, so a take lines up with what was played. Arming, like transport state, is session state: it is not saved and has no undo step.
+
+### Loops, tempo and warp
+
+`import_audio` and the media pool carry what the importer detected: a media item has an optional `tempo` (beats per minute) and `key` (`tonic` 0 to 11 from C, `minor`, `confidence`), both left out when nothing clear was found. An audio clip follows the project tempo when its content has a `warp`:
+
+```json
+{"type": "audio", "media": 7, "source_offset": 0, "gain_db": 0, "fade_in": 0, "fade_out": 0,
+ "warp": {"mode": "follow_tempo", "source_bpm": 120, "markers": [], "transpose_semitones": 0}}
+```
+
+`mode` is `off` (the file plays as it is) or `follow_tempo`: the audio is stretched so that `source_bpm` of it fits the project tempo map, which makes the clip `length` (in beats) the number of beats the loop has at `source_bpm`: an eight-beat loop recorded at 120 bpm is a clip of `length` 8 at any project tempo. `transpose_semitones` (-24 to 24) shifts the pitch without changing the length. `markers` (`{"source_frame", "beat"}`, rising in both) pin a frame of the file to a clip-local beat and bend the stretch between them; with markers `source_offset` is not used. Set it with `edit` `replace_clip`; the stretched audio is rendered when the project compiles and cached under the project's `cache/` folder, so a tempo change takes a moment before the new timing plays. Tempo ratios beyond 4x either way play silence for that part.
+
+Adding a loop: `library_search`, then `import_audio` with the path, then an `edit` that adds the clip with `warp` set (use the `tempo` the import answers when the file name has none). `library_preview` is only an audition; it does not touch the project.
+
+### MIDI
+
+`midi_edit` takes a `clip`, an `edit` and optionally `notes` (indices into the clip's `notes` array). The operations: `{"op":"quantize","grid":0.25,"strength":1,"lengths":false}` (grid in beats; strength 0 to 1 moves each start that fraction toward the nearest grid line; `lengths` also snaps lengths to whole grid steps); `{"op":"legato","mode":"any_key"}` (each note is stretched or trimmed to end where the next note starts, on any key, or `same_key`; the last note keeps its length); `{"op":"humanize","seed":7,"timing":0.02,"velocity":8}` (random but repeatable changes up to `timing` beats and `velocity` steps; the same seed and notes give the same result); `{"op":"transpose","semitones":12}` (notes that would leave 0 to 127 are removed); `{"op":"velocity_scale","factor":0.8}`; `{"op":"velocity_set","velocity":90}`. The answer gives the note counts before and after. An agent can also write the notes itself with `edit` (`replace_clip`).
+
+`import_midi` reads a Standard MIDI File (format 0 or 1; at most 32 MiB; SMPTE timing and format 2 are refused). Each file track that holds notes or control changes becomes one clip, starting where the music starts (rounded down to a beat) plus `start_beat`, on a new MIDI track with a synth, or all on the MIDI track `track`. The file's tempo changes replace the project's tempo map only with `apply_tempo: true`. One beat is one quarter note. `export_midi` writes a format 1 file at 960 pulses per quarter note: a tempo track (the project's tempo points, a ramp as a step; its first time signature), then one track per MIDI track at the clips' positions, each note cut at its clip's end as it plays. Paths must end in `.mid` or `.midi`, and an existing file is replaced only with `overwrite: true`.
+
+#### Recording MIDI
+
+`record` `arm` takes a MIDI track too. An armed MIDI track plays what comes in on the connected MIDI inputs (`audio_settings` lists and chooses them; inputs marked as control surfaces are not note input) through its instrument, with the transport stopped or playing, and `start` records those messages on every armed MIDI track, with no audio input device needed. Stopping adds the clips in the same one "Record" undo step as audio takes. Count-in, punch and loop come from the project as for audio. `midi_mode` on `start` decides what happens to the MIDI clips already on the track: `replace` (the default: the recording is a new clip and replaces the MIDI clips under its range, cutting clips that straddle it; with a loop every pass is a clip of its own over the loop, the last one playing and the earlier ones muted: unmute the one you prefer and mute the others), `overdub` (the recorded notes join the clip they fall in, every pass of a loop adds to it, and notes outside any clip make a new clip), or `loop-merge` (all passes of a loop are merged into one clip that replaces the loop range; without a loop it is `replace`). The recorded position is the moment the message arrived, with no latency compensation.
 
 ### Third-party plugins
 
@@ -74,11 +118,25 @@ A plugin that is not installed (or not scanned yet) stays in the project and sta
 3. `analyze` the master, compare the integrated loudness and true peak with the target, adjust, and repeat.
 4. `export_wav` with `normalize` (for example `target_lufs` -14 and `true_peak_ceiling_db` -1); its answer includes the measurements of the file it wrote.
 
+### Mixer and routing
+
+Everything in the mixer view is an `edit` command:
+
+- **Strip controls**: `set_strip_settings` with `target` (`{"track": id}`, `{"bus": id}` or `"master"`) and the whole `settings`: `gain_db`, `pan` (-1 to 1), `mute`, `solo`, `solo_safe` (never silenced by another strip's solo), `invert_phase` (polarity) and `output` (`"master"` or `{"bus": id}`). Solo works on tracks and buses: when anything is soloed, a strip sounds if it is soloed, solo-safe, downstream of a soloed strip (the bus it plays into, the returns it sends to) or routes its output into a soloed bus (soloing a group bus keeps its member tracks and the returns they send to). A track that only sends to a soloed return bus stays silent. The master's `solo` does nothing.
+- **Buses and groups**: `insert_bus`, then route tracks into it with `output`; a bus that tracks route into acts as a group (its fader, mute, solo and inserts apply to all of them).
+- **Sends**: `set_sends` replaces a strip's sends: `{"target": bus id, "level_db": -6, "pre_fader": true}`. A pre-fader send is taken after the inserts and pan, before the fader; both follow the strip's mute and solo.
+- **Pan law**: `set_settings` with the project's `settings` and `pan_law` changed: `"linear_0db"`, `"constant_power_3db"` (default), `"compromise_4_5db"` or `"linear_6db"`. It sets how loud a centred mono source is (0, -3, -4.5 or -6 dB); stereo sources, buses and the master use balance.
+- **Inserts**: `insert_device` with a slot `{"type": "insert", "strip": ..., "index": n}`, `set_device_enabled` (bypass), `remove_device`.
+- **Sidechain**: `set_device_sidechain` with `device` and `source` (a track or bus, or `null`). The device receives the source's signal taken before the source's fader, mute and solo, delay-compensated with the device's own input. `builtin.compressor` uses it as its detector (ducking); devices whose type has no `sidechain` flag in `get_device_types` ignore it.
+- **Feedback is refused**: any `set_strip_settings`, `set_sends` or `set_device_sidechain` that would feed a strip back into itself (bus A into bus B into bus A, a key taken from the master or from a strip downstream of the device) fails with "the routing would feed a strip back into itself" and names the strips along the loop; nothing changes.
+
+Live meters (peak and RMS per strip, the master's momentary, short-term and integrated loudness) are shown in the mixer view only; an agent measures with `analyze`, which reports the same loudness offline.
+
 ## Safety and file access
 
 - The agent has your file access for imports, saves and exports. `import_audio`, `project` (open and save) and `export_wav` read and write any path your user account can. Treat an agent with this server like a program you run.
 - `project` with `new` or `open` refuses to throw away unsaved changes unless `discard_changes` is `true`. `export_wav` and `project` `save_as` refuse to replace an existing file or bundle unless `overwrite` is `true`. These checks stop accidents. They are not a defence against a prompt-injected or malicious agent, which can still overwrite any `.wav` file or any OpenWave project bundle you can write, import any audio file you can read, and read anything saved into a project.
-- Hard limits that `overwrite` does not lift: `export_wav` only writes a path that ends in `.wav` (any case), so it cannot replace a document or any other file type; `save_as` appends `.owave` to a path that lacks it and refuses an existing file or folder that is not an OpenWave project bundle (a folder without `project.json`).
+- Hard limits that `overwrite` does not lift: `export_wav` only writes a path that ends in `.wav` (any case), and `export_midi` only a path that ends in `.mid` or `.midi`, so they cannot replace a document or any other file type; `save_as` appends `.owave` to a path that lacks it and refuses an existing file or folder that is not an OpenWave project bundle (a folder without `project.json`).
 - There is no network listener. The app listens on a local socket that only your user can open: on Windows a named pipe whose access list names only your user and that refuses remote clients, on macOS and Linux a Unix socket with mode 0600 in a directory with mode 0700 (`<app data dir>/mcp/`). The pipe name carries a random part chosen at each start.
 - Every connection must present a random 256-bit session token first. The token lives in `<app data dir>/mcp/mcp.json`, which only your user can read, and changes every time the app starts. A connection with a missing or wrong token is refused and logged to the app's standard error.
 - Playback is audible. `transport` `play` and the test tone sound on the audio device the app uses.

@@ -20,6 +20,7 @@ fn busy_bank() -> TelemetryBank {
     bank.set_overflow(Overflow::Ring, 3);
     bank.set_overflow(Overflow::Unrouted, 9);
     bank.set_overflow(Overflow::Midi, u64::MAX);
+    bank.set_loudness([-9.5, -11.25, -12.0]);
     bank
 }
 
@@ -39,6 +40,7 @@ fn telemetry_frame_round_trips_every_field() {
     assert_eq!(frame.ring_overflow, 3);
     assert_eq!(frame.unrouted, 9);
     assert_eq!(frame.midi_dropped, COUNTER_MAX, "counters saturate");
+    assert_eq!(frame.loudness, [-9.5, -11.25, -12.0]);
     let slots: Vec<u32> = frame.strips.iter().map(|s| s.slot).collect();
     assert_eq!(
         slots,
@@ -51,10 +53,18 @@ fn telemetry_frame_round_trips_every_field() {
     assert_eq!(five.rms, [level * 0.25, level * 0.125]);
 
     // The frame is little-endian f32 words whatever the host.
-    assert_eq!(&bytes[..4], 1.0_f32.to_le_bytes());
+    assert_eq!(&bytes[..4], 2.0_f32.to_le_bytes());
     // Malformed input is rejected, not misread.
     assert!(Frame::decode(&bytes[..bytes.len() - 4]).is_none());
     assert!(Frame::decode(&bytes[..7]).is_none());
+}
+
+#[test]
+fn telemetry_loudness_reads_silence_until_published() {
+    let bank = TelemetryBank::new();
+    assert_eq!(bank.loudness(), [f32::NEG_INFINITY; 3]);
+    bank.set_loudness([-23.0, -22.0, f32::NEG_INFINITY]);
+    assert_eq!(bank.loudness(), [-23.0, -22.0, f32::NEG_INFINITY]);
 }
 
 #[test]
@@ -166,7 +176,7 @@ fn telemetry_budget() {
 
 /// The frame bytes the TypeScript decoder is tested against (`src/lib/ipc/telemetry.test.ts`
 /// decodes the same hex): any change to the layout must change both.
-pub const GOLDEN_FRAME_HEX: &str = "0000803f0000803f000040400000a0400000003f000000400000803f000000000000803f0000803f0000003f0000803e0000003e0000803d";
+pub const GOLDEN_FRAME_HEX: &str = "000000400000803f000040400000a0400000003f000000400000803f000000000000803f000060c1000084c1000080ff0000803f0000003f0000803e0000003e0000803d";
 
 #[test]
 fn telemetry_frame_golden_bytes() {
@@ -176,6 +186,7 @@ fn telemetry_frame_golden_bytes() {
     bank.set_cpu_load(0.5);
     bank.set_overflow(Overflow::Ring, 2);
     bank.set_overflow(Overflow::Unrouted, 1);
+    bank.set_loudness([-14.0, -16.5, f32::NEG_INFINITY]);
     let subscribed = Subscriptions::new();
     subscribed.set(&[1]);
     let bytes = FramePacker::new().pack(&bank, &subscribed).to_vec();

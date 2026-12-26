@@ -10,18 +10,23 @@
 //! Every strip becomes a chain `[source] -> inserts -> fader`, and faders feed their output
 //! target:
 //!
-//! * a track's fader is a [`GainNode`] carrying the strip gain, polarity, mute and solo (solo
-//!   follows the track rule: when any track is soloed, other tracks are silent unless
-//!   solo-safe; bus solo is not interpreted yet);
+//! * a strip's fader is a [`GainNode`] carrying the strip gain, polarity, mute and solo (see
+//!   [`crate::mixer`] for the solo rules, which cover buses used as groups and effect returns);
 //! * a bus's fader is a [`GainNode`] that sums what routes into it; the master's fader is the
 //!   stereo [`GainNode`] whose outputs are the plan output;
 //! * sends are [`GainNode`]s tapped pre- or post-fader that feed the target bus (a pre-fader tap
 //!   is after the inserts and the pan stage; a bus without a source or inserts gets a unity input
 //!   stage, [`NodeKey::Input`], so its pre-fader sends have something to tap);
 //! * pan is a [`PanNode`] between the inserts and the fader ([`NodeKey::Pan`]), present when its
-//!   gains are not both 1; see [`pan_gains`] for the law. Master and bus strips carry stereo and
-//!   use balance; a track whose source is mono (mono audio media, or an instrument, which
-//!   plays the same signal on both sides) uses the constant-power law with -3 dB at the centre;
+//!   gains are not both 1; see [`pan_gains`]. Master and bus strips carry stereo and use balance;
+//!   a track whose source is mono (mono audio media, or an instrument, which plays the same
+//!   signal on both sides) uses the project's pan law (-3 dB constant power by default);
+//! * a built-in effect that takes a sidechain and names a source strip is a keyed
+//!   [`DeviceNode`] whose inputs 2 and 3 are fed from the source's pre-fader tap (after its
+//!   inserts and pan); delay compensation aligns the key with the main input. A bus used as a
+//!   source without a node of its own before the fader gets a unity input stage to tap;
+//! * in a metered compile the master's fader feeds a [`LoudnessNode`] ([`NodeKey::Loudness`])
+//!   that publishes the master's loudness, and that node is the plan's output;
 //! * audio clips play: a track with audio clips gets a stereo [`GainNode`] as its source (key
 //!   [`NodeKey::Clips`]) that sums one [`ClipSourceNode`] per clip (key [`NodeKey::Clip`]), each
 //!   playing its media from memory at the clip's timeline position with the clip's source
@@ -55,7 +60,7 @@
 //! state worth keeping yet; when a later stage adds stateful nodes (device DSP, voices, delay
 //! lines) it moves the old node's state into the node with the same key before the new plan is
 //! swapped in, using this table. Parameters that change without a rebuild (mute, solo, fader)
-//! can be pushed with [`fader_gain`] and [`Message::SetParam`](crate::Message::SetParam).
+//! can be pushed with [`fader_gain`](crate::mixer::fader_gain) and [`Message::SetParam`](crate::Message::SetParam).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -65,19 +70,21 @@ use std::sync::Arc;
 use ow_dsp::DeviceInfo;
 use ow_media::MemorySource;
 use ow_model::{
-    AuxSend, BusId, Clip, ClipContent, ClipId, Device, DeviceId, MediaId, MixerRef, Output,
-    Project, Strip, Track, TrackId, ValidationError,
+    BusId, Clip, ClipContent, ClipId, Device, DeviceId, InputChannels, MediaId, MixerRef,
+    MonitorMode, Output, Project, Strip, Track, TrackId, TrackKind, ValidationError,
 };
 use ow_plugin_host::{PluginCache, PluginDevice, decode_state, is_plugin_kind};
 
 use ow_ipc::TelemetryBank;
 
-use crate::clips::SourceCache;
-use crate::clips::midi::{MidiClipPlayer, schedule};
-use crate::device::DeviceNode;
+use crate::clips::midi::{MidiClipPlayer, schedule, schedule_controllers};
+use crate::clips::{SourceCache, warp};
+use crate::device::{DeviceNode, LiveGate};
 use crate::graph::clip::{ClipPlacement, ClipSourceNode};
+use crate::graph::input::{ArmedTracks, InputBus, InputMonitorNode};
 use crate::graph::nodes::{GainNode, PanNode};
-use crate::{Graph, GraphError, NodeId, RenderPlan, Timeline};
+use crate::mixer::{LoudnessNode, LoudnessState, MixState, db_to_linear, pan_gains};
+use crate::{Graph, GraphError, MetronomeNode, NodeId, RenderPlan, Timeline};
 
 /// What the compiler needs besides the project to play its audio clips.
 #[derive(Debug, Clone, Default)]
@@ -91,6 +98,18 @@ pub struct CompileContext {
     /// The hosted plugin instances, by device id, shared by every compile with this context.
     /// `None` means no plugin can be hosted: devices of plugin kinds compile as unknown kinds.
     pub plugins: Option<PluginCache>,
+    /// Input channels the live stream delivers; a track that monitors its input gets an input
+    /// node only when this is above 0. The live engine sets it ([`for_live`](Self::for_live)).
+    pub input_channels: u16,
+    /// The tracks armed for recording; a track in automatic monitoring plays its input only
+    /// while armed.
+    pub armed: ArmedTracks,
+    /// Whether the plan carries the metronome (the live engine's does, so count-in clicks and
+    /// the metronome sound; offline renders have none).
+    pub metronome: bool,
+    /// The master loudness meter of metered compiles, shared by every compile with this context
+    /// (and its clones), so the measurement survives the plan swap of an edit.
+    pub loudness: Arc<LoudnessState>,
 }
 
 impl CompileContext {
@@ -100,6 +119,20 @@ impl CompileContext {
             media_root: media_root.into(),
             sources: SourceCache::new(),
             plugins: None,
+            input_channels: 0,
+            armed: ArmedTracks::default(),
+            metronome: false,
+            loudness: Arc::default(),
+        }
+    }
+
+    /// The same context for the live stream: `input_channels` input channels, the metronome in
+    /// the plan.
+    pub fn for_live(&self, input_channels: u16) -> Self {
+        Self {
+            input_channels,
+            metronome: true,
+            ..self.clone()
         }
     }
 
@@ -117,6 +150,10 @@ impl CompileContext {
             media_root: self.media_root.clone(),
             sources: self.sources.clone(),
             plugins: self.plugins.as_ref().map(PluginCache::fork),
+            input_channels: 0,
+            armed: ArmedTracks::default(),
+            metronome: false,
+            loudness: Arc::default(),
         }
     }
 }
@@ -134,6 +171,12 @@ pub enum NodeKey {
     Fader(MixerRef),
     /// A strip's pan or balance stage (absent when it would be unity).
     Pan(MixerRef),
+    /// A track's input monitor: the routed input channels playing through the strip.
+    Monitor(TrackId),
+    /// The metronome (count-in and click), present in the live engine's plan.
+    Metronome,
+    /// The master's loudness meter, after its fader, in a metered compile.
+    Loudness,
     /// The unity input stage of a bus or master that has no source or inserts but needs a node
     /// before its pan stage or pre-fader sends.
     Input(MixerRef),
@@ -265,91 +308,17 @@ impl From<GraphError> for CompileError {
     }
 }
 
-/// Linear gain of a strip's fader as compiled: the fader level and polarity, zero when muted
-/// or silenced by another track's solo. Use it to update a fader with a
-/// [`Message::SetParam`](crate::Message::SetParam) (parameter
-/// [`GAIN_PARAM`](crate::graph::nodes::GAIN_PARAM)) without recompiling.
-pub fn fader_gain(project: &Project, strip: MixerRef) -> f32 {
-    let Some(s) = project.strip(strip) else {
-        return 0.0;
-    };
-    if !strip_audible(project, strip) {
-        return 0.0;
-    }
-    let linear = db_to_linear(s.settings.gain_db);
-    if s.settings.invert_phase {
-        -linear
-    } else {
-        linear
-    }
-}
-
-/// False when the strip is muted or silenced by another track's solo.
-pub fn strip_audible(project: &Project, strip: MixerRef) -> bool {
-    let Some(s) = project.strip(strip) else {
-        return false;
-    };
-    let settings = &s.settings;
-    !settings.mute
-        && match strip {
-            MixerRef::Track(_) => {
-                let any_solo = project.tracks.iter().any(|t| t.strip.settings.solo);
-                !any_solo || settings.solo || settings.solo_safe
-            }
-            MixerRef::Bus(_) | MixerRef::Master => true,
-        }
-}
-
-/// Linear gain of one of a strip's sends as compiled: the send level, zero when the strip is
-/// not audible (pre-fader sends respect mute and solo too).
-pub fn send_gain(project: &Project, strip: MixerRef, send: &AuxSend) -> f32 {
-    if strip_audible(project, strip) {
-        db_to_linear(send.level_db)
-    } else {
-        0.0
-    }
-}
-
-fn db_to_linear(db: f64) -> f32 {
-    10.0_f64.powf(db / 20.0) as f32
-}
-
-/// Left and right gains of a strip's pan stage for `pan` (-1 left to 1 right; out-of-range and
-/// non-finite values are limited and read as centre).
-///
-/// With a `mono` source the law is constant power: `left = cos(t)`, `right = sin(t)` for
-/// `t = (pan + 1) * pi / 4`, so both sides are -3.01 dB at the centre and the summed power is
-/// constant. A stereo source gets balance: the side away from the pan direction is attenuated by
-/// `cos(|pan| * pi / 2)` (silent at full pan) and the other side stays at unity, so the centre
-/// is unity.
-pub fn pan_gains(pan: f64, mono: bool) -> [f32; 2] {
-    let pan = if pan.is_finite() {
-        pan.clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
-    if mono {
-        let angle = (pan + 1.0) * std::f64::consts::FRAC_PI_4;
-        [angle.cos() as f32, angle.sin() as f32]
-    } else {
-        let side = |amount: f64| (amount * std::f64::consts::FRAC_PI_2).cos().max(0.0) as f32;
-        [
-            if pan > 0.0 { side(pan) } else { 1.0 },
-            if pan < 0.0 { side(-pan) } else { 1.0 },
-        ]
-    }
-}
-
 /// What `build_strip` leaves for wiring.
 struct StripNodes {
     /// First node of the strip's chain, which incoming signals connect to (stereo input).
     entry: NodeId,
-    /// The stereo signal before the fader (pre-fader sends tap here); `None` when the strip has
-    /// no source and no inserts, in which case pre-fader sends tap the fader instead (a bus
-    /// without inserts has no node before its fader until the mixer stage adds an input stage).
+    /// The stereo signal before the fader (pre-fader sends and sidechain keys tap here); `None`
+    /// when the strip has no source, inserts or input stage, in which case taps take the fader.
     pre: Option<NodeId>,
     /// The fader.
     fader: NodeId,
+    /// The strip's keyed effects and the source each takes its key from.
+    keyed: Vec<(NodeId, MixerRef)>,
 }
 
 /// Connects both channels of the stereo node `from` to those of `to`. Every compiled strip node
@@ -426,19 +395,37 @@ fn compile_inner(
         project.time_signature_map.clone(),
     );
     let mut missing = BTreeSet::new();
+    prerender_warps(project, ctx, &timeline, sample_rate);
+    // The device input is read by the plan's monitor nodes: one bus when any track monitors.
+    let monitors = ctx.input_channels > 0
+        && project
+            .tracks
+            .iter()
+            .any(|t| t.kind == TrackKind::Audio && t.monitor != MonitorMode::Off);
+    let bus = monitors.then(|| Arc::new(InputBus::new(usize::from(ctx.input_channels), max_block)));
     let mut clips = ClipEnv {
         ctx,
         timeline: &timeline,
         sample_rate,
         max_block,
         missing: &mut missing,
+        bus: bus.clone(),
     };
 
+    let mix = MixState::new(project);
+    // Strips some device takes its key from: they need a pre-fader node to tap.
+    let keys: BTreeSet<MixerRef> = project
+        .devices
+        .values()
+        .filter_map(|d| d.sidechain)
+        .collect();
     let shared = Shared {
         meters,
         sample_rate,
         max_block,
         plugins: ctx.plugins.as_ref(),
+        mix: &mix,
+        keys: &keys,
     };
     let mut graph = Graph::new();
     let mut nodes = NodeMap::default();
@@ -495,7 +482,43 @@ fn compile_inner(
         graph.connect(nodes_of.fader, 0, dest, 0)?;
         graph.connect(nodes_of.fader, 1, dest, 1)?;
     }
-    graph.set_master(built[&tap].fader)?;
+    if ctx.metronome {
+        let click = add(
+            &mut graph,
+            NodeKey::Metronome,
+            Box::<MetronomeNode>::default(),
+        );
+        let dest = built[&MixerRef::Master].entry;
+        graph.connect(click, 0, dest, 0)?;
+        graph.connect(click, 0, dest, 1)?;
+    }
+    // Keys: each keyed effect's inputs 2 and 3 take the source's pre-fader signal.
+    let keyed: Vec<(NodeId, MixerRef)> = built
+        .values()
+        .flat_map(|nodes| nodes.keyed.iter().copied())
+        .collect();
+    for (node, source) in &keyed {
+        let from = &built[source];
+        let tap = from.pre.unwrap_or(from.fader);
+        graph.connect(tap, 0, *node, 2)?;
+        graph.connect(tap, 1, *node, 3)?;
+    }
+    let output = match meters {
+        Some(bank) if tap == MixerRef::Master => {
+            let meter = add(
+                &mut graph,
+                NodeKey::Loudness,
+                Box::new(LoudnessNode::new(
+                    Arc::clone(&ctx.loudness),
+                    Arc::clone(bank),
+                )),
+            );
+            connect_stereo(&mut graph, built[&MixerRef::Master].fader, meter)?;
+            meter
+        }
+        _ => built[&tap].fader,
+    };
+    graph.set_master(output)?;
 
     for (_, target) in &strips {
         let strip = project.strip(*target).expect("strip exists");
@@ -512,7 +535,7 @@ fn compile_inner(
             let node = add(
                 &mut graph,
                 key,
-                Box::new(GainNode::new(2, send_gain(project, *target, send))),
+                Box::new(GainNode::new(2, mix.send_gain(*target, send))),
             );
             let post = nodes_of.fader;
             let tap = if send.pre_fader {
@@ -527,7 +550,10 @@ fn compile_inner(
         }
     }
 
-    let plan = graph.compile(sample_rate, max_block)?;
+    let mut plan = graph.compile(sample_rate, max_block)?;
+    if let Some(bus) = bus {
+        plan.set_input_bus(bus);
+    }
     if let Some(plugins) = &ctx.plugins {
         // Plugin instances of devices that left the project (or changed kind) are released.
         let live = project
@@ -553,6 +579,10 @@ struct Shared<'a> {
     sample_rate: u32,
     max_block: usize,
     plugins: Option<&'a PluginCache>,
+    /// Mute and solo resolved for the project.
+    mix: &'a MixState<'a>,
+    /// Strips that are some device's sidechain source.
+    keys: &'a BTreeSet<MixerRef>,
 }
 
 /// What `build_strip` needs to compile a track's audio clips.
@@ -563,6 +593,98 @@ struct ClipEnv<'a> {
     max_block: usize,
     /// Media that could not be loaded, collected across tracks.
     missing: &'a mut BTreeSet<MediaId>,
+    /// The device input bus, when some track monitors.
+    bus: Option<Arc<InputBus>>,
+}
+
+/// The most threads that render warped clips at once.
+const MAX_WARP_THREADS: usize = 4;
+
+/// Threads to prerender with on a machine with `cores` cores: at most [`MAX_WARP_THREADS`], one
+/// core is left to the audio callback, and never fewer than one.
+fn warp_threads(cores: usize) -> usize {
+    cores.saturating_sub(1).clamp(1, MAX_WARP_THREADS)
+}
+
+/// Renders the warped clips that are not cached yet, several at a time, before the strips are
+/// built, so the sequential build then finds every render in the cache. A project with one
+/// uncached warped clip gains nothing and is left to the build. (Rendering still happens while
+/// the caller holds the control lock; see `clips::warp`.)
+fn prerender_warps(project: &Project, ctx: &CompileContext, timeline: &Timeline, rate: u32) {
+    type Job = (
+        u64,
+        (u32, usize, u64),
+        Vec<warp::Segment>,
+        f32,
+        Arc<ow_media::Pcm>,
+    );
+    let mut jobs: Vec<Job> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for clip in project.clips.values() {
+        let ClipContent::Audio {
+            media,
+            source_offset,
+            warp: Some(settings),
+            ..
+        } = &clip.content
+        else {
+            continue;
+        };
+        if !warp::active(settings) || clip.muted || clip.take.is_some_and(|take| !take.active) {
+            continue;
+        }
+        let Some(item) = project.media_pool.get(media) else {
+            continue;
+        };
+        let Ok(loaded) = ctx.sources.load(&ctx.media_root.join(&item.path), rate) else {
+            continue;
+        };
+        let channels = loaded.pcm.channels.len();
+        if channels == 0 || loaded.pcm.frames() == 0 {
+            continue;
+        }
+        let segments = warp::plan(
+            clip.start,
+            clip.length,
+            settings,
+            *source_offset,
+            loaded.source_rate,
+            timeline,
+            rate,
+        );
+        let frames = warp::total_frames(&segments);
+        let span = timeline
+            .beat_to_sample_index(clip.start + clip.length, rate)
+            .saturating_sub(timeline.beat_to_sample_index(clip.start, rate));
+        if frames == 0 || frames > warp::MAX_WARPED_FRAMES || frames != span {
+            continue;
+        }
+        let pitch = warp::pitch(settings);
+        let key = warp::key(&item.hash, rate, channels, pitch, &segments);
+        if seen.insert(key) {
+            jobs.push((key, (rate, channels, frames), segments, pitch, loaded.pcm));
+        }
+    }
+    if jobs.len() < 2 {
+        return;
+    }
+    let threads =
+        warp_threads(std::thread::available_parallelism().map_or(1, std::num::NonZero::get))
+            .min(jobs.len());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                while let Some((key, shape, segments, pitch, pcm)) =
+                    jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    ctx.sources.warped(&ctx.media_root, *key, *shape, || {
+                        warp::render(pcm, segments, *pitch)
+                    });
+                }
+            });
+        }
+    });
 }
 
 /// Adds a [`ClipSourceNode`] for `clip` and wires it into the track's summing node `sum`.
@@ -580,11 +702,17 @@ fn add_audio_clip(
         media,
         source_offset,
         gain_db,
-        ..
+        fade_in,
+        fade_out,
+        warp,
     } = &clip.content
     else {
         return false;
     };
+    // An inactive take is not played (it is not even loaded).
+    if clip.take.is_some_and(|take| !take.active) {
+        return false;
+    }
     // The model guarantees the media exists (`validate`).
     let Some(item) = project.media_pool.get(media).filter(|_| !clip.muted) else {
         return false;
@@ -618,13 +746,62 @@ fn add_audio_clip(
     } else {
         offset as u64
     };
+    // A clip that follows the tempo plays a buffer rendered offline to the exact length it
+    // has on the timeline (see `clips::warp`); it then starts at the buffer's first frame.
+    let warped =
+        warp.as_ref()
+            .filter(|warp| warp::active(warp))
+            .and_then(|warp| {
+                let segments = warp::plan(
+                    clip.start,
+                    clip.length,
+                    warp,
+                    *source_offset,
+                    loaded.source_rate,
+                    env.timeline,
+                    rate,
+                );
+                let frames = warp::total_frames(&segments);
+                if frames == 0 || frames > warp::MAX_WARPED_FRAMES || frames != end - start {
+                    return None;
+                }
+                let pitch = warp::pitch(warp);
+                let key = warp::key(&item.hash, rate, channels, pitch, &segments);
+                Some(env.ctx.sources.warped(
+                    &env.ctx.media_root,
+                    key,
+                    (rate, channels, frames),
+                    || warp::render(&loaded.pcm, &segments, pitch),
+                ))
+            });
+    let (pcm, offset) = match warped {
+        Some(pcm) => (pcm, 0),
+        None => (loaded.pcm, offset),
+    };
     let placement = ClipPlacement {
         start,
         length: end.saturating_sub(start),
         source_offset: offset,
         gain: db_to_linear(*gain_db),
+        fade_in: 0,
+        fade_out: 0,
     };
-    let source = Box::new(MemorySource::new(loaded.pcm));
+    // Fade lengths convert beats to samples through the tempo map like the clip edges.
+    let fade_frames = |from: f64, to: f64| {
+        env.timeline
+            .beat_to_sample_index(to, rate)
+            .saturating_sub(env.timeline.beat_to_sample_index(from, rate))
+    };
+    let fade_in_beats = fade_in.clamp(0.0, clip.length);
+    let fade_out_beats = fade_out.clamp(0.0, clip.length - fade_in_beats);
+    let placement = placement.with_fades(
+        fade_frames(clip.start, clip.start + fade_in_beats),
+        fade_frames(
+            clip.start + clip.length - fade_out_beats,
+            clip.start + clip.length,
+        ),
+    );
+    let source = Box::new(MemorySource::new(pcm));
     let node = add(
         graph,
         NodeKey::Clip(clip.id),
@@ -639,6 +816,25 @@ fn add_audio_clip(
     channels > 1
 }
 
+/// The monitor node of `track` and whether it carries a stereo pair, when the track monitors
+/// its input and the stream has one: the routed channels (by default channel 0, or 0 and 1 on a
+/// device with at least two), gated by the arm flag in automatic mode.
+fn monitor_node(env: &ClipEnv<'_>, track: &Track) -> Option<(Box<dyn crate::Node>, bool)> {
+    let bus = env.bus.as_ref()?;
+    let gate = match track.monitor {
+        MonitorMode::Off => return None,
+        MonitorMode::Auto => Some(env.ctx.armed.flag(track.id)),
+        MonitorMode::On => None,
+    };
+    let (first, stereo) = match track.input.map(|input| input.channels) {
+        Some(InputChannels::Mono(first)) => (first, false),
+        Some(InputChannels::Stereo(first)) => (first, true),
+        None => (0, bus.channels() >= 2),
+    };
+    let node = InputMonitorNode::new(Arc::clone(bus), usize::from(first), stereo, gate);
+    Some((Box::new(node), stereo))
+}
+
 type AddNode<'a> = dyn FnMut(&mut Graph, NodeKey, Box<dyn crate::Node>) -> NodeId + 'a;
 
 /// The device `device` of the model as an `ow-dsp` instance: every parameter at the value the
@@ -650,6 +846,16 @@ fn make_device(
     max_block: usize,
 ) -> Box<dyn ow_dsp::Device> {
     let mut made = info.create(sample_rate as f32, max_block);
+    // A saved `builtin` state chunk (the device's own `save_state` bytes) restores first; the
+    // project's parameter values below override it. A damaged chunk is ignored.
+    if let Some(bytes) = device
+        .state
+        .iter()
+        .find(|chunk| chunk.format == "builtin")
+        .and_then(|chunk| decode_state(&chunk.data))
+    {
+        let _ = made.load_state(&bytes);
+    }
     for param in info.params {
         if let Some(value) = device.params.get(&param.id) {
             made.set_param(param.id, param.clamp(*value));
@@ -714,6 +920,18 @@ fn add_instrument(
             env.sample_rate,
         )
     };
+    let controllers = || {
+        schedule_controllers(
+            project.clips.values().filter(|c| c.track == track.id),
+            env.timeline,
+            env.sample_rate,
+        )
+    };
+    // A MIDI track plays what is played live while it is armed (monitor `on`: always).
+    let gate = match track.monitor {
+        MonitorMode::On => LiveGate::Always,
+        MonitorMode::Off | MonitorMode::Auto => LiveGate::Armed(env.ctx.armed.flag(track.id)),
+    };
     let node = if is_plugin_kind(&device.kind) {
         let hosted = hosted_device(
             env.ctx.plugins.as_ref(),
@@ -722,27 +940,33 @@ fn add_instrument(
             env.sample_rate,
             env.max_block,
         )?;
-        DeviceNode::hosted_instrument(hosted, MidiClipPlayer::new(events()))
+        DeviceNode::hosted_instrument(
+            hosted,
+            MidiClipPlayer::new(events()).with_controllers(controllers()),
+        )
     } else {
         let info = ow_dsp::find(&device.kind).filter(|info| info.instrument)?;
         DeviceNode::instrument(
             info,
             make_device(info, device, env.sample_rate, env.max_block),
-            MidiClipPlayer::new(events()),
+            MidiClipPlayer::new(events()).with_controllers(controllers()),
         )
-    };
+    }
+    .with_live_input(gate);
     Some(add(graph, NodeKey::Device(instrument), Box::new(node)))
 }
 
 /// Adds the node of one insert: the built-in effect when there is one and it is enabled,
-/// otherwise a unity pass-through (bypass, or a kind this build does not have).
+/// otherwise a unity pass-through (bypass, or a kind this build does not have). A built-in that
+/// takes a sidechain and names a source is keyed: the source is returned with the node, for
+/// wiring once every strip exists.
 fn add_insert(
     graph: &mut Graph,
     add: &mut AddNode<'_>,
     project: &Project,
     id: DeviceId,
     shared: Shared<'_>,
-) -> NodeId {
+) -> (NodeId, Option<MixerRef>) {
     let Shared {
         sample_rate,
         max_block,
@@ -758,15 +982,25 @@ fn add_insert(
             }
         }
         Some(device) => match ow_dsp::find(&device.kind).filter(|info| !info.instrument) {
-            Some(info) => Box::new(DeviceNode::effect(
-                info,
-                make_device(info, device, sample_rate, max_block),
-            )),
+            Some(info) => {
+                let made = make_device(info, device, sample_rate, max_block);
+                match device.sidechain.filter(|_| info.sidechain) {
+                    Some(source) => {
+                        let node = add(
+                            graph,
+                            NodeKey::Device(id),
+                            Box::new(DeviceNode::keyed_effect(info, made)),
+                        );
+                        return (node, Some(source));
+                    }
+                    None => Box::new(DeviceNode::effect(info, made)),
+                }
+            }
             None => Box::new(GainNode::new(2, 1.0)),
         },
         None => Box::new(GainNode::new(2, 1.0)),
     };
-    add(graph, NodeKey::Device(id), node)
+    (add(graph, NodeKey::Device(id), node), None)
 }
 
 /// Adds the nodes of one strip and wires source, inserts and fader together.
@@ -779,7 +1013,9 @@ fn build_strip(
     shared: Shared<'_>,
     clips: Option<&mut ClipEnv<'_>>,
 ) -> StripNodes {
-    let Shared { meters, .. } = shared;
+    let Shared {
+        meters, mix, keys, ..
+    } = shared;
     // Source: the track's audio clips, or its instrument playing its MIDI clips. Both are
     // stereo nodes.
     let mut source: Option<NodeId> = None;
@@ -797,11 +1033,19 @@ fn build_strip(
                 .values()
                 .filter(|c| c.track == id && matches!(c.content, ClipContent::Audio { .. }))
                 .collect();
-            if !own.is_empty() {
+            let monitor = monitor_node(env, track);
+            if !own.is_empty() || monitor.is_some() {
                 let sum = add(graph, NodeKey::Clips(id), Box::new(GainNode::new(2, 1.0)));
                 let mut stereo = false;
                 for clip in own {
                     stereo |= add_audio_clip(graph, add, env, project, clip, sum);
+                }
+                if let Some((node, stereo_input)) = monitor {
+                    let node = add(graph, NodeKey::Monitor(id), node);
+                    // Both ends were just added as stereo nodes, so connecting cannot fail.
+                    let wired = connect_stereo(graph, node, sum);
+                    debug_assert!(wired.is_ok());
+                    stereo |= stereo_input;
                 }
                 mono_source = !stereo;
                 source = Some(sum);
@@ -810,12 +1054,14 @@ fn build_strip(
     }
 
     // The stage that follows the inserts: pan or balance, when it would change the signal.
-    let pan = pan_gains(strip.settings.pan, mono_source);
+    let pan = pan_gains(strip.settings.pan, mono_source, project.settings.pan_law);
     let needs_pan = pan != [1.0, 1.0];
-    let pre_sends = strip.sends.iter().any(|send| send.pre_fader);
+    // Pre-fader sends and sidechain keys both tap the signal before the fader.
+    let pre_taps = strip.sends.iter().any(|send| send.pre_fader) || keys.contains(&target);
 
     // Inserts in chain order, each fed by the node before it.
     let mut previous = source;
+    let mut keyed: Vec<(NodeId, MixerRef)> = Vec::new();
     let mut entry: Option<NodeId> = None;
     let mut wire: Vec<(NodeId, NodeId)> = Vec::new();
     // A bus or master with neither a source nor inserts has no node to receive what routes into
@@ -823,7 +1069,7 @@ fn build_strip(
     if !matches!(target, MixerRef::Track(_))
         && source.is_none()
         && strip.inserts.is_empty()
-        && (needs_pan || pre_sends)
+        && (needs_pan || pre_taps)
     {
         let node = add(
             graph,
@@ -834,7 +1080,8 @@ fn build_strip(
         previous = Some(node);
     }
     for device in &strip.inserts {
-        let node = add_insert(graph, add, project, *device, shared);
+        let (node, key) = add_insert(graph, add, project, *device, shared);
+        keyed.extend(key.map(|source| (node, source)));
         entry.get_or_insert(node);
         if let Some(from) = previous {
             wire.push((from, node));
@@ -850,7 +1097,7 @@ fn build_strip(
     }
 
     // The master's fader is a plain stereo gain too: its two outputs are the plan's output.
-    let mut fader_node = GainNode::new(2, fader_gain(project, target));
+    let mut fader_node = GainNode::new(2, mix.fader_gain(target));
     if let Some(bank) = meters
         && let Some(slot) = ow_ipc::meter_slot(project, target)
     {
@@ -870,6 +1117,7 @@ fn build_strip(
         entry,
         pre: previous,
         fader,
+        keyed,
     }
 }
 
@@ -883,10 +1131,21 @@ mod tests {
 
     use super::*;
     use crate::graph::nodes::GAIN_PARAM;
+    use crate::mixer::fader_gain;
     use crate::{Message, OfflineRenderer};
 
     const RATE: u32 = 48_000;
     const FRAMES: usize = 24_000;
+
+    #[test]
+    fn warp_threads_leave_a_core_to_the_audio_callback() {
+        assert_eq!(super::warp_threads(0), 1);
+        assert_eq!(super::warp_threads(1), 1);
+        assert_eq!(super::warp_threads(2), 1);
+        assert_eq!(super::warp_threads(3), 2);
+        assert_eq!(super::warp_threads(5), 4);
+        assert_eq!(super::warp_threads(64), super::MAX_WARP_THREADS);
+    }
 
     /// A media folder holding `audio/m.wav`: a mono 440 Hz sine of amplitude 0.2, one second.
     fn media_dir() -> (tempfile::TempDir, CompileContext) {
@@ -919,6 +1178,8 @@ mod tests {
                 sample_rate: RATE,
                 channels: 1,
                 frames: u64::from(RATE),
+                tempo: None,
+                key: None,
             },
         })
         .unwrap();
@@ -941,6 +1202,8 @@ mod tests {
                     ..Strip::default()
                 },
                 instrument: None,
+                input: None,
+                monitor: Default::default(),
             })),
         })
         .unwrap();
@@ -959,7 +1222,9 @@ mod tests {
                     gain_db: 0.0,
                     fade_in: 0.0,
                     fade_out: 0.0,
+                    warp: None,
                 },
+                take: None,
             }),
         })
         .unwrap();
@@ -1187,6 +1452,8 @@ mod tests {
                         ..Strip::default()
                     },
                     instrument: Some(synth),
+                    input: None,
+                    monitor: Default::default(),
                 },
                 clips: vec![Clip {
                     id: clip,
@@ -1204,6 +1471,7 @@ mod tests {
                         }],
                         controllers: vec![],
                     },
+                    take: None,
                 }],
                 devices: vec![device(synth, instrument_kind), device(fx, insert_kind)],
                 lanes: vec![],

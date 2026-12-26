@@ -434,6 +434,8 @@ fn telemetry_bank_writes_from_metered_faders_are_allocation_free() {
                 sample_rate: SAMPLE_RATE,
                 channels: 1,
                 frames: u64::from(SAMPLE_RATE) * 4,
+                tempo: None,
+                key: None,
             },
         })
         .unwrap();
@@ -448,6 +450,8 @@ fn telemetry_bank_writes_from_metered_faders_are_allocation_free() {
                 kind: TrackKind::Audio,
                 strip: Strip::default(),
                 instrument: None,
+                input: None,
+                monitor: Default::default(),
             })),
         })
         .unwrap();
@@ -467,7 +471,9 @@ fn telemetry_bank_writes_from_metered_faders_are_allocation_free() {
                     gain_db: 0.0,
                     fade_in: 0.0,
                     fade_out: 0.0,
+                    warp: None,
                 },
+                take: None,
             }),
         })
         .unwrap();
@@ -517,8 +523,26 @@ fn telemetry_bank_writes_from_metered_faders_are_allocation_free() {
         "meter saw the tone: {peak:?} {rms:?}"
     );
     assert!(bank.take_meter(0).unwrap().0[0] > 0.1, "master meter too");
+    let [momentary, short_term, integrated] = bank.loudness();
+    assert!(
+        momentary > -20.0 && short_term > -20.0 && integrated > -20.0,
+        "the master loudness meter ran: {momentary} {short_term} {integrated}"
+    );
+    assert!(compiled_has_loudness(editor.project(), &ctx, &bank));
     assert!(bank.position() > 0, "the transport position was published");
     assert_eq!(bank.cpu_load(), 0.25);
+}
+
+fn compiled_has_loudness(
+    project: &Project,
+    ctx: &CompileContext,
+    bank: &Arc<TelemetryBank>,
+) -> bool {
+    compile_project_metered(project, ctx, SAMPLE_RATE, MAX_BLOCK, Some(bank))
+        .unwrap()
+        .nodes
+        .get(NodeKey::Loudness)
+        .is_some()
 }
 
 /// The record tap (installing a set, pushing the input of every cycle into the takes, ending and
@@ -537,7 +561,10 @@ fn the_record_tap_is_allocation_free() {
         SAMPLE_RATE as usize,
     )
     .unwrap();
-    let (set, shared) = ow_engine::RecordSet::new(vec![producer], 2, LATENCY);
+    let (set, shared) = ow_engine::RecordSet::new(
+        vec![ow_engine::RecordTrack::new(0, 2, vec![producer])],
+        LATENCY,
+    );
     let (mut link, mut core) = builder().build();
     link.swap_plan(plan(0).0).unwrap();
     link.swap_record(set).unwrap();
@@ -564,6 +591,190 @@ fn the_record_tap_is_allocation_free() {
     let stats = writer.finish().unwrap();
     assert_eq!(stats.frames, shared.captured());
     assert_eq!(stats.dropped_frames, 0);
+}
+
+/// The loop browser's preview mixes into the output, ends, is replaced and is stopped under
+/// the allocation guard (the preview buffer is handed back, never freed on the audio thread).
+#[test]
+fn the_preview_is_allocation_free() {
+    use ow_engine::Preview;
+    let pcm = |frames: usize| ow_media::Pcm {
+        sample_rate: SAMPLE_RATE,
+        channels: vec![vec![0.5; frames], vec![0.25; frames]],
+    };
+    let (mut link, mut core) = builder().build();
+    link.swap_plan(plan(0).0).unwrap();
+    let mut output = vec![0.0_f32; 128];
+    let (first, first_handle) = Preview::new(pcm(2_000));
+    link.swap_preview(first).unwrap();
+    for _ in 0..40 {
+        core.process(&mut output, 2, None);
+    }
+    assert!(first_handle.finished(), "plays out and ends");
+    // A preview replaced while playing, then one stopped while playing.
+    let (second, second_handle) = Preview::new(pcm(100_000));
+    link.swap_preview(second).unwrap();
+    core.process(&mut output, 2, None);
+    let (third, third_handle) = Preview::new(pcm(100_000));
+    link.swap_preview(third).unwrap();
+    assert!(
+        !second_handle.finished(),
+        "the replaced preview fades out first"
+    );
+    for _ in 0..10 {
+        core.process(&mut output, 2, None);
+    }
+    assert!(second_handle.finished());
+    third_handle.stop();
+    for _ in 0..40 {
+        core.process(&mut output, 2, None);
+    }
+    assert!(third_handle.finished());
+    // Everything handed back is freed on the control thread.
+    link.collect_retired();
+}
+
+/// Replacing a preview is not a hard cut: the old one fades out under the new one's fade-in,
+/// so no sample steps by more than a small amount (a cut from 0.5 to 0 would step by 0.5).
+#[test]
+fn replacing_a_preview_has_no_discontinuity() {
+    use ow_engine::Preview;
+    let constant = |frames: usize, value: f32| ow_media::Pcm {
+        sample_rate: SAMPLE_RATE,
+        channels: vec![vec![value; frames]],
+    };
+    let (mut link, mut core) = builder().build();
+    link.swap_plan(plan(0).0).unwrap();
+    let mut heard = Vec::new();
+    let mut output = vec![0.0_f32; 128];
+    let mut cycle = |core: &mut ow_engine::AudioCore, heard: &mut Vec<f32>| {
+        core.process(&mut output, 2, None);
+        heard.extend(output.chunks(2).map(|f| f[0]));
+    };
+    link.swap_preview(Preview::new(constant(100_000, 0.5)).0)
+        .unwrap();
+    for _ in 0..40 {
+        cycle(&mut core, &mut heard);
+    }
+    link.swap_preview(Preview::new(constant(100_000, 0.5)).0)
+        .unwrap();
+    for _ in 0..40 {
+        cycle(&mut core, &mut heard);
+    }
+    let biggest = heard
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(biggest < 0.02, "largest step {biggest}");
+    link.collect_retired();
+}
+
+/// Loop-take switching and input monitoring run under the allocation guard: a short loop wraps
+/// every few cycles while recording (each wrap moves the tap to the next take's producer, the
+/// ones past the prepared takes are dropped and counted), a monitoring track plays two of the
+/// input's channels through its strip, and the count-in is audible through the metronome.
+#[test]
+fn loop_take_switching_and_input_monitoring_are_allocation_free() {
+    use ow_engine::{RecordSet, RecordTrack};
+    use ow_model::{InputChannels, MonitorMode, TrackInput};
+
+    const FRAMES: usize = 64;
+    const PASSES: usize = 3;
+    let mut editor = Editor::new(Project::new("monitor"));
+    let track = editor.alloc_id().unwrap();
+    editor
+        .apply(EditCommand::InsertTrack {
+            index: 0,
+            bundle: Box::new(Owned::new(Track {
+                id: track,
+                name: "vox".into(),
+                color: 0,
+                kind: TrackKind::Audio,
+                strip: Strip::default(),
+                instrument: None,
+                input: Some(TrackInput {
+                    channels: InputChannels::Stereo(1),
+                }),
+                monitor: MonitorMode::On,
+            })),
+        })
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    // Four input channels; the loop is a quarter of a beat (6000 frames at 120 BPM), so the
+    // tap wraps every 93 cycles or so.
+    let ctx = CompileContext::new(dir.path()).for_live(4);
+    let compiled =
+        compile_project_metered(editor.project(), &ctx, SAMPLE_RATE, MAX_BLOCK, None).unwrap();
+    assert!(compiled.nodes.get(NodeKey::Monitor(track)).is_some());
+    assert!(compiled.nodes.get(NodeKey::Metronome).is_some());
+
+    let mut writers = Vec::new();
+    let mut producers = Vec::new();
+    for pass in 0..PASSES {
+        let (writer, producer) = ow_media::RecordWriter::start(
+            &dir.path().join(format!("take-{pass}.wav")),
+            2,
+            SAMPLE_RATE,
+            SAMPLE_RATE as usize,
+        )
+        .unwrap();
+        writers.push(writer);
+        producers.push(producer);
+    }
+    let (set, shared) = RecordSet::new(vec![RecordTrack::new(1, 2, producers)], 0);
+    let (mut link, mut core) = builder().build();
+    link.swap_timeline(compiled.timeline).unwrap();
+    link.swap_plan(compiled.plan).unwrap();
+    link.swap_record(set).unwrap();
+    for command in [
+        TransportCommand::SetLoop {
+            enabled: true,
+            start_beats: 0.0,
+            end_beats: 0.25,
+        },
+        TransportCommand::SetMetronome {
+            enabled: false,
+            count_in_bars: 1,
+        },
+        TransportCommand::SetRecordArm(true),
+        TransportCommand::Play,
+    ] {
+        assert!(link.send(Message::Transport(command)));
+    }
+
+    let mut output = vec![0.0_f32; FRAMES * 2];
+    let input = vec![0.25_f32; FRAMES * 4];
+    let mut peak = 0.0_f32;
+    // A bar of count-in at 120 BPM is 96000 frames, then five loop passes of 6000 frames.
+    let cycles = (96_000 + 5 * 6_000) / FRAMES + 8;
+    for cycle in 0..cycles {
+        core.process(&mut output, 2, Some(&input));
+        if cycle > 4 {
+            peak = peak.max(output.iter().fold(0.0, |m, s| m.max(s.abs())));
+        }
+        if cycle == 10 {
+            assert!(!shared.started(), "nothing is recorded during the count-in");
+        }
+    }
+    assert!(
+        peak > 0.2,
+        "the monitored input and the clicks are audible: {peak}"
+    );
+    assert!(shared.started());
+    assert_eq!(shared.passes(), PASSES);
+    // Six passes began (the last one partly); three had no take to go to.
+    assert_eq!(shared.dropped_passes(), 3);
+    for pass in 0..PASSES {
+        assert_eq!(shared.pass_captured(pass), 6_000, "pass {pass}");
+    }
+    assert!(link.send(Message::EndRecording));
+    core.process(&mut output, 2, Some(&input));
+    link.collect_retired();
+    for (pass, writer) in writers.into_iter().enumerate() {
+        let stats = writer.finish().unwrap();
+        assert_eq!(stats.frames, shared.pass_captured(pass));
+        assert_eq!(stats.dropped_frames, 0);
+    }
 }
 
 /// The MIDI-clip player, the synth and the three built-in effects as inserts run under the
@@ -599,6 +810,8 @@ fn the_midi_clip_player_and_synth_are_allocation_free() {
                         ..Strip::default()
                     },
                     instrument: Some(synth),
+                    input: None,
+                    monitor: Default::default(),
                 },
                 clips: vec![Clip {
                     id: clip,
@@ -609,8 +822,25 @@ fn the_midi_clip_player_and_synth_are_allocation_free() {
                     muted: false,
                     content: ClipContent::Midi {
                         notes,
-                        controllers: vec![],
+                        controllers: vec![
+                            ow_model::Controller {
+                                beat: 0.5,
+                                controller: 1,
+                                value: 64,
+                            },
+                            ow_model::Controller {
+                                beat: 1.0,
+                                controller: 64,
+                                value: 127,
+                            },
+                            ow_model::Controller {
+                                beat: 3.0,
+                                controller: 64,
+                                value: 0,
+                            },
+                        ],
                     },
+                    take: None,
                 }],
                 devices: std::iter::once((synth, "builtin.synth"))
                     .chain(effects.iter().copied().zip([
@@ -719,6 +949,8 @@ fn the_mix_stages_and_the_limiter_are_allocation_free() {
                             ..Strip::default()
                         },
                         instrument: Some(synth),
+                        input: None,
+                        monitor: Default::default(),
                     },
                     clips: vec![Clip {
                         id: clip,
@@ -729,8 +961,25 @@ fn the_mix_stages_and_the_limiter_are_allocation_free() {
                         muted: false,
                         content: ClipContent::Midi {
                             notes,
-                            controllers: vec![],
+                            controllers: vec![
+                                ow_model::Controller {
+                                    beat: 0.5,
+                                    controller: 1,
+                                    value: 64,
+                                },
+                                ow_model::Controller {
+                                    beat: 1.0,
+                                    controller: 64,
+                                    value: 127,
+                                },
+                                ow_model::Controller {
+                                    beat: 3.0,
+                                    controller: 64,
+                                    value: 0,
+                                },
+                            ],
                         },
+                        take: None,
                     }],
                     devices: vec![Device {
                         id: synth,
@@ -884,4 +1133,579 @@ fn the_mix_stages_and_the_limiter_are_allocation_free() {
         assert!(buffer.iter().all(|s| s.abs() <= ceiling), "cycle {cycle}");
     }
     assert!(heard > 0.05, "the mix sounded: {heard}");
+}
+
+/// Stage 19 mixer nodes under the allocation guard: a compressor keyed from another track whose
+/// key passes a latent limiter (a four-input device node fed through delay compensation), a
+/// group bus that is soloed, a solo-safe track, a -4.5 dB pan law and the master loudness meter,
+/// across stops, restarts and loop wraps.
+#[test]
+fn the_sidechain_groups_and_loudness_meter_are_allocation_free() {
+    use ow_model::{Bus, BusId, Device, DeviceBundle, DeviceId, DeviceSlot, Output, PanLaw};
+    let mut editor = Editor::new(Project::new("routing"));
+    let synth_track = |editor: &mut Editor, output: Output, key: u8| {
+        let track = editor.alloc_id().unwrap();
+        let synth = editor.alloc_id().unwrap();
+        let clip = editor.alloc_id().unwrap();
+        let notes: Vec<ow_model::Note> = (0..16)
+            .map(|i| ow_model::Note {
+                start: f64::from(i) * 0.25,
+                length: 0.2,
+                key,
+                velocity: 127,
+            })
+            .collect();
+        editor
+            .apply(EditCommand::InsertTrack {
+                index: editor.project().tracks.len(),
+                bundle: Box::new(Owned {
+                    item: Track {
+                        id: track,
+                        name: "Synth".into(),
+                        color: 0,
+                        kind: TrackKind::Midi,
+                        strip: Strip {
+                            settings: ow_model::StripSettings {
+                                pan: 0.4,
+                                output,
+                                ..Default::default()
+                            },
+                            ..Strip::default()
+                        },
+                        instrument: Some(synth),
+                        input: None,
+                        monitor: Default::default(),
+                    },
+                    clips: vec![Clip {
+                        id: clip,
+                        track,
+                        name: "notes".into(),
+                        start: 0.0,
+                        length: 4.0,
+                        muted: false,
+                        content: ClipContent::Midi {
+                            notes,
+                            controllers: vec![],
+                        },
+                        take: None,
+                    }],
+                    devices: vec![Device {
+                        id: synth,
+                        kind: "builtin.synth".into(),
+                        name: "synth".into(),
+                        enabled: true,
+                        params: Default::default(),
+                        state: vec![],
+                        sidechain: None,
+                    }],
+                    lanes: vec![],
+                }),
+            })
+            .unwrap();
+        track
+    };
+    let insert = |editor: &mut Editor, strip: MixerRef, kind: &str, params: &[(u32, f64)]| {
+        let id: DeviceId = editor.alloc_id().unwrap();
+        let index = editor.project().strip(strip).unwrap().inserts.len();
+        editor
+            .apply(EditCommand::InsertDevice {
+                slot: DeviceSlot::Insert { strip, index },
+                bundle: Box::new(DeviceBundle {
+                    device: Device {
+                        id,
+                        kind: kind.into(),
+                        name: kind.into(),
+                        enabled: true,
+                        params: params.iter().copied().collect(),
+                        state: vec![],
+                        sidechain: None,
+                    },
+                    lanes: vec![],
+                }),
+            })
+            .unwrap();
+        id
+    };
+    let group: BusId = editor.alloc_id().unwrap();
+    editor
+        .apply(EditCommand::InsertBus {
+            index: 0,
+            bundle: Box::new(Owned::new(Bus {
+                id: group,
+                name: "Group".into(),
+                color: 0,
+                strip: Strip::default(),
+            })),
+        })
+        .unwrap();
+    let bass = synth_track(&mut editor, Output::Bus(group), 36);
+    let kick = synth_track(&mut editor, Output::Bus(group), 48);
+    let safe = synth_track(&mut editor, Output::Master, 60);
+    insert(
+        &mut editor,
+        MixerRef::Track(kick),
+        "builtin.limiter",
+        &[(0, -1.0), (2, 0.003)],
+    );
+    let compressor = insert(
+        &mut editor,
+        MixerRef::Track(bass),
+        "builtin.compressor",
+        &[(0, -30.0), (1, 8.0)],
+    );
+    editor
+        .apply(EditCommand::SetDeviceSidechain {
+            device: compressor,
+            source: Some(MixerRef::Track(kick)),
+        })
+        .unwrap();
+    let mut settings = editor
+        .project()
+        .strip(MixerRef::Bus(group))
+        .unwrap()
+        .settings;
+    settings.solo = true;
+    editor
+        .apply(EditCommand::SetStripSettings {
+            target: MixerRef::Bus(group),
+            settings,
+        })
+        .unwrap();
+    let mut settings = editor
+        .project()
+        .strip(MixerRef::Track(safe))
+        .unwrap()
+        .settings;
+    settings.solo_safe = true;
+    editor
+        .apply(EditCommand::SetStripSettings {
+            target: MixerRef::Track(safe),
+            settings,
+        })
+        .unwrap();
+    let mut project_settings = editor.project().settings.clone();
+    project_settings.pan_law = PanLaw::Compromise4_5Db;
+    editor
+        .apply(EditCommand::SetSettings {
+            settings: project_settings,
+        })
+        .unwrap();
+
+    let bank = Arc::new(TelemetryBank::new());
+    let compiled = compile_project_metered(
+        editor.project(),
+        &CompileContext::default(),
+        SAMPLE_RATE,
+        MAX_BLOCK,
+        Some(&bank),
+    )
+    .unwrap();
+    assert!(compiled.nodes.get(NodeKey::Loudness).is_some());
+    assert!(
+        compiled.plan.output_latency() >= 144,
+        "the limiter's lookahead"
+    );
+    let (mut link, mut core) = builder().build();
+    link.swap_timeline(compiled.timeline).unwrap();
+    link.swap_plan(compiled.plan).unwrap();
+    assert!(link.send(Message::Transport(TransportCommand::SetLoop {
+        enabled: true,
+        start_beats: 0.0,
+        end_beats: 2.0,
+    })));
+    assert!(link.send(Message::Transport(TransportCommand::Play)));
+    let mut buffer = vec![0.0_f32; 64 * 2];
+    let mut heard = 0.0_f32;
+    for cycle in 0..3000_u32 {
+        if cycle == 1400 {
+            assert!(link.send(Message::Transport(TransportCommand::Stop)));
+        }
+        if cycle == 1500 {
+            assert!(link.send(Message::Transport(TransportCommand::Play)));
+        }
+        core.process(&mut buffer, 2, None);
+        heard = buffer.iter().fold(heard, |m, s| m.max(s.abs()));
+        assert!(buffer.iter().all(|s| s.is_finite()));
+    }
+    assert!(heard > 0.05, "the mix sounded: {heard}");
+    assert!(bank.loudness()[0].is_finite(), "{:?}", bank.loudness());
+}
+
+/// An edit during playback recompiles and swaps the plan; the master loudness meter lives in the
+/// compile context, so its integrated value carries across the swap (it restarts only when
+/// playback starts), and nothing in the swap or the shared meter allocates on the audio thread.
+#[test]
+fn the_master_loudness_survives_plan_swaps_during_playback() {
+    use ow_model::{Device, StripSettings};
+    let mut editor = Editor::new(Project::new("loudness"));
+    let track = editor.alloc_id().unwrap();
+    let synth = editor.alloc_id().unwrap();
+    let clip = editor.alloc_id().unwrap();
+    editor
+        .apply(EditCommand::InsertTrack {
+            index: 0,
+            bundle: Box::new(Owned {
+                item: Track {
+                    id: track,
+                    name: "Pad".into(),
+                    color: 0,
+                    kind: TrackKind::Midi,
+                    strip: Strip::default(),
+                    instrument: Some(synth),
+                    input: None,
+                    monitor: Default::default(),
+                },
+                clips: vec![Clip {
+                    id: clip,
+                    track,
+                    name: "held".into(),
+                    start: 0.0,
+                    length: 64.0,
+                    muted: false,
+                    content: ClipContent::Midi {
+                        notes: vec![ow_model::Note {
+                            start: 0.0,
+                            length: 64.0,
+                            key: 57,
+                            velocity: 100,
+                        }],
+                        controllers: vec![],
+                    },
+                    take: None,
+                }],
+                devices: vec![Device {
+                    id: synth,
+                    kind: "builtin.synth".into(),
+                    name: "synth".into(),
+                    enabled: true,
+                    params: Default::default(),
+                    state: vec![],
+                    sidechain: None,
+                }],
+                lanes: vec![],
+            }),
+        })
+        .unwrap();
+    // One context for every compile, as the app keeps it.
+    let ctx = CompileContext::default();
+    let bank = Arc::new(TelemetryBank::new());
+    let compile = |project: &Project| {
+        compile_project_metered(project, &ctx, SAMPLE_RATE, MAX_BLOCK, Some(&bank)).unwrap()
+    };
+    let compiled = compile(editor.project());
+    let (mut link, mut core) = builder().build();
+    link.swap_timeline(compiled.timeline).unwrap();
+    link.swap_plan(compiled.plan).unwrap();
+    assert!(link.send(Message::Transport(TransportCommand::Play)));
+    let mut buffer = vec![0.0_f32; 64 * 2];
+    // About four seconds of playback.
+    for _ in 0..3000 {
+        core.process(&mut buffer, 2, None);
+    }
+    let before = bank.loudness()[2];
+    assert!(
+        before.is_finite() && before > -40.0,
+        "integrated measured: {before}"
+    );
+
+    // An edit mid-playback (the fader moves by 0.1 dB): a recompile and a plan swap.
+    editor
+        .apply(EditCommand::SetStripSettings {
+            target: MixerRef::Track(track),
+            settings: StripSettings {
+                gain_db: -0.1,
+                ..StripSettings::default()
+            },
+        })
+        .unwrap();
+    let compiled = compile(editor.project());
+    link.swap_plan(compiled.plan).unwrap();
+    for _ in 0..20 {
+        core.process(&mut buffer, 2, None);
+    }
+    let after = bank.loudness()[2];
+    assert!(
+        after.is_finite() && (after - before).abs() < 0.5,
+        "integrated carried across the swap: {before} then {after}"
+    );
+
+    // A stop and a new start restarts it.
+    assert!(link.send(Message::Transport(TransportCommand::Stop)));
+    for _ in 0..10 {
+        core.process(&mut buffer, 2, None);
+    }
+    assert!(link.send(Message::Transport(TransportCommand::Play)));
+    for _ in 0..3 {
+        core.process(&mut buffer, 2, None);
+    }
+    assert_eq!(bank.loudness()[2], f32::NEG_INFINITY, "restarted on play");
+}
+
+/// A loudness state created at 48 kHz feeding a node prepared at 44.1 kHz: the audio thread
+/// reconfigures the meter for the node's rate without allocating, and a 997 Hz sine at -20 dBFS on
+/// both channels still measures -20 LUFS.
+#[test]
+fn the_loudness_meter_reconfigures_for_a_new_rate_without_allocating() {
+    use ow_engine::{LoudnessNode, LoudnessState};
+    const RATE: u32 = 44_100;
+    let state = Arc::new(LoudnessState::new());
+    let bank = Arc::new(TelemetryBank::new());
+    let mut graph = Graph::new();
+    let amplitude = 10.0_f32.powf(-20.0 / 20.0);
+    let osc = graph.add_node(Box::new(OscillatorNode::new(997.0, amplitude)));
+    let meter = graph.add_node(Box::new(LoudnessNode::new(
+        Arc::clone(&state),
+        Arc::clone(&bank),
+    )));
+    graph.connect(osc, 0, meter, 0).unwrap();
+    graph.connect(osc, 0, meter, 1).unwrap();
+    graph.set_master(meter).unwrap();
+    let plan = graph.compile(RATE, MAX_BLOCK).unwrap();
+    let (mut link, mut core) = builder().build();
+    link.swap_plan(plan).unwrap();
+    assert!(link.send(Message::Transport(TransportCommand::Play)));
+    let mut buffer = vec![0.0_f32; 64 * 2];
+    // Five seconds at 44.1 kHz.
+    for _ in 0..(RATE as usize * 5 / 64) {
+        core.process(&mut buffer, 2, None);
+    }
+    let [momentary, short_term, integrated] = bank.loudness();
+    for (name, value) in [
+        ("momentary", momentary),
+        ("short-term", short_term),
+        ("integrated", integrated),
+    ] {
+        assert!((value + 20.0).abs() < 0.15, "{name}: {value}");
+    }
+}
+
+/// Live MIDI input under the allocation guard: messages stamped on the stream's frame clock reach
+/// an armed MIDI track's synth (a flip of the arming flag in the middle releases held keys) and
+/// the MIDI half of the record tap across loop wraps, with nothing allocated or freed.
+#[test]
+fn live_midi_input_and_the_midi_tap_are_allocation_free() {
+    let mut editor = Editor::new(Project::new("live midi"));
+    let track = editor.alloc_id().unwrap();
+    let synth = editor.alloc_id().unwrap();
+    editor
+        .apply(EditCommand::InsertTrack {
+            index: 0,
+            bundle: Box::new(Owned {
+                item: Track {
+                    id: track,
+                    name: "Keys".into(),
+                    color: 0,
+                    kind: TrackKind::Midi,
+                    strip: Strip::default(),
+                    instrument: Some(synth),
+                    input: None,
+                    monitor: Default::default(),
+                },
+                clips: vec![],
+                devices: vec![ow_model::Device {
+                    id: synth,
+                    kind: "builtin.synth".into(),
+                    name: "Synth".into(),
+                    enabled: true,
+                    params: Default::default(),
+                    state: vec![],
+                    sidechain: None,
+                }],
+                lanes: vec![],
+            }),
+        })
+        .unwrap();
+    let ctx = CompileContext::default();
+    let armed = ctx.armed.clone();
+    armed.set(track, true);
+    let compiled =
+        compile_project_metered(editor.project(), &ctx, SAMPLE_RATE, MAX_BLOCK, None).unwrap();
+
+    let mut core_builder = builder().midi_clock(ow_engine::MidiClock::StreamFrames);
+    let mut midi = core_builder.producer_ring(1024);
+    let (mut link, mut core) = core_builder.build();
+    link.swap_timeline(compiled.timeline).unwrap();
+    link.swap_plan(compiled.plan).unwrap();
+    let (sender, mut recorded) = ow_engine::producer_ring(1 << 14);
+    let (set, shared) = ow_engine::RecordSet::new(vec![], 0);
+    link.swap_record(set.with_midi(sender)).unwrap();
+    assert!(link.send(Message::Transport(TransportCommand::SetLoop {
+        enabled: true,
+        start_beats: 0.0,
+        end_beats: 1.0,
+    })));
+    assert!(link.send(Message::Transport(TransportCommand::SetRecordArm(true))));
+    assert!(link.send(Message::Transport(TransportCommand::Play)));
+
+    let stamp = |frame: u64| (frame as f64 * 1e6 / f64::from(SAMPLE_RATE)).round() as u64;
+    let mut buffer = vec![0.0_f32; 64 * 2];
+    let mut heard = 0.0_f32;
+    for cycle in 0..2000_u64 {
+        if cycle % 500 == 250 {
+            // Disarm while keys are held, then arm again.
+            armed.set(track, false);
+        } else if cycle % 500 == 0 {
+            armed.set(track, true);
+        }
+        let key = 36 + (cycle % 48) as u8;
+        for (frame, status, data2) in [(cycle * 64 + 10, 0x90, 100), (cycle * 64 + 70, 0x80, 0)] {
+            midi.push(Message::MidiIn {
+                message: MidiMessage {
+                    status,
+                    data1: key,
+                    data2,
+                },
+                timestamp_us: stamp(frame),
+            });
+        }
+        core.process(&mut buffer, 2, None);
+        heard = buffer.iter().fold(heard, |m, s| m.max(s.abs()));
+        assert!(buffer.iter().all(|s| s.is_finite()));
+    }
+    assert!(heard > 0.05, "the armed synth played the input: {heard}");
+    assert!(shared.midi_passes() > 3, "the loop wrapped while recording");
+    assert!(link.send(Message::EndRecording));
+    core.process(&mut buffer, 2, None);
+    assert!(shared.done());
+    link.collect_retired();
+    let mut events = 0;
+    while recorded.pop().is_some() {
+        events += 1;
+    }
+    assert!(events > 1000, "{events} messages recorded");
+}
+
+/// Both built-in synthesizers, with every modulation path on (unison, LFO, filter envelope,
+/// feedback), playing live MIDI through the engine cycle under the allocation guard.
+#[test]
+fn the_built_in_synthesizers_are_allocation_free_in_the_cycle() {
+    let synth_params: std::collections::BTreeMap<u32, f64> = [
+        (8, 1.0),
+        (13, 0.7),
+        (17, 0.5),
+        (20, 0.1),
+        (23, 36.0),
+        (28, 4.0),
+        (30, 0.3),
+        (31, 12.0),
+        (32, 0.3),
+        (33, 6.0),
+        (35, 0.8),
+    ]
+    .into();
+    let fm_params: std::collections::BTreeMap<u32, f64> =
+        [(0, 4.0), (1, 0.5), (13, 0.6), (21, 0.5), (29, 0.7)].into();
+    for (kind, params) in [("builtin.synth", synth_params), ("builtin.fm", fm_params)] {
+        let mut editor = Editor::new(Project::new("synths"));
+        let track = editor.alloc_id().unwrap();
+        let device = editor.alloc_id().unwrap();
+        editor
+            .apply(EditCommand::InsertTrack {
+                index: 0,
+                bundle: Box::new(Owned {
+                    item: Track {
+                        id: track,
+                        name: "Keys".into(),
+                        color: 0,
+                        kind: TrackKind::Midi,
+                        strip: Strip::default(),
+                        instrument: Some(device),
+                        input: None,
+                        monitor: Default::default(),
+                    },
+                    clips: vec![],
+                    devices: vec![ow_model::Device {
+                        id: device,
+                        kind: kind.into(),
+                        name: "Synth".into(),
+                        enabled: true,
+                        params,
+                        state: vec![],
+                        sidechain: None,
+                    }],
+                    lanes: vec![],
+                }),
+            })
+            .unwrap();
+        let ctx = CompileContext::default();
+        ctx.armed.set(track, true);
+        let compiled =
+            compile_project_metered(editor.project(), &ctx, SAMPLE_RATE, MAX_BLOCK, None).unwrap();
+        let mut core_builder = builder().midi_clock(ow_engine::MidiClock::StreamFrames);
+        let mut midi = core_builder.producer_ring(1024);
+        let (mut link, mut core) = core_builder.build();
+        link.swap_timeline(compiled.timeline).unwrap();
+        link.swap_plan(compiled.plan).unwrap();
+        assert!(link.send(Message::Transport(TransportCommand::Play)));
+        let stamp = |frame: u64| (frame as f64 * 1e6 / f64::from(SAMPLE_RATE)).round() as u64;
+        let mut buffer = vec![0.0_f32; 64 * 2];
+        let mut heard = 0.0_f32;
+        for cycle in 0..1500_u64 {
+            let key = 36 + (cycle % 48) as u8;
+            for (frame, status, data2) in [(cycle * 64 + 10, 0x90, 100), (cycle * 64 + 70, 0x80, 0)]
+            {
+                midi.push(Message::MidiIn {
+                    message: MidiMessage {
+                        status,
+                        data1: key,
+                        data2,
+                    },
+                    timestamp_us: stamp(frame),
+                });
+            }
+            // Mod wheel moves every cycle; the pedal is down for three cycles of six, so its
+            // lift releases the voices it held.
+            for (frame, controller, value) in [
+                (cycle * 64 + 5, 1, (cycle * 37 % 128) as u8),
+                (cycle * 64 + 40, 64, if cycle % 6 < 3 { 127 } else { 0 }),
+            ] {
+                midi.push(Message::MidiIn {
+                    message: MidiMessage {
+                        status: 0xB0,
+                        data1: controller,
+                        data2: value,
+                    },
+                    timestamp_us: stamp(frame),
+                });
+            }
+            core.process(&mut buffer, 2, None);
+            heard = buffer.iter().fold(heard, |m, s| m.max(s.abs()));
+            assert!(buffer.iter().all(|s| s.is_finite()), "{kind} cycle {cycle}");
+        }
+        assert!(heard > 0.02, "{kind} played the input: {heard}");
+    }
+}
+
+/// Ordering a full block of events (clip capacity, reversed, with many same-frame controller
+/// changes) neither allocates nor reorders same-frame controller changes.
+#[test]
+fn ordering_a_full_block_of_events_is_allocation_free() {
+    use ow_dsp::Event;
+    use ow_engine::MAX_EVENTS_PER_BLOCK;
+    let mut events: Vec<Event> = (0..MAX_EVENTS_PER_BLOCK as u32)
+        .rev()
+        .map(|i| match i % 4 {
+            0 => Event::note_on(i / 8, (i % 128) as u8, 100),
+            1 => Event::note_off(i / 8, (i % 128) as u8),
+            // Alternating pedal values: arrival order must survive.
+            _ => Event::control_change(i / 8, 64, if i % 8 < 4 { 127 } else { 0 }),
+        })
+        .collect();
+    let arrival: Vec<Event> = events
+        .iter()
+        .copied()
+        .filter(|e| matches!(e.kind, ow_dsp::EventKind::ControlChange { .. }))
+        .collect();
+    let mut scratch = Vec::with_capacity(MAX_EVENTS_PER_BLOCK);
+    assert_no_alloc::assert_no_alloc(|| ow_engine::device::order_events(&mut events, &mut scratch));
+    assert!(events.windows(2).all(|w| w[0].offset <= w[1].offset));
+    // Per frame, the controller changes appear in the order they arrived.
+    let sorted: Vec<Event> = events
+        .iter()
+        .copied()
+        .filter(|e| matches!(e.kind, ow_dsp::EventKind::ControlChange { .. }))
+        .collect();
+    let mut expected = arrival;
+    expected.sort_by_key(|e| e.offset); // stable
+    assert_eq!(sorted, expected);
 }

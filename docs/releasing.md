@@ -46,7 +46,7 @@ The build job asserts `codesign -dv` reports `Signature=adhoc`, that the signatu
 
 Because the app is not notarized, Gatekeeper blocks the first launch of a downloaded copy. Either right-click `OpenWave Studio.app` and choose Open (on newer macOS: Open Anyway in System Settings > Privacy & Security), or run `xattr -dr com.apple.quarantine "/path/to/OpenWave Studio.app"`. Updates installed by the updater are not quarantined, so this is needed once per manual download.
 
-Ad-hoc signing binds the macOS privacy (TCC) microphone grant to the code-directory hash, so each new build may ask for microphone access again.
+Ad-hoc signing binds the macOS privacy (TCC) microphone grant to the code-directory hash, so each new build may ask for microphone access again. Unverified: whether an update installed over an allowed build really prompts again has not been observed on a Mac; the stage 14 manual check (first record press on a clean Mac, then a later update) records it.
 
 ## Verifying a download
 
@@ -81,7 +81,7 @@ Note that a fresh dispatch always gets a new, higher run number. To publish an o
 
 ## Update behavior in the app
 
-The channel defaults to the one the running version was released on (a version containing `-experimental` follows experimental, anything else main) and can be switched in Settings. Checks run 20 s after start and every 6 h; a newer build downloads in the background and installs when the app quits, or at once with "Restart now". After a channel switch exactly one check accepts any different version (so experimental can move back to the current stable); it is not saved. Linux installs without `$APPIMAGE` (deb, rpm) are package-managed: no checks, no feed requests, and the panel says "Update OpenWave Studio through your package manager". Portable builds update themselves as described in [Portable builds](#portable-builds).
+The channel defaults to the one the running version was released on (a version containing `-experimental` follows experimental, anything else main) and can be switched in Settings. Checks run 20 s after start and every 6 h; a newer build downloads in the background and installs when the app quits, or at once with "Restart to update" in the menu bar. The menu bar also shows the installed version (tagged "experimental" on that channel), which opens Settings › About. There, the Updates section has the channel choice (Main: stable releases; Experimental: every build of the experimental branch, may be unstable) and "Check and install updates", which checks now and, when a build is found, downloads it, installs it and restarts. After a channel switch exactly one check accepts any different version (so experimental can move back to the current stable); it is not saved. Linux installs without `$APPIMAGE` (deb, rpm) are package-managed: no checks, no feed requests, and the panel says "Update OpenWave Studio through your package manager". Portable builds update themselves as described in [Portable builds](#portable-builds).
 
 ## Portable builds
 

@@ -40,6 +40,8 @@ fn hardening_ids_stay_within_the_javascript_safe_range() {
             kind: TrackKind::Midi,
             strip: Strip::default(),
             instrument: None,
+            input: None,
+            monitor: Default::default(),
         })),
     })
     .unwrap();
@@ -55,6 +57,7 @@ fn hardening_ids_stay_within_the_javascript_safe_range() {
                 notes: vec![],
                 controllers: vec![],
             },
+            take: None,
         }),
     };
     for bad in [MAX_ID + 1, u64::MAX] {
@@ -136,7 +139,7 @@ fn hardening_pre_migration_copy_is_kept_outside_the_rotation() {
         .expect("older file is preserved");
     let name = copy.file_name().unwrap().to_str().unwrap().to_owned();
     assert!(
-        name.starts_with("pre-migration-v1-") && name.ends_with(".json"),
+        name.starts_with(&format!("pre-migration-v{FORMAT_VERSION}-")) && name.ends_with(".json"),
         "{name}"
     );
     assert_eq!(fs::read(&copy).unwrap(), original);
@@ -160,7 +163,7 @@ fn hardening_pre_migration_copy_is_kept_outside_the_rotation() {
 fn hardening_older_builds_refuse_newer_files() {
     let mut text = String::from_utf8(to_json(&reference_project()).unwrap()).unwrap();
     text = text.replace(
-        "\"format_version\": 1",
+        &format!("\"format_version\": {FORMAT_VERSION}"),
         &format!("\"format_version\": {}", FORMAT_VERSION + 1),
     );
     assert!(matches!(
@@ -263,6 +266,8 @@ fn hardening_windows_reserved_names_are_rejected() {
         sample_rate: 48_000,
         channels: 1,
         frames: 1,
+        tempo: None,
+        key: None,
     };
     assert!(
         ed.apply(EditCommand::AddMedia {
@@ -292,13 +297,13 @@ fn hardening_sidechain_cycles_are_refused() {
     let before = ed.project().clone();
     // The synth listening to its own track, or to the bus its track feeds, is a feedback loop.
     for source in [MixerRef::Track(keys.id), MixerRef::Bus(bus)] {
-        assert_eq!(
-            ed.apply(EditCommand::SetDeviceSidechain {
-                device: synth,
-                source: Some(source)
-            }),
-            Err(EditError::RoutingCycle),
-            "{source:?}"
+        let refused = ed.apply(EditCommand::SetDeviceSidechain {
+            device: synth,
+            source: Some(source),
+        });
+        assert!(
+            matches!(&refused, Err(EditError::RoutingCycle(cycle)) if cycle.contains("Keys")),
+            "{source:?}: {refused:?}"
         );
         assert!(ed.project().same_content(&before));
     }
@@ -315,4 +320,70 @@ fn hardening_sidechain_cycles_are_refused() {
     looped.devices.get_mut(&synth).unwrap().sidechain = Some(MixerRef::Track(keys.id));
     assert!(looped.validate().is_err());
     assert!(to_json(&looped).is_err());
+}
+
+/// Saving over a v1 file keeps it byte for byte as `pre-migration-v1-*.json` first.
+#[test]
+fn hardening_a_v1_file_is_backed_up_before_the_first_v2_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let v1 = fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v1/project.json"),
+    )
+    .unwrap();
+    fs::write(dir.path().join("project.json"), &v1).unwrap();
+    let copy = bundle::preserve_old_version(dir.path(), FORMAT_VERSION)
+        .unwrap()
+        .expect("a v1 file is older than this build");
+    assert!(
+        copy.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("pre-migration-v1-")
+    );
+    assert_eq!(fs::read(copy).unwrap(), v1);
+}
+
+/// Saving over a v3 file keeps it byte for byte as `pre-migration-v3-*.json` first.
+#[test]
+fn hardening_a_v3_file_is_backed_up_before_the_first_v4_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let v3 = fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v3/project.json"),
+    )
+    .unwrap();
+    fs::write(dir.path().join("project.json"), &v3).unwrap();
+    let copy = bundle::preserve_old_version(dir.path(), FORMAT_VERSION)
+        .unwrap()
+        .expect("a v3 file is older than this build");
+    assert!(
+        copy.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("pre-migration-v3-")
+    );
+    assert_eq!(fs::read(copy).unwrap(), v3);
+}
+
+/// Saving over a v2 file keeps it byte for byte as `pre-migration-v2-*.json` first.
+#[test]
+fn hardening_a_v2_file_is_backed_up_before_the_first_v3_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let v2 = fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v2/project.json"),
+    )
+    .unwrap();
+    fs::write(dir.path().join("project.json"), &v2).unwrap();
+    let copy = bundle::preserve_old_version(dir.path(), FORMAT_VERSION)
+        .unwrap()
+        .expect("a v2 file is older than this build");
+    assert!(
+        copy.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("pre-migration-v2-")
+    );
+    assert_eq!(fs::read(copy).unwrap(), v2);
 }

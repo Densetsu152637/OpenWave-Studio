@@ -6,11 +6,12 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use crate::ids::DeviceId;
 use crate::model::{
-    AutomationLane, AutomationTarget, AuxSend, Bus, Clip, ClipContent, Device, Marker, MediaItem,
-    MixerRef, Note, Output, Pattern, Project, ProjectSettings, Strip, Track, TrackKind,
+    AutomationLane, AutomationTarget, AuxSend, Bus, Clip, ClipContent, Device, InputChannels,
+    Marker, MediaItem, Note, Output, Pattern, Project, ProjectSettings, Strip, Track, TrackKind,
+    Warp, WarpMarker,
 };
+use crate::routing;
 
 /// Longest name, in characters.
 pub const MAX_NAME_CHARS: usize = 256;
@@ -20,8 +21,22 @@ pub const MAX_BEAT: f64 = 1.0e9;
 pub const MIN_GAIN_DB: f64 = -144.0;
 /// Highest gain accepted, in dB.
 pub const MAX_GAIN_DB: f64 = 48.0;
+/// Slowest and fastest source tempo a warp or a detected tempo may state, in beats per minute.
+pub const MIN_WARP_BPM: f64 = 20.0;
+/// See [`MIN_WARP_BPM`].
+pub const MAX_WARP_BPM: f64 = 999.0;
+/// Largest pitch shift of a warped clip, in semitones either way.
+pub const MAX_TRANSPOSE_SEMITONES: f64 = 24.0;
+/// Largest source frame a warp marker may name (2^40: about 260 years at 48 kHz), so frame
+/// arithmetic in the engine can never overflow.
+pub const MAX_MARKER_FRAME: u64 = 1 << 40;
+/// Most warp markers one clip may carry.
+pub const MAX_WARP_MARKERS: usize = 256;
 /// Longest device kind, format tag or media path, in bytes.
 const MAX_TAG_BYTES: usize = 512;
+
+/// Input channels a track can name (the first channel of its input), exclusive.
+pub const MAX_INPUT_CHANNELS: u16 = 256;
 /// Largest id an entity may have: 2^53 - 1, so ids survive a round trip through JavaScript
 /// numbers in the UI.
 pub const MAX_ID: u64 = (1 << 53) - 1;
@@ -167,6 +182,13 @@ pub(crate) fn check_settings(settings: &ProjectSettings) -> Result {
             return bad("settings.loop_range", "must end after it starts");
         }
     }
+    if let Some(range) = settings.punch_range {
+        position("settings.punch_range.start", range.start)?;
+        position("settings.punch_range.end", range.end)?;
+        if range.end <= range.start {
+            return bad("settings.punch_range", "must end after it starts");
+        }
+    }
     Ok(())
 }
 
@@ -202,6 +224,56 @@ pub(crate) fn check_media(item: &MediaItem) -> Result {
     }
     if !(1..=256).contains(&item.channels) {
         return bad("media.channels", "must be 1 to 256");
+    }
+    if let Some(tempo) = item.tempo {
+        ranged("media.tempo", tempo, MIN_WARP_BPM, MAX_WARP_BPM)?;
+    }
+    if let Some(key) = item.key {
+        if key.tonic > 11 {
+            return bad("media.key.tonic", "must be 0 to 11");
+        }
+        ranged("media.key.confidence", key.confidence, 0.0, 1.0)?;
+    }
+    Ok(())
+}
+
+/// Checks the stretch settings of an audio clip.
+fn check_warp(warp: &Warp) -> Result {
+    ranged(
+        "content.warp.source_bpm",
+        warp.source_bpm,
+        MIN_WARP_BPM,
+        MAX_WARP_BPM,
+    )?;
+    ranged(
+        "content.warp.transpose_semitones",
+        warp.transpose_semitones,
+        -MAX_TRANSPOSE_SEMITONES,
+        MAX_TRANSPOSE_SEMITONES,
+    )?;
+    if warp.markers.len() > MAX_WARP_MARKERS {
+        return bad(
+            "content.warp.markers",
+            format!("at most {MAX_WARP_MARKERS} markers"),
+        );
+    }
+    let mut previous: Option<&WarpMarker> = None;
+    for (index, marker) in warp.markers.iter().enumerate() {
+        position(&format!("content.warp.markers[{index}].beat"), marker.beat)?;
+        if marker.source_frame > MAX_MARKER_FRAME {
+            return bad(
+                format!("content.warp.markers[{index}].source_frame"),
+                format!("at most {MAX_MARKER_FRAME}"),
+            );
+        }
+        if previous.is_some_and(|p| marker.source_frame <= p.source_frame || marker.beat <= p.beat)
+        {
+            return bad(
+                format!("content.warp.markers[{index}]"),
+                "markers must rise in both source frame and beat",
+            );
+        }
+        previous = Some(marker);
     }
     Ok(())
 }
@@ -246,8 +318,8 @@ impl Project {
             check_marker(marker).map_err(|e| prefix(&format!("markers[{}]", marker.id.0), e))?;
         }
         self.check_device_ownership()?;
-        if !self.routing_is_acyclic() {
-            return bad("routing", "buses route into each other in a cycle");
+        if let Some(cycle) = self.routing_cycle() {
+            return bad("routing", format!("signal flows in a loop: {cycle}"));
         }
         Ok(())
     }
@@ -352,6 +424,18 @@ impl Project {
                 return bad("instrument", format!("unknown device {}", instrument.0));
             }
         }
+        if let Some(input) = track.input {
+            if track.kind != TrackKind::Audio {
+                return bad("input", "only audio tracks have an input");
+            }
+            let (InputChannels::Mono(first) | InputChannels::Stereo(first)) = input.channels;
+            if first >= MAX_INPUT_CHANNELS {
+                return bad(
+                    "input",
+                    format!("channel must be below {MAX_INPUT_CHANNELS}"),
+                );
+            }
+        }
         Ok(())
     }
 
@@ -368,14 +452,34 @@ impl Project {
         let Some(track) = self.track(clip.track) else {
             return bad("track", format!("unknown track {}", clip.track.0));
         };
+        if let Some(take) = clip.take {
+            if !matches!(clip.content, ClipContent::Audio { .. }) {
+                return bad("take", "only audio clips can be takes");
+            }
+            if take.active
+                && self.clips.values().any(|other| {
+                    other.id != clip.id
+                        && other.track == clip.track
+                        && other
+                            .take
+                            .is_some_and(|t| t.group == take.group && t.active)
+                })
+            {
+                return bad("take", "another take of this group is already active");
+            }
+        }
         match &clip.content {
             ClipContent::Audio {
                 media,
                 gain_db,
                 fade_in,
                 fade_out,
+                warp,
                 ..
             } => {
+                if let Some(warp) = warp {
+                    check_warp(warp)?;
+                }
                 if track.kind != TrackKind::Audio {
                     return bad("content", "audio clips belong on audio tracks");
                 }
@@ -489,76 +593,10 @@ impl Project {
         Ok(())
     }
 
-    /// True when signal flow never returns to a strip: following outputs, sends and sidechain
-    /// sources (a source feeds the strip holding the device) finds no cycle. Iterative, so a long
-    /// chain in a hostile file cannot overflow the stack.
-    pub(crate) fn routing_is_acyclic(&self) -> bool {
-        let mut edges: HashMap<MixerRef, Vec<MixerRef>> = HashMap::new();
-        let mut nodes: Vec<MixerRef> = vec![MixerRef::Master];
-        let mut add_strip = |at: MixerRef, strip: &Strip, instrument: Option<DeviceId>| {
-            nodes.push(at);
-            let targets = edges.entry(at).or_default();
-            if let Output::Bus(target) = strip.settings.output {
-                targets.push(MixerRef::Bus(target));
-            }
-            targets.extend(strip.sends.iter().map(|s| MixerRef::Bus(s.target)));
-            let devices = strip.inserts.iter().copied().chain(instrument);
-            let mut sources = Vec::new();
-            for device in devices {
-                if let Some(source) = self.devices.get(&device).and_then(|d| d.sidechain) {
-                    sources.push(source);
-                }
-            }
-            sources
-        };
-        let mut sidechains: Vec<(MixerRef, MixerRef)> = Vec::new();
-        for track in &self.tracks {
-            let at = MixerRef::Track(track.id);
-            for source in add_strip(at, &track.strip, track.instrument) {
-                sidechains.push((source, at));
-            }
-        }
-        for bus in &self.buses {
-            let at = MixerRef::Bus(bus.id);
-            for source in add_strip(at, &bus.strip, None) {
-                sidechains.push((source, at));
-            }
-        }
-        for source in add_strip(MixerRef::Master, &self.master, None) {
-            sidechains.push((source, MixerRef::Master));
-        }
-        for (source, owner) in sidechains {
-            edges.entry(source).or_default().push(owner);
-        }
-        // 0 = unvisited, 1 = on the current path, 2 = done.
-        let mut state: HashMap<MixerRef, u8> = HashMap::new();
-        for start in nodes {
-            if state.get(&start).copied().unwrap_or(0) != 0 {
-                continue;
-            }
-            let mut stack = vec![(start, 0_usize)];
-            state.insert(start, 1);
-            while let Some((node, next)) = stack.last().copied() {
-                let targets = edges.get(&node).map(Vec::as_slice).unwrap_or(&[]);
-                if let Some(&target) = targets.get(next) {
-                    if let Some(top) = stack.last_mut() {
-                        top.1 += 1;
-                    }
-                    match state.get(&target).copied().unwrap_or(0) {
-                        1 => return false,
-                        0 => {
-                            state.insert(target, 1);
-                            stack.push((target, 0));
-                        }
-                        _ => {}
-                    }
-                } else {
-                    state.insert(node, 2);
-                    stack.pop();
-                }
-            }
-        }
-        true
+    /// The loop in the signal flow, named for an error message, if there is one (see
+    /// [`routing::find_cycle`]).
+    pub(crate) fn routing_cycle(&self) -> Option<String> {
+        routing::find_cycle(self).map(|cycle| routing::describe_cycle(self, &cycle))
     }
 }
 

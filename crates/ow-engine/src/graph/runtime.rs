@@ -5,19 +5,22 @@
 #![allow(unsafe_code)]
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::thread;
 
 use assert_no_alloc::assert_no_alloc;
 
 use super::NodeId;
 use crate::plan::RenderPlan;
-use crate::record::RecordSet;
+use crate::preview::Preview;
+use crate::record::{PendingMidi, RecordSet};
 use crate::rings::{ProducerRing, RingSender, producer_ring};
 use crate::sched::AbortOnPanic;
 use crate::sched::denormal::DenormalGuard;
 use crate::sched::pool::{Pool, PoolConfig, Shared};
-use crate::transport::{Timeline, TimelineSwapError, Transport, TransportCommand, TransportState};
+use crate::transport::{
+    BlockTiming, Timeline, TimelineSwapError, Transport, TransportCommand, TransportState,
+};
 use crate::workgroup::AudioWorkgroup;
 
 /// Capacity of the timeline ring (and, plus two, of its retire ring).
@@ -26,6 +29,39 @@ const TIMELINE_QUEUE: usize = 4;
 /// Capacity of the record-set ring (and, plus two, of its retire ring): at most one recording is
 /// live, so a few slots are plenty.
 const RECORD_QUEUE: usize = 2;
+
+/// Most live MIDI messages the core holds between receiving them and their block.
+const MIDI_PENDING: usize = 4096;
+
+/// How far (in seconds) a live MIDI message's timestamp may lie before and after the start of the
+/// cycle that receives it; a stamp further away is placed at the nearest limit (a bad clock must
+/// not park a message for ever).
+const MIDI_WINDOW_PAST: i64 = 2;
+const MIDI_WINDOW_FUTURE_MS: i64 = 500;
+
+/// The clock the audio thread uses to place the timestamps of live MIDI input.
+///
+/// A message carries the time it was received. The core reads the clock at the start of every
+/// cycle and places a message at the stream frame `cycle_start_frame + (stamp - clock) * rate`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MidiClock {
+    /// The wall clock the MIDI layer stamps messages with ([`ow_io::now_micros`]). Placement is
+    /// as accurate as the handler thread's wake-up after the hardware event.
+    #[default]
+    Wall,
+    /// Time is the stream's own frame counter divided by the sample rate, so a message stamped
+    /// `frame * 1e6 / rate` lands on exactly that stream frame however late it is delivered.
+    /// For tests driven through the mock backend.
+    StreamFrames,
+}
+
+/// Capacity of the preview ring (and, plus two, of its retire ring): one preview plays at a
+/// time and a new one replaces it.
+const PREVIEW_QUEUE: usize = 2;
+
+/// Sample rate assumed for the block timing of a cycle that has no plan (only the frame
+/// positions matter to the record tap, not the rate).
+const NO_PLAN_RATE: u32 = 48_000;
 
 /// Largest worker count [`CoreBuilder::workers`] accepts.
 pub const MAX_WORKERS: usize = 64;
@@ -69,6 +105,15 @@ pub enum Message {
     /// Finish the recording in progress: the audio thread pushes no more frames to it and hands
     /// it back to the control thread (see [`crate::record`]). Harmless when none is running.
     EndRecording,
+    /// Live MIDI input from a (non control-surface) port: reaches the instruments of armed
+    /// tracks and the record tap, placed on the block by `timestamp_us` (see [`MidiClock`]).
+    MidiIn {
+        /// The message.
+        message: MidiMessage,
+        /// Time the MIDI layer received it, in microseconds on [`ow_io::now_micros`]'s clock
+        /// (or the test's, with [`MidiClock::StreamFrames`]).
+        timestamp_us: u64,
+    },
     /// Deliver MIDI to a node.
     Midi {
         /// Target node.
@@ -89,6 +134,8 @@ pub struct Telemetry {
     plan_swaps: AtomicU64,
     unrouted: AtomicU64,
     position: AtomicU64,
+    /// `ow_ipc::TRANSPORT_*` bits at the end of the last cycle.
+    transport_flags: AtomicU8,
     /// Nodes run per DSP thread: index 0 is the callback thread, `1..` the workers.
     nodes_run: Box<[AtomicU64]>,
     realtime_workers: AtomicU32,
@@ -103,6 +150,7 @@ impl Telemetry {
             plan_swaps: AtomicU64::new(0),
             unrouted: AtomicU64::new(0),
             position: AtomicU64::new(0),
+            transport_flags: AtomicU8::new(0),
             nodes_run: (0..threads).map(|_| AtomicU64::new(0)).collect(),
             realtime_workers: AtomicU32::new(0),
             unpromoted_workers: AtomicU32::new(0),
@@ -175,6 +223,10 @@ impl Telemetry {
     pub fn transport_position(&self) -> u64 {
         self.position.load(Ordering::Relaxed)
     }
+    /// What the transport was doing at the end of the last cycle, as `ow_ipc::TRANSPORT_*` bits.
+    pub fn transport_flags(&self) -> u8 {
+        self.transport_flags.load(Ordering::Relaxed)
+    }
 }
 
 /// The plan ring was full; the plan is handed back so the caller can retry.
@@ -203,6 +255,7 @@ pub struct CoreBuilder {
     rings: Vec<ProducerRing<Message>>,
     pool: PoolConfig,
     timeline: Timeline,
+    clock: MidiClock,
 }
 
 impl CoreBuilder {
@@ -216,7 +269,14 @@ impl CoreBuilder {
             rings: Vec::new(),
             pool: PoolConfig::default(),
             timeline: Timeline::default(),
+            clock: MidiClock::default(),
         }
+    }
+
+    /// The clock that places live MIDI timestamps (default [`MidiClock::Wall`]).
+    pub fn midi_clock(mut self, clock: MidiClock) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// Number of DSP worker threads that help the callback thread run each cycle (the user's
@@ -303,6 +363,9 @@ impl CoreBuilder {
         let (record_tx, record_rx) = producer_ring::<Box<RecordSet>>(RECORD_QUEUE);
         let (record_retire_tx, record_retire_rx) =
             producer_ring::<Box<RecordSet>>(RECORD_QUEUE + 2);
+        let (preview_tx, preview_rx) = producer_ring::<Box<Preview>>(PREVIEW_QUEUE);
+        let (preview_retire_tx, preview_retire_rx) =
+            producer_ring::<Box<Preview>>(PREVIEW_QUEUE + 2);
         let telemetry = Arc::new(Telemetry::new(self.pool.workers + 1));
         let pool = Pool::spawn(&self.pool, &telemetry);
         let mut rings = Vec::with_capacity(self.rings.len() + 1);
@@ -317,6 +380,8 @@ impl CoreBuilder {
                 retired_timelines: timeline_retire_rx,
                 records: record_tx,
                 retired_records: record_retire_rx,
+                previews: preview_tx,
+                retired_previews: preview_retire_rx,
                 telemetry: Arc::clone(&telemetry),
                 sched: Arc::clone(pool.shared()),
             },
@@ -334,9 +399,19 @@ impl CoreBuilder {
                 retire_records: record_retire_tx,
                 record: None,
                 pending_retire_record: None,
+                previews: preview_rx,
+                retire_previews: preview_retire_tx,
+                preview: None,
+                fading_preview: None,
+                pending_retire_preview: None,
                 transport: TransportState::new(),
                 telemetry,
                 pool,
+                clock: self.clock,
+                stream_frames: 0,
+                cycle_us: 0,
+                midi_pending: Vec::with_capacity(MIDI_PENDING),
+                midi_seq: 0,
             },
         )
     }
@@ -357,9 +432,28 @@ pub struct ControlLink {
     retired_timelines: ProducerRing<Box<Timeline>>,
     records: RingSender<Box<RecordSet>>,
     retired_records: ProducerRing<Box<RecordSet>>,
+    previews: RingSender<Box<Preview>>,
+    retired_previews: ProducerRing<Box<Preview>>,
     telemetry: Arc<Telemetry>,
     sched: Arc<Shared>,
 }
+
+/// The preview ring was full; the preview is handed back so the caller can retry.
+pub struct PreviewSwapError(pub Box<Preview>);
+
+impl std::fmt::Debug for PreviewSwapError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PreviewSwapError(preview ring full)")
+    }
+}
+
+impl std::fmt::Display for PreviewSwapError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the preview ring is full")
+    }
+}
+
+impl std::error::Error for PreviewSwapError {}
 
 /// The record ring was full; the set is handed back so the caller can retry.
 pub struct RecordSwapError(pub Box<RecordSet>);
@@ -407,6 +501,15 @@ impl ControlLink {
             .map_err(RecordSwapError)
     }
 
+    /// Queues a preview for the audio thread to mix into the output from its next cycle on; it
+    /// replaces a preview that is still playing. Returns the preview if the ring is full.
+    pub fn swap_preview(&mut self, preview: Preview) -> Result<(), PreviewSwapError> {
+        self.collect_retired();
+        self.previews
+            .try_push(Box::new(preview))
+            .map_err(PreviewSwapError)
+    }
+
     /// Drops timelines, recordings and plans the audio thread has retired (this is where their
     /// memory is freed) and returns how many plans. A DSP worker may still be leaving a just-retired plan; this waits
     /// (yielding) until none is, which takes at most a few instructions of the worker's time.
@@ -416,6 +519,9 @@ impl ControlLink {
         }
         while let Some(set) = self.retired_records.pop() {
             drop(set);
+        }
+        while let Some(preview) = self.retired_previews.pop() {
+            drop(preview);
         }
         let mut dropped = 0;
         while let Some(plan) = self.retired.pop() {
@@ -474,9 +580,25 @@ pub struct AudioCore {
     record: Option<Box<RecordSet>>,
     /// A recording that ended and waits for room in the retire ring.
     pending_retire_record: Option<Box<RecordSet>>,
+    previews: ProducerRing<Box<Preview>>,
+    retire_previews: RingSender<Box<Preview>>,
+    /// The preview being mixed into the output, until it ends.
+    preview: Option<Box<Preview>>,
+    /// The preview a newer one replaced, fading out.
+    fading_preview: Option<Box<Preview>>,
+    /// A preview that ended and waits for room in the retire ring.
+    pending_retire_preview: Option<Box<Preview>>,
     transport: TransportState,
     telemetry: Arc<Telemetry>,
     pool: Pool,
+    clock: MidiClock,
+    /// Frames rendered since the core was built.
+    stream_frames: u64,
+    /// The clock's reading at the start of the cycle.
+    cycle_us: u64,
+    /// Live MIDI messages placed on the stream frame counter, sorted by frame, until their block.
+    midi_pending: Vec<PendingMidi>,
+    midi_seq: u64,
 }
 
 impl AudioCore {
@@ -507,8 +629,8 @@ impl AudioCore {
     ///
     /// `input` is the device's interleaved input audio for this cycle (same frame count as
     /// `out`), or `None` when there is none. While the transport is recording and a
-    /// [`RecordSet`] is installed, the input is pushed into its takes (see [`crate::record`]);
-    /// otherwise it is ignored.
+    /// [`RecordSet`] is installed, the input is pushed into its takes (see [`crate::record`]),
+    /// and the plan's input monitors play the channels they route; otherwise it is ignored.
     pub fn process(&mut self, out: &mut [f32], channels: usize, input: Option<&[f32]>) {
         // A panicking node aborts the process rather than leaving workers and the device
         // callback in an inconsistent cycle.
@@ -525,26 +647,98 @@ impl AudioCore {
         self.swap_pending_plan();
         self.swap_pending_timeline();
         self.swap_pending_record();
+        let rate = self
+            .current
+            .as_deref()
+            .map_or(NO_PLAN_RATE, |plan| plan.data().sample_rate);
+        self.cycle_us = match self.clock {
+            MidiClock::Wall => ow_io::now_micros(),
+            MidiClock::StreamFrames => {
+                (self.stream_frames as f64 * 1e6 / f64::from(rate.max(1))) as u64
+            }
+        };
+        self.swap_pending_preview();
         self.drain_rings();
+        if self.midi_pending.len() > 1 {
+            self.midi_pending
+                .sort_unstable_by_key(|event| (event.frame, event.seq));
+        }
         self.flush_record();
         out.fill(0.0);
         let channels = channels.max(1);
         let total = out.len() / channels;
-        self.capture_input(total, input);
+        // The input with its channels per frame; 0 channels marks a buffer that is not a whole
+        // number of frames (counted as skipped when recording, not monitored).
+        let input = input.map(|buffer| {
+            let per_frame = if total > 0 && buffer.len() % total == 0 {
+                buffer.len() / total
+            } else {
+                0
+            };
+            (buffer, per_frame)
+        });
+        let chunk_of = |done: usize, frames: usize| {
+            input.map(|(buffer, per_frame)| {
+                if per_frame == 0 {
+                    (buffer, 0)
+                } else {
+                    (
+                        &buffer[done * per_frame..(done + frames) * per_frame],
+                        per_frame,
+                    )
+                }
+            })
+        };
         let mut done = 0;
         while done < total {
             let Some(plan) = self.current.as_deref() else {
-                // No plan: silence, but keep the transport moving.
-                let block = self.transport.begin_block(total - done);
+                // No plan: silence, but keep the transport moving (and the recording running).
+                let frames = total - done;
+                let block = self.transport.begin_block(frames);
+                let chunk_start = self.stream_frames;
+                let ready = self
+                    .midi_pending
+                    .partition_point(|event| event.frame < (chunk_start + frames as u64) as i64);
+                if let Some(set) = self.record.as_deref_mut() {
+                    let timing = BlockTiming::new(block, &self.timeline, NO_PLAN_RATE);
+                    set.tap(
+                        timing,
+                        chunk_of(done, frames),
+                        (chunk_start, &self.midi_pending[..ready]),
+                    );
+                }
+                self.midi_pending.drain(..ready);
+                self.stream_frames += frames as u64;
                 self.transport.end_block(&block, &self.timeline);
                 break;
             };
             let data = plan.data();
             let frames = (total - done).min(data.max_block);
             let block = self.transport.begin_block(frames);
-            // SAFETY: this is the audio thread and the previous cycle of this plan finished;
-            // `self.timeline` is replaced only between cycles, so it outlives this one.
-            unsafe { data.begin_cycle(frames, block, &self.timeline) };
+            let chunk = chunk_of(done, frames);
+            let chunk_start = self.stream_frames;
+            // The live MIDI messages of this chunk: to the record tap, and to the nodes that
+            // play them (between cycles, like every message into the plan).
+            let ready = self
+                .midi_pending
+                .partition_point(|event| event.frame < (chunk_start + frames as u64) as i64);
+            if let Some(set) = self.record.as_deref_mut() {
+                let timing = BlockTiming::new(block, &self.timeline, data.sample_rate);
+                set.tap(timing, chunk, (chunk_start, &self.midi_pending[..ready]));
+            }
+            for event in &self.midi_pending[..ready] {
+                let offset = (event.frame - chunk_start as i64).clamp(0, frames as i64 - 1);
+                // SAFETY: audio thread, between cycles (no node runs yet).
+                unsafe { data.live_midi(offset as u32, event.message) };
+            }
+            self.midi_pending.drain(..ready);
+            // SAFETY: this is the audio thread and the previous cycle of this plan finished
+            // (no node runs); `self.timeline` is replaced only between cycles, so it outlives
+            // this one.
+            unsafe {
+                data.feed_input(chunk, frames);
+                data.begin_cycle(frames, block, &self.timeline);
+            }
             self.pool.wake();
             let ran = data.work(|| false);
             data.finish();
@@ -565,10 +759,32 @@ impl AudioCore {
             }
             done += frames;
             self.transport.end_block(&block, &self.timeline);
+            self.stream_frames += frames as u64;
         }
+        if let Some(preview) = self.preview.as_deref_mut() {
+            preview.mix(out, channels);
+        }
+        if let Some(preview) = self.fading_preview.as_deref_mut() {
+            preview.mix(out, channels);
+        }
+        self.flush_preview();
         self.telemetry
             .position
             .store(self.transport.position(), Ordering::Relaxed);
+        let state = self.transport.summary();
+        let mut flags = 0;
+        for (on, bit) in [
+            (state.playing, ow_ipc::TRANSPORT_PLAYING),
+            (state.counting_in, ow_ipc::TRANSPORT_COUNTING_IN),
+            (state.recording, ow_ipc::TRANSPORT_RECORDING),
+        ] {
+            if on {
+                flags |= bit;
+            }
+        }
+        self.telemetry
+            .transport_flags
+            .store(flags, Ordering::Relaxed);
     }
 
     /// Hands a previously swapped-out plan back to the control thread; keeps it for the next
@@ -644,22 +860,46 @@ impl AudioCore {
         }
     }
 
-    /// The input tap: while the transport is recording, pushes this cycle's input into the
-    /// recording's takes. Allocation free.
-    fn capture_input(&mut self, frames: usize, input: Option<&[f32]>) {
-        let (Some(set), Some(input)) = (self.record.as_deref_mut(), input) else {
-            return;
-        };
-        let transport = self.transport.summary();
-        if frames == 0 || !transport.recording || set.is_ended() {
+    /// Installs a queued preview; one that is playing is ended and retired.
+    fn swap_pending_preview(&mut self) {
+        if self.pending_retire_preview.is_some() {
             return;
         }
-        if input.len() % frames != 0 {
-            // Counted, so the stop reports the loss instead of a silently short take.
-            set.skip_frames(frames);
-            return;
+        if let Some(new) = self.previews.pop() {
+            // The preview that was playing keeps playing while it fades out (no hard cut); one
+            // that was still fading from an earlier replacement is ended and retired.
+            if let Some(mut old) = self.preview.replace(new) {
+                old.fade_out();
+                if let Some(mut fading) = self.fading_preview.replace(old) {
+                    fading.end();
+                    self.pending_retire_preview = Some(fading);
+                }
+            }
+            self.flush_preview();
         }
-        set.capture(transport.position, input, input.len() / frames);
+    }
+
+    /// Hands an ended preview back to the control thread; keeps it for the next cycle when the
+    /// retire ring is full, so the audio thread never frees it.
+    fn flush_preview(&mut self) {
+        if self.pending_retire_preview.is_none()
+            && self.preview.as_deref().is_some_and(Preview::is_ended)
+        {
+            self.pending_retire_preview = self.preview.take();
+        }
+        if self.pending_retire_preview.is_none()
+            && self
+                .fading_preview
+                .as_deref()
+                .is_some_and(Preview::is_ended)
+        {
+            self.pending_retire_preview = self.fading_preview.take();
+        }
+        if let Some(preview) = self.pending_retire_preview.take()
+            && let Err(preview) = self.retire_previews.try_push(preview)
+        {
+            self.pending_retire_preview = Some(preview);
+        }
     }
 
     fn drain_rings(&mut self) {
@@ -670,8 +910,15 @@ impl AudioCore {
             telemetry,
             timeline,
             record,
+            midi_pending,
+            midi_seq,
+            stream_frames,
+            cycle_us,
             ..
         } = self;
+        let rate = current
+            .as_deref()
+            .map_or(NO_PLAN_RATE, |plan| plan.data().sample_rate);
         for ring in rings.iter_mut() {
             while let Some(message) = ring.pop() {
                 let routed = match message {
@@ -679,6 +926,29 @@ impl AudioCore {
                     Message::SetParam { node, param, value } => current
                         .as_deref()
                         .is_some_and(|plan| unsafe { plan.data().set_param(node, param, value) }),
+                    Message::MidiIn {
+                        message,
+                        timestamp_us,
+                    } => {
+                        let behind_us = *cycle_us as i128 - i128::from(timestamp_us);
+                        let delta = (-(behind_us as f64) * f64::from(rate) / 1e6).round() as i64;
+                        let window = (
+                            -MIDI_WINDOW_PAST * i64::from(rate),
+                            MIDI_WINDOW_FUTURE_MS * i64::from(rate) / 1000,
+                        );
+                        let frame = *stream_frames as i64 + delta.clamp(window.0, window.1);
+                        if midi_pending.len() < midi_pending.capacity() {
+                            midi_pending.push(PendingMidi {
+                                frame,
+                                seq: *midi_seq,
+                                message,
+                            });
+                            *midi_seq += 1;
+                            true
+                        } else {
+                            false
+                        }
+                    }
                     Message::Midi { node, message, .. } => current
                         .as_deref()
                         .is_some_and(|plan| unsafe { plan.data().midi(node, message) }),

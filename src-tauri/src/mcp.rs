@@ -35,9 +35,10 @@ use ow_ipc::{
 };
 use ow_mcp::listener::{McpListener, announce_disabled};
 use ow_mcp::tools::{
-    AnalyzeArgs, AudioAction, AudioSettingsArgs, EditArgs, EditorAction, ExportWavArgs,
-    ImportAudioArgs, PluginEditorArgs, ProjectAction, ProjectArgs, RecordAction, RecordArgs,
-    TransportAction, TransportArgs,
+    AnalyzeArgs, AudioAction, AudioSettingsArgs, EditArgs, EditorAction, ExportMidiArgs,
+    ExportWavArgs, ImportAudioArgs, ImportMidiArgs, LibraryPreviewAction, LibraryPreviewArgs,
+    LibraryScanAction, LibraryScanArgs, LibrarySearchArgs, MidiEditArgs, PluginEditorArgs,
+    ProjectAction, ProjectArgs, RecordAction, RecordArgs, TransportAction, TransportArgs,
 };
 use ow_mcp::{Server, ToolBackend, ToolCall, ToolError, ToolOutput, endpoint};
 use serde_json::{Value, json};
@@ -65,6 +66,11 @@ pub trait Host: Send + Sync + 'static {
     fn plugins(&self) -> &Plugins;
     /// Tells the UI that the plugin list changed. The default does nothing (no UI in tests).
     fn plugins_changed(&self) {}
+    /// The folder the app keeps caches in (the library index). The default is a folder in the
+    /// system's temporary directory, for tests.
+    fn cache_dir(&self) -> std::path::PathBuf {
+        std::env::temp_dir().join("openwave-studio-cache")
+    }
 }
 
 /// The host in the running app: Tauri's managed state.
@@ -81,6 +87,10 @@ impl Host for AppHost {
 
     fn plugins(&self) -> &Plugins {
         self.0.state::<Plugins>().inner()
+    }
+
+    fn cache_dir(&self) -> std::path::PathBuf {
+        self.0.state::<Paths>().cache_dir.clone()
     }
 
     fn plugins_changed(&self) {
@@ -133,7 +143,13 @@ impl ToolBackend for AppBackend {
             ToolCall::Transport(args) => self.transport(&args),
             ToolCall::Project(args) => self.project(&args),
             ToolCall::ImportAudio(args) => self.import_audio(&args),
+            ToolCall::LibraryScan(args) => self.library_scan(&args),
+            ToolCall::LibrarySearch(args) => self.library_search(&args),
+            ToolCall::LibraryPreview(args) => self.library_preview(&args),
             ToolCall::Record(args) => self.record(&args),
+            ToolCall::MidiEdit(args) => self.midi_edit(&args),
+            ToolCall::ImportMidi(args) => self.import_midi(&args),
+            ToolCall::ExportMidi(args) => self.export_midi(&args),
             ToolCall::Analyze(args) => self.analyze(args),
             ToolCall::ExportWav(args) => self.export_wav(args),
             ToolCall::AudioSettings(args) => self.audio_settings(&args),
@@ -397,8 +413,8 @@ impl AppBackend {
     }
 
     /// The engine status and the transport position. With `measure_motion` also whether the
-    /// transport is playing: the engine publishes no play flag, so the position must advance in
-    /// two consecutive samples by about the time that passed (a locate is a jump, not playing).
+    /// transport is playing or counting in, from the flags the audio thread publishes (a locate
+    /// while stopped is not playing).
     /// With `target_beats` (after a locate) it waits up to about 100 ms for the engine to reach
     /// that position, and reports the requested target when it has not yet.
     fn transport_state(&self, measure_motion: bool, target_beats: Option<f64>) -> (Value, String) {
@@ -423,23 +439,10 @@ impl AppBackend {
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
-        let moving = measure_motion.then(|| {
-            const STEP: Duration = Duration::from_millis(30);
-            let expected = f64::from(rate) * STEP.as_secs_f64();
-            let advanced = |from: u64, to: u64| {
-                let delta = to.wrapping_sub(from) as f64;
-                to > from && delta > expected * 0.3 && delta < expected * 3.0
-            };
-            let first = bank.position();
-            std::thread::sleep(STEP);
-            let second = bank.position();
-            std::thread::sleep(STEP);
-            let third = bank.position();
-            advanced(first, second) && advanced(second, third)
-        });
         let position = bank.position();
         let beats = requested.unwrap_or_else(|| tempo.samples_to_beats(position as f64, rate));
         let status = engine_state.status();
+        let moving = measure_motion.then_some(status.moving || status.counting_in);
         let summary = format!(
             "Position {beats:.3} beats{}; audio {}{}.",
             if confirmed {
@@ -461,6 +464,8 @@ impl AppBackend {
                 "position_confirmed": confirmed,
                 "sample_rate": rate,
                 "moving": moving,
+                "counting_in": status.counting_in,
+                "recording": status.recording,
                 "engine": to_json(&status).unwrap_or(Value::Null),
             }),
             summary,
@@ -545,12 +550,122 @@ impl AppBackend {
         Ok(ToolOutput::new(to_json(&reply)?, summary))
     }
 
+    fn library_scan(&self, args: &LibraryScanArgs) -> Result<ToolOutput, String> {
+        let ipc = self.ipc();
+        let status = match args.action {
+            LibraryScanAction::Scan => {
+                let dirs = self.engine_state().preferences().paths.library_dirs;
+                let roots = crate::ipc::library::roots_of(&dirs);
+                let cache = crate::ipc::library::index_cache_path(&self.host.cache_dir());
+                ipc.library_scan_background(&roots, &cache, args.force)?
+            }
+            LibraryScanAction::Status => ipc.library_status(),
+            LibraryScanAction::Cancel => {
+                let was_running = ipc.library_cancel();
+                let mut status = ipc.library_status();
+                status.cancelled |= was_running;
+                status
+            }
+        };
+        let summary = if status.scanning {
+            format!(
+                "Scanning: {} of {} files done, {} in the library so far.",
+                status.done, status.total, status.entries
+            )
+        } else {
+            format!(
+                "{} files in the library ({} analysed, {} from the cache, {} could not be analysed){}.",
+                status.entries,
+                status.analysed,
+                status.cached,
+                status.failed,
+                if status.cancelled {
+                    "; the scan was stopped"
+                } else {
+                    ""
+                }
+            )
+        };
+        Ok(ToolOutput::new(to_json(&status)?, summary))
+    }
+
+    fn library_search(&self, args: &LibrarySearchArgs) -> Result<ToolOutput, String> {
+        let key = match args.key.as_deref() {
+            Some(text) => {
+                let key = ow_media::library::LibraryKey::parse(text).ok_or_else(|| {
+                    format!("\"{text}\" is not a key; try Am, F#, C#min or Ebmajor")
+                })?;
+                Some(ow_ipc::LibraryKey {
+                    tonic: key.tonic,
+                    minor: key.minor,
+                })
+            }
+            None => None,
+        };
+        let query = ow_ipc::LibraryQuery {
+            text: args.text.clone().unwrap_or_default(),
+            tags: args.tags.clone(),
+            bpm_min: args.bpm_min,
+            bpm_max: args.bpm_max,
+            include_half_double: args.include_half_double,
+            key,
+            limit: args.limit.unwrap_or(50).clamp(1, 500),
+        };
+        let cache = crate::ipc::library::index_cache_path(&self.host.cache_dir());
+        let reply = self.ipc().library_search(&query, &cache);
+        let summary = if reply.total == 0 {
+            "The library is empty: add folders (audio_settings set paths.libraryDirs) and run library_scan.".to_owned()
+        } else {
+            format!(
+                "{} of {} files match; listing {}.",
+                reply.matched,
+                reply.total,
+                reply.entries.len()
+            )
+        };
+        Ok(ToolOutput::new(to_json(&reply)?, summary))
+    }
+
+    fn library_preview(&self, args: &LibraryPreviewArgs) -> Result<ToolOutput, String> {
+        let engine = self.engine_state().engine();
+        match args.action {
+            LibraryPreviewAction::Start => {
+                let path = args.path.as_deref().ok_or("start needs `path`")?;
+                let reply = self.ipc().library_preview(
+                    engine,
+                    Path::new(path),
+                    args.semitones.unwrap_or(0.0),
+                )?;
+                let summary = match (reply.source_bpm, reply.target_bpm) {
+                    (Some(from), Some(to)) => format!(
+                        "Playing {:.1} s, stretched from {from:.1} to {to:.1} bpm.",
+                        reply.seconds
+                    ),
+                    _ => format!(
+                        "Playing {:.1} s as recorded (no tempo known).",
+                        reply.seconds
+                    ),
+                };
+                Ok(ToolOutput::new(to_json(&reply)?, summary))
+            }
+            LibraryPreviewAction::Stop => {
+                self.ipc().library_preview_stop(engine);
+                Ok(ToolOutput::new(
+                    json!({"playing": false}),
+                    "Preview stopped.",
+                ))
+            }
+        }
+    }
+
     fn record(&self, args: &RecordArgs) -> Result<ToolOutput, String> {
         let engine = self.engine_state().engine();
         let ipc = self.ipc();
         match args.action {
             RecordAction::Arm => {
-                let track = args.track.ok_or("arm needs `track`, an audio track id")?;
+                let track = args
+                    .track
+                    .ok_or("arm needs `track`, an audio or MIDI track id")?;
                 let armed = args.armed.unwrap_or(true);
                 ipc.record_set_arm(track, armed)?;
                 Ok(ToolOutput::new(
@@ -562,7 +677,7 @@ impl AppBackend {
                 ))
             }
             RecordAction::Start => {
-                ipc.record_start(engine)?;
+                ipc.record_start_with(engine, args.midi_mode)?;
                 Ok(ToolOutput::new(
                     json!({"recording": true}),
                     "Recording started.",
@@ -576,6 +691,58 @@ impl AppBackend {
                 ))
             }
         }
+    }
+
+    fn midi_edit(&self, args: &MidiEditArgs) -> Result<ToolOutput, String> {
+        let reply = self.ipc().midi_edit(
+            args.clip,
+            &args.edit,
+            args.notes.as_deref(),
+            self.engine_state().engine(),
+        )?;
+        let summary = format!(
+            "{} on clip {}: {} notes before, {} after.",
+            args.edit.label(),
+            reply.clip,
+            reply.notes_before,
+            reply.notes_after
+        );
+        Ok(ToolOutput::new(to_json(&reply)?, summary))
+    }
+
+    fn import_midi(&self, args: &ImportMidiArgs) -> Result<ToolOutput, String> {
+        let reply = self.ipc().midi_import(
+            Path::new(&args.path),
+            args.track,
+            args.start_beat.unwrap_or(0.0),
+            args.apply_tempo,
+            self.engine_state().engine(),
+        )?;
+        let summary = format!(
+            "Imported {} clip(s) ({} new track(s)){}.",
+            reply.clips.len(),
+            reply.tracks.len(),
+            if reply.tempo_applied {
+                ", tempo map replaced"
+            } else {
+                ""
+            }
+        );
+        Ok(ToolOutput::new(to_json(&reply)?, summary))
+    }
+
+    fn export_midi(&self, args: &ExportMidiArgs) -> Result<ToolOutput, String> {
+        let reply = self.ipc().midi_export(
+            Path::new(&args.path),
+            &args.clips,
+            &args.tracks,
+            args.overwrite,
+        )?;
+        let summary = format!(
+            "Wrote {} ({} track(s), {} notes).",
+            reply.path, reply.tracks, reply.notes
+        );
+        Ok(ToolOutput::new(to_json(&reply)?, summary))
     }
 
     fn analyze(&self, args: AnalyzeArgs) -> Result<ToolOutput, String> {
@@ -814,11 +981,20 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("project_open", "project"),
     ("project_save", "project"),
     ("media_import", "import_audio"),
+    ("library_scan", "library_scan"),
+    ("library_scan_status", "library_scan"),
+    ("library_scan_cancel", "library_scan"),
+    ("library_search", "library_search"),
+    ("library_preview", "library_preview"),
+    ("library_preview_stop", "library_preview"),
     ("export_wav", "export_wav"),
     ("export_mix", "export_wav"),
     ("analyze", "analyze"),
     ("record_set_arm", "record"),
     ("record_start", "record"),
+    ("midi_edit", "midi_edit"),
+    ("midi_import", "import_midi"),
+    ("midi_export", "export_midi"),
 ];
 
 /// The tool that does what each `UiCommand` variant does. `begin`, `end` and `cancel` are the
@@ -939,6 +1115,7 @@ mod tests {
         ("update_check", "the updater (see update_status)"),
         ("update_set_channel", "the updater (see update_status)"),
         ("update_restart", "the updater (see update_status)"),
+        ("update_install_now", "the updater (see update_status)"),
     ];
 
     fn sources(dir: &Path, found: &mut Vec<String>) {
@@ -1264,6 +1441,8 @@ mod tests {
                 kind: TrackKind::Audio,
                 strip: Strip::default(),
                 instrument: None,
+                input: None,
+                monitor: Default::default(),
             })),
         })
         .unwrap()
@@ -1284,7 +1463,9 @@ mod tests {
                     gain_db: 0.0,
                     fade_in: 0.0,
                     fade_out: 0.0,
+                    warp: None,
                 },
+                take: None,
             }),
         })
         .unwrap()
@@ -1446,6 +1627,81 @@ mod tests {
     }
 
     #[test]
+    fn mcp_scans_searches_and_previews_the_loop_library() {
+        let fixture = Fixture::start();
+        let library = fixture.work.path().join("loops");
+        std::fs::create_dir_all(library.join("Drums")).unwrap();
+        write_tone(&library.join("Drums/90bpm_tone_Am.wav"), 0.4);
+        write_tone(&library.join("Drums/140bpm_other.wav"), 0.4);
+        block_on(async {
+            let mut client = fixture.client().await;
+            // Nothing to scan before folders are chosen.
+            let none = client.call_error("library_scan", json!({})).await;
+            assert!(none.contains("libraryDirs"), "{none}");
+            client
+                .call(
+                    "audio_settings",
+                    json!({"action": "set", "preferences": {"paths": {"libraryDirs": [library.to_string_lossy()]}}}),
+                )
+                .await;
+            // The scan runs in the background: the call answers at once and the same
+            // connection can ask for the status (and stop it) while it runs.
+            let started = client.call("library_scan", json!({})).await;
+            assert!(started["scanning"].is_boolean());
+            let mut status = client
+                .call("library_scan", json!({"action": "status"}))
+                .await;
+            for _ in 0..500 {
+                if status["scanning"] == false {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                status = client
+                    .call("library_scan", json!({"action": "status"}))
+                    .await;
+            }
+            assert_eq!(status["scanning"], false);
+            assert_eq!(status["entries"], 2);
+            // Cancelling with nothing running is harmless.
+            let stopped = client
+                .call("library_scan", json!({"action": "cancel"}))
+                .await;
+            assert_eq!(stopped["entries"], 2);
+
+            let slow = client.call("library_search", json!({"bpm_max": 100})).await;
+            assert_eq!(slow["matched"], 1);
+            assert_eq!(slow["entries"][0]["name"], "90bpm_tone_Am.wav");
+            assert_eq!(slow["entries"][0]["bpm"], 90.0);
+            assert_eq!(
+                slow["entries"][0]["key"],
+                json!({"tonic": 9, "minor": true})
+            );
+            let by_key = client.call("library_search", json!({"key": "Am"})).await;
+            assert_eq!(by_key["matched"], 1);
+            let by_text = client
+                .call("library_search", json!({"text": "other", "limit": 1}))
+                .await;
+            assert_eq!(by_text["entries"][0]["bpm"], 140.0);
+            let bad = client
+                .call_error("library_search", json!({"key": "H"}))
+                .await;
+            assert!(bad.contains("not a key"), "{bad}");
+
+            // Only files of the library can be previewed, and stopping needs nothing.
+            let outside = client
+                .call_error(
+                    "library_preview",
+                    json!({"action": "start", "path": fixture.work.path().join("x.wav").to_string_lossy()}),
+                )
+                .await;
+            assert!(outside.contains("not in the library"), "{outside}");
+            client
+                .call("library_preview", json!({"action": "stop"}))
+                .await;
+        });
+    }
+
+    #[test]
     fn mcp_project_files_need_explicit_discard_and_overwrite() {
         let fixture = Fixture::start();
         let bundle = fixture.work.path().join("song.owave");
@@ -1571,6 +1827,8 @@ mod tests {
                 ..Strip::default()
             },
             instrument: None,
+            input: None,
+            monitor: Default::default(),
         });
         bundle.devices.push(Device {
             id: DeviceId(device),
@@ -1871,6 +2129,110 @@ mod tests {
             assert!((beats - 8.0).abs() < 0.1, "locate answered {beats}");
             let status = client.call("transport", json!({"action": "status"})).await;
             assert_eq!(status["moving"], false);
+        });
+    }
+
+    #[test]
+    fn mcp_midi_tools_edit_notes_and_move_midi_files_with_guards() {
+        let fixture = Fixture::start();
+        block_on(async {
+            let mut client = fixture.client().await;
+            let ids = client.call("alloc_ids", json!({"count": 2})).await["ids"]
+                .as_array()
+                .unwrap()
+                .clone();
+            let (track, clip) = (ids[0].as_u64().unwrap(), ids[1].as_u64().unwrap());
+            let mut bundle = insert_track(track);
+            bundle["bundle"]["item"]["kind"] = json!("midi");
+            bundle["bundle"]["clips"] = json!([{
+                "id": clip, "track": track, "name": "Riff", "start": 0.0, "length": 4.0,
+                "muted": false, "take": null,
+                "content": {"type": "midi", "controllers": [], "notes": [
+                    {"start": 0.2, "length": 0.5, "key": 60, "velocity": 100},
+                    {"start": 1.0, "length": 0.5, "key": 127, "velocity": 100}]}
+            }]);
+            client.call("edit", json!({"commands": [bundle]})).await;
+
+            // Note operations are computed by OpenWave: quantize one note, then transpose all.
+            let reply = client
+                .call(
+                    "midi_edit",
+                    json!({"clip": clip, "notes": [0], "edit": {"op": "quantize", "grid": 0.25}}),
+                )
+                .await;
+            assert_eq!(
+                (reply["notesBefore"].as_u64(), reply["notesAfter"].as_u64()),
+                (Some(2), Some(2))
+            );
+            let notes = |ipc: &crate::ipc::IpcState| match &ipc.snapshot().project.clips
+                [&ow_model::ClipId(clip)]
+                .content
+            {
+                ow_model::ClipContent::Midi { notes, .. } => notes.clone(),
+                _ => panic!("a MIDI clip"),
+            };
+            assert_eq!(notes(&fixture.host.ipc)[0].start, 0.25);
+            let moved = client
+                .call(
+                    "midi_edit",
+                    json!({"clip": clip, "edit": {"op": "transpose", "semitones": 1}}),
+                )
+                .await;
+            assert_eq!(
+                moved["notesAfter"], 1,
+                "the note leaving the range is removed"
+            );
+            assert!(
+                client
+                    .call_error("midi_edit", json!({"clip": 9999, "edit": {"op": "legato"}}))
+                    .await
+                    .contains("no clip")
+            );
+
+            // Export and import: only .mid and .midi, never over an existing file by accident.
+            let file = fixture.work.path().join("riff.mid");
+            let written = client
+                .call("export_midi", json!({"path": file.to_string_lossy()}))
+                .await;
+            assert_eq!(written["notes"], 1);
+            assert!(file.is_file());
+            let again = client
+                .call_error("export_midi", json!({"path": file.to_string_lossy()}))
+                .await;
+            assert!(again.contains("overwrite"), "{again}");
+            client
+                .call(
+                    "export_midi",
+                    json!({"path": file.to_string_lossy(), "overwrite": true, "clips": [clip]}),
+                )
+                .await;
+            let document = fixture.work.path().join("notes.docx");
+            std::fs::write(&document, b"keep me").unwrap();
+            for path in [&document, &fixture.work.path().join("riff.wav")] {
+                let error = client
+                    .call_error(
+                        "export_midi",
+                        json!({"path": path.to_string_lossy(), "overwrite": true}),
+                    )
+                    .await;
+                assert!(error.contains(".mid"), "{error}");
+            }
+            assert_eq!(std::fs::read(&document).unwrap(), b"keep me");
+
+            let imported = client
+                .call(
+                    "import_midi",
+                    json!({"path": file.to_string_lossy(), "start_beat": 8}),
+                )
+                .await;
+            assert_eq!(imported["clips"].as_array().unwrap().len(), 1);
+            assert_eq!(imported["tracks"].as_array().unwrap().len(), 1);
+            assert!(
+                client
+                    .call_error("import_midi", json!({"path": document.to_string_lossy()}))
+                    .await
+                    .contains(".mid")
+            );
         });
     }
 

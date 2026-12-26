@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{BusId, ClipId, DeviceId, LaneId, MarkerId, MediaId, PatternId, TrackId};
 use crate::keyed;
+use crate::routing::PanLaw;
 use crate::time::{TempoMap, TimeSignatureMap};
 use crate::validate::MAX_ID;
 
@@ -145,6 +146,50 @@ pub struct Track {
     /// The instrument device (MIDI tracks only).
     #[serde(default)]
     pub instrument: Option<DeviceId>,
+    /// Which input channels an audio track records from; `None` is the default (mono: input
+    /// channel 0; stereo and wider devices: channels 0 and 1).
+    #[serde(default)]
+    pub input: Option<TrackInput>,
+    /// When the track's input is heard through its strip.
+    #[serde(default)]
+    pub monitor: MonitorMode,
+}
+
+/// The input channels an audio track records from. Channel numbers count from 0 on the open
+/// input device.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackInput {
+    /// The channel or channel pair.
+    pub channels: InputChannels,
+}
+
+/// One input channel or an adjacent pair.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputChannels {
+    /// One channel; the take is mono.
+    Mono(u16),
+    /// A pair starting at this channel (it and the next); the take is stereo.
+    Stereo(u16),
+}
+
+/// When a track's input is heard through its strip (before the inserts, so effects are heard).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MonitorMode {
+    /// Never.
+    #[default]
+    Off,
+    /// While the track is armed for recording.
+    Auto,
+    /// Always.
+    On,
 }
 
 /// A bus or group channel: tracks and other buses route or send into it.
@@ -209,6 +254,9 @@ pub enum ClipContent {
         fade_in: f64,
         /// Fade-out length in beats.
         fade_out: f64,
+        /// Time-stretch settings (format version 3); `None` plays the file as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        warp: Option<Warp>,
     },
     /// MIDI data owned by the clip (MIDI tracks).
     Midi {
@@ -245,6 +293,25 @@ pub struct Clip {
     pub muted: bool,
     /// What it plays.
     pub content: ClipContent,
+    /// Set when the clip is one take of a recording (see [`TakeInfo`]).
+    #[serde(default)]
+    pub take: Option<TakeInfo>,
+}
+
+/// Which take of a recording a clip is. The takes of one loop recording on a track share a
+/// `group`; exactly one of them is `active` and plays, the others are silent until chosen
+/// (`EditCommand::SetActiveTake`).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TakeInfo {
+    /// Identifies the group on its track (the id of the group's first clip when recorded).
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub group: u64,
+    /// Position in the group, 0 for the first pass.
+    pub index: u32,
+    /// Whether this take plays.
+    pub active: bool,
 }
 
 /// A pattern shared by its instances: editing it changes every instance.
@@ -285,6 +352,76 @@ pub struct MediaItem {
     /// Length in frames.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub frames: u64,
+    /// Tempo in beats per minute detected on import (format version 3); `None` when the audio
+    /// has no clear beat, the file was too long to analyse or it was imported by an older
+    /// version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo: Option<f64>,
+    /// Key detected on import (format version 3), with the same `None` cases as `tempo`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<KeyInfo>,
+}
+
+/// A detected musical key.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct KeyInfo {
+    /// Pitch class of the tonic: 0 = C, 1 = C sharp, ... 11 = B.
+    pub tonic: u8,
+    /// Minor (true) or major (false).
+    pub minor: bool,
+    /// How sure the detection was, 0 to 1.
+    pub confidence: f64,
+}
+
+/// How an audio clip follows the project tempo.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WarpMode {
+    /// The clip plays at the speed of its file.
+    #[default]
+    Off,
+    /// The clip is time-stretched so its source tempo follows the project's tempo map.
+    FollowTempo,
+}
+
+/// A pin that ties a source position to a position in the clip.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WarpMarker {
+    /// Frame of the media file (at the file's own sample rate).
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub source_frame: u64,
+    /// Position inside the clip, in beats from the clip start.
+    pub beat: f64,
+}
+
+/// Time-stretch settings of an audio clip (format version 3).
+///
+/// With [`WarpMode::FollowTempo`] the source is played at `source_bpm` against the clip's beats
+/// (so a loop recorded at 120 bpm lasts the same number of bars at any project tempo), with the
+/// pitch moved by `transpose_semitones`. `markers` bend that mapping: between two markers the
+/// source is stretched linearly, before the first and after the last it continues at
+/// `source_bpm`. Markers must rise in both source frame and beat.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Warp {
+    /// Whether the clip is stretched.
+    #[serde(default)]
+    pub mode: WarpMode,
+    /// Tempo of the source audio in beats per minute.
+    pub source_bpm: f64,
+    /// Warp markers, ascending; may be empty.
+    #[serde(default)]
+    pub markers: Vec<WarpMarker>,
+    /// Pitch shift in semitones, independent of the tempo.
+    #[serde(default)]
+    pub transpose_semitones: f64,
 }
 
 /// An opaque saved plugin or device state of one format.
@@ -317,7 +454,10 @@ pub struct Device {
     /// Saved state, per format.
     #[serde(default)]
     pub state: Vec<StateChunk>,
-    /// Sidechain source strip, if the device takes one.
+    /// Sidechain source strip, if the device takes one. The engine feeds the device the source's
+    /// pre-fader signal (after its inserts and pan, before its fader, mute and solo) as a graph
+    /// edge with delay compensation; a device without a sidechain input ignores it. The source
+    /// may not lie downstream of the device's own strip (see [`crate::routing`]).
     #[serde(default)]
     pub sidechain: Option<MixerRef>,
 }
@@ -485,6 +625,16 @@ pub struct ProjectSettings {
     /// Bars of metronome count-in before recording, 0 to 16.
     #[serde(default)]
     pub count_in_bars: u8,
+    /// Punch range, if set; used only while `punch_enabled`.
+    #[serde(default)]
+    pub punch_range: Option<BeatRange>,
+    /// Whether recording is limited to the punch range.
+    #[serde(default)]
+    pub punch_enabled: bool,
+    /// How pan splits mono sources (format version 4; absent means the -3 dB constant-power law
+    /// that earlier versions used).
+    #[serde(default)]
+    pub pan_law: PanLaw,
 }
 
 impl Default for ProjectSettings {
@@ -493,6 +643,9 @@ impl Default for ProjectSettings {
             sample_rate: 48_000,
             loop_range: None,
             count_in_bars: 0,
+            punch_range: None,
+            punch_enabled: false,
+            pan_law: PanLaw::default(),
         }
     }
 }

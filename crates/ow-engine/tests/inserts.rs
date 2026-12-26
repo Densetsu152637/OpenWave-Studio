@@ -117,6 +117,8 @@ fn audio_project(inserts: &[Insert]) -> (Project, Vec<DeviceId>) {
                 sample_rate: RATE,
                 channels: 1,
                 frames: u64::from(RATE) * 2,
+                tempo: None,
+                key: None,
             },
         })
         .unwrap();
@@ -137,6 +139,8 @@ fn audio_project(inserts: &[Insert]) -> (Project, Vec<DeviceId>) {
                         ..Strip::default()
                     },
                     instrument: None,
+                    input: None,
+                    monitor: Default::default(),
                 },
                 clips: vec![Clip {
                     id: clip,
@@ -151,7 +155,9 @@ fn audio_project(inserts: &[Insert]) -> (Project, Vec<DeviceId>) {
                         gain_db: 0.0,
                         fade_in: 0.0,
                         fade_out: 0.0,
+                        warp: None,
                     },
+                    take: None,
                 }],
                 devices: ids
                     .iter()
@@ -195,6 +201,8 @@ fn midi_project(inserts: &[Insert]) -> Project {
                         ..Strip::default()
                     },
                     instrument: Some(synth),
+                    input: None,
+                    monitor: Default::default(),
                 },
                 clips: vec![Clip {
                     id: clip,
@@ -212,6 +220,7 @@ fn midi_project(inserts: &[Insert]) -> Project {
                         }],
                         controllers: vec![],
                     },
+                    take: None,
                 }],
                 devices,
                 lanes: vec![],

@@ -8,7 +8,13 @@ import type {
   EditCommand,
   ExportOptions,
   ExportResult,
+  LibraryPreviewReply,
+  LibraryQuery,
+  LibraryScanStatus,
+  LibrarySearchReply,
   MediaImportReply,
+  MidiEdit,
+  MidiEditReply,
   ModelPatch,
   PluginScanSummary,
   Snapshot,
@@ -62,6 +68,22 @@ export function ipcCommand(
 /** Applies an edit as one undo step (or as part of the open transaction). */
 export function edit(edit: EditCommand, transport?: IpcTransport): Promise<CommandReply> {
   return ipcCommand({ type: "edit", edit }, transport);
+}
+
+/**
+ * Runs one note operation (quantize, legato, humanize, transpose, velocity) on MIDI clip `clip`
+ * as one undo step: on the notes at the indices `notes` (positions in the clip's note list), or
+ * on all of them when `notes` is null.
+ */
+export function midiEdit(
+  clip: number,
+  edit: MidiEdit,
+  notes: readonly number[] | null,
+  transport: IpcTransport = tauriTransport,
+): Promise<MidiEditReply> {
+  return queued(transport, () =>
+    transport.invoke<MidiEditReply>("midi_edit", { clip, edit, notes: notes ? [...notes] : null }),
+  );
 }
 
 export const undo = (transport?: IpcTransport) => ipcCommand({ type: "undo" }, transport);
@@ -126,6 +148,55 @@ export function mediaImport(
   transport: IpcTransport = tauriTransport,
 ): Promise<MediaImportReply> {
   return queued(transport, () => transport.invoke<MediaImportReply>("media_import", { path }));
+}
+
+/**
+ * Scans the library folders of the settings (`paths.libraryDirs`) for loops and samples and
+ * resolves with the result when the scan is done or stopped. Unchanged files come from the
+ * cache unless `force`. Not queued behind edits: poll `libraryScanStatus` for progress.
+ */
+export function libraryScan(
+  force = false,
+  transport: IpcTransport = tauriTransport,
+): Promise<LibraryScanStatus> {
+  return transport.invoke<LibraryScanStatus>("library_scan", { force });
+}
+
+/** Progress of the running library scan, or the result of the last one. */
+export function libraryScanStatus(
+  transport: IpcTransport = tauriTransport,
+): Promise<LibraryScanStatus> {
+  return transport.invoke<LibraryScanStatus>("library_scan_status");
+}
+
+/** Stops the running library scan; resolves with whether one was running. */
+export function libraryScanCancel(transport: IpcTransport = tauriTransport): Promise<boolean> {
+  return transport.invoke<boolean>("library_scan_cancel");
+}
+
+/** Searches the library (the last scan, or its cache before the first scan of the session). */
+export function librarySearch(
+  query: LibraryQuery,
+  transport: IpcTransport = tauriTransport,
+): Promise<LibrarySearchReply> {
+  return transport.invoke<LibrarySearchReply>("library_search", { query });
+}
+
+/**
+ * Plays a library file through the engine, stretched to the project tempo (a file without a
+ * tempo plays as it is), optionally shifted by `semitones`. Replaces a preview that is playing.
+ */
+export function libraryPreview(
+  path: string,
+  semitones = 0,
+  transport: IpcTransport = tauriTransport,
+): Promise<LibraryPreviewReply> {
+  return transport.invoke<LibraryPreviewReply>("library_preview", { path, semitones });
+}
+
+/** Stops the library preview. */
+export function libraryPreviewStop(transport: IpcTransport = tauriTransport): Promise<void> {
+  return transport.invoke<void>("library_preview_stop");
 }
 
 /**

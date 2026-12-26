@@ -4,16 +4,30 @@
 //! through this list, so a new kind needs no change anywhere else.
 
 use crate::device::DeviceInfo;
-use crate::effects::{compressor, eq, limiter, reverb};
-use crate::instruments::synth;
+use crate::effects::{
+    bitcrusher, chorus, compressor, delay, eq, filter, flanger, gate, limiter, phaser, reverb,
+    saturation, utility,
+};
+use crate::instruments::{fm, sampler, synth};
 
 /// Every built-in device kind, instruments first.
 pub static ALL: &[DeviceInfo] = &[
     synth::INFO,
+    fm::INFO,
+    sampler::INFO,
     eq::INFO,
     compressor::INFO,
     reverb::INFO,
     limiter::INFO,
+    delay::INFO,
+    utility::INFO,
+    gate::INFO,
+    chorus::INFO,
+    flanger::INFO,
+    phaser::INFO,
+    saturation::INFO,
+    filter::INFO,
+    bitcrusher::INFO,
 ];
 
 /// Every built-in device kind.

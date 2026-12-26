@@ -18,8 +18,61 @@ pub type Migration = fn(&mut Value) -> Result<(), String>;
 pub const FIRST_VERSION: u32 = 1;
 
 /// The steps from [`FIRST_VERSION`] up to [`FORMAT_VERSION`]: entry `i` migrates version
-/// `FIRST_VERSION + i`. Empty while version 1 is current.
-pub const CHAIN: &[Migration] = &[];
+/// `FIRST_VERSION + i`.
+pub const CHAIN: &[Migration] = &[v1_to_v2, v2_to_v3, v3_to_v4];
+
+/// Version 2 adds the recording fields: a track's `input` and `monitor`, a clip's `take` and
+/// the settings' `punch_range` and `punch_enabled`. All have serde defaults that mean what a
+/// version 1 file implies (default input, no monitoring, no take, no punch), so nothing is
+/// rewritten; the step exists so the chain is complete and the version moves on.
+fn v1_to_v2(doc: &mut Value) -> Result<(), String> {
+    if doc.is_object() {
+        Ok(())
+    } else {
+        Err("not an object".into())
+    }
+}
+
+/// Version 3 adds the smart-tempo fields: a media item's detected `tempo` and `key` and an audio
+/// clip's `warp`. Absent means what version 2 implies (nothing detected, the clip plays as it
+/// is), and the serializer leaves them out when unset, so nothing is rewritten here either.
+fn v2_to_v3(doc: &mut Value) -> Result<(), String> {
+    if doc.is_object() {
+        Ok(())
+    } else {
+        Err("not an object".into())
+    }
+}
+
+/// Version 4 adds the mixer's pan law (`settings.pan_law`) and connects sidechain inputs.
+///
+/// Versions up to 3 always panned mono sources with the -3 dB constant-power law, so a file
+/// without the field gets that law written in explicitly (the serde default agrees; writing it
+/// keeps the step correct should the default ever change).
+///
+/// Up to version 3 a device's `sidechain` source was stored but never connected: no device ever
+/// heard it. Version 4 feeds sources into the graph, so keeping them would change how an old
+/// project sounds (a compressor that followed its own input would start ducking from the key),
+/// and some could even close a feedback loop (earlier checks ignored routing to the master). The
+/// step therefore clears every sidechain source, which keeps the sound exactly as it was. It
+/// works on the JSON tree alone (no model types), so later model changes cannot break it; a
+/// device that is not an object is left for deserialization to reject.
+fn v3_to_v4(doc: &mut Value) -> Result<(), String> {
+    let object = doc.as_object_mut().ok_or("not an object")?;
+    if let Some(settings) = object.get_mut("settings").and_then(Value::as_object_mut) {
+        settings
+            .entry("pan_law")
+            .or_insert_with(|| Value::from("constant_power_3db"));
+    }
+    if let Some(devices) = object.get_mut("devices").and_then(Value::as_array_mut) {
+        for device in devices.iter_mut().filter_map(Value::as_object_mut) {
+            if device.contains_key("sidechain") {
+                device.insert("sidechain".into(), Value::Null);
+            }
+        }
+    }
+    Ok(())
+}
 
 /// Migrates `value` from `from` to the current version using the built-in chain.
 pub fn migrate(value: &mut Value, from: u32) -> Result<(), FormatError> {

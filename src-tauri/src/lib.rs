@@ -43,11 +43,20 @@ pub const COMMANDS: &[&str] = &[
     "project_open",
     "project_save",
     "media_import",
+    "library_scan",
+    "library_scan_status",
+    "library_scan_cancel",
+    "library_search",
+    "library_preview",
+    "library_preview_stop",
     "export_wav",
     "export_mix",
     "analyze",
     "record_set_arm",
     "record_start",
+    "midi_edit",
+    "midi_import",
+    "midi_export",
     "telemetry_start",
     "telemetry_set_strips",
     "telemetry_stop",
@@ -56,6 +65,7 @@ pub const COMMANDS: &[&str] = &[
     "update_check",
     "update_set_channel",
     "update_restart",
+    "update_install_now",
 ];
 
 /// Starts the application. Never returns until the last window closes.
@@ -132,11 +142,20 @@ pub fn run() {
             ipc::project_open,
             ipc::project_save,
             ipc::media_import,
+            ipc::library_scan,
+            ipc::library_scan_status,
+            ipc::library_scan_cancel,
+            ipc::library_search,
+            ipc::library_preview,
+            ipc::library_preview_stop,
             ipc::export_wav,
             ipc::export_mix,
             ipc::analyze,
             ipc::record::record_set_arm,
             ipc::record::record_start,
+            ipc::midi::midi_edit,
+            ipc::midi::midi_import,
+            ipc::midi::midi_export,
             ipc::telemetry_start,
             ipc::telemetry_set_strips,
             ipc::telemetry_stop,
@@ -144,7 +163,8 @@ pub fn run() {
             update::update_status,
             update::update_check,
             update::update_set_channel,
-            update::update_restart
+            update::update_restart,
+            update::update_install_now
         ])
         .build(tauri::generate_context!());
     match result {
