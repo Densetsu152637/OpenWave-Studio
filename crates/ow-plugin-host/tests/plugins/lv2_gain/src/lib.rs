@@ -4,12 +4,15 @@
 //!   latency port. A note on flips its polarity, which is kept in the LV2 State, not in a port.
 //! * `urn:openwave:test:tone`: an instrument with a MIDI atom input that holds a constant level
 //!   of `level * velocity / 127` while a note is held.
+//! * `urn:openwave:test:ratelatency`: the gain, delaying by its sample rate over 750 frames.
 //! * `urn:openwave:test:crash`: aborts the process while being instantiated.
 
 use std::ffi::{CStr, c_char, c_void};
 
 /// Frames the gain delays its input by.
 const LATENCY: usize = 64;
+/// Longest delay the gain can be given.
+const MAX_LATENCY: usize = 256;
 
 #[repr(C)]
 pub struct Feature {
@@ -52,7 +55,8 @@ struct Plugin {
     /// Gain: 1 or -1.
     polarity: i32,
     /// Gain: the delay lines.
-    delay: [[f32; LATENCY]; 2],
+    delay: [[f32; MAX_LATENCY]; 2],
+    latency: usize,
     at: usize,
     /// Tone: velocity of the held note, 0 when none.
     velocity: u8,
@@ -83,7 +87,8 @@ unsafe fn create(tone: bool, features: *const *const Feature) -> *mut c_void {
         int: id(c"http://lv2plug.in/ns/ext/atom#Int"),
         polarity_key: id(c"urn:openwave:test:polarity"),
         polarity: 1,
-        delay: [[0.0; LATENCY]; 2],
+        delay: [[0.0; MAX_LATENCY]; 2],
+        latency: LATENCY,
         at: 0,
         velocity: 0,
     }))
@@ -97,6 +102,21 @@ unsafe extern "C" fn instantiate_gain(
     features: *const *const Feature,
 ) -> *mut c_void {
     unsafe { create(false, features) }
+}
+
+unsafe extern "C" fn instantiate_rate_latency(
+    _: *const Descriptor,
+    rate: f64,
+    _: *const c_char,
+    features: *const *const Feature,
+) -> *mut c_void {
+    let handle = unsafe { create(false, features) };
+    if !handle.is_null() {
+        unsafe {
+            (*handle.cast::<Plugin>()).latency = ((rate / 750.0) as usize).clamp(1, MAX_LATENCY)
+        };
+    }
+    handle
 }
 
 unsafe extern "C" fn instantiate_tone(
@@ -159,7 +179,7 @@ unsafe fn run_gain(plugin: &mut Plugin, frames: usize) {
             plugin.polarity = -plugin.polarity;
         }
         let gain = *ports[4].cast::<f32>() * plugin.polarity as f32;
-        *ports[5].cast::<f32>() = LATENCY as f32;
+        *ports[5].cast::<f32>() = plugin.latency as f32;
         let mut at = plugin.at;
         for frame in 0..frames {
             for channel in 0..2 {
@@ -167,7 +187,7 @@ unsafe fn run_gain(plugin: &mut Plugin, frames: usize) {
                 let delayed = std::mem::replace(&mut plugin.delay[channel][at], input);
                 *ports[2 + channel].cast::<f32>().add(frame) = delayed * gain;
             }
-            at = (at + 1) % LATENCY;
+            at = (at + 1) % plugin.latency;
         }
         plugin.at = at;
     }
@@ -313,10 +333,15 @@ const fn descriptor(
     }
 }
 
-static DESCRIPTORS: [Descriptor; 3] = [
+static DESCRIPTORS: [Descriptor; 4] = [
     descriptor(c"urn:openwave:test:gain", instantiate_gain, gain_extension),
     descriptor(c"urn:openwave:test:tone", instantiate_tone, no_extension),
     descriptor(c"urn:openwave:test:crash", instantiate_crash, no_extension),
+    descriptor(
+        c"urn:openwave:test:ratelatency",
+        instantiate_rate_latency,
+        gain_extension,
+    ),
 ];
 
 #[unsafe(no_mangle)]

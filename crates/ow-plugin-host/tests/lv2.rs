@@ -29,6 +29,10 @@ struct Bundles {
     crashing: PathBuf,
     /// A manifest with a syntax error.
     malformed: PathBuf,
+    /// A plugin whose control port has bounds in multiples of the sample rate.
+    per_rate: PathBuf,
+    /// A plugin whose latency is its sample rate over 750.
+    rate_latency: PathBuf,
 }
 
 /// Builds the fixture library once and lays out the bundles.
@@ -62,6 +66,37 @@ fn bundles() -> &'static Bundles {
             @prefix doap: <http://usefulinc.com/ns/doap#> .\n\
             <urn:openwave:test:crash> a lv2:Plugin ; doap:name \"Crash\" ;\n\
             lv2:binary <liblv2_gain.so> .\n";
+        // The tone's code, with its level declared in multiples of the sample rate.
+        let per_rate = "@prefix atom: <http://lv2plug.in/ns/ext/atom#> .\n\
+            @prefix doap: <http://usefulinc.com/ns/doap#> .\n\
+            @prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n\
+            @prefix urid: <http://lv2plug.in/ns/ext/urid#> .\n\
+            <urn:openwave:test:tone> a lv2:Plugin ; doap:name \"Per Rate\" ;\n\
+            lv2:binary <liblv2_gain.so> ; lv2:requiredFeature urid:map ;\n\
+            lv2:port [ a lv2:InputPort, atom:AtomPort ; lv2:index 0 ; lv2:symbol \"midi\" ;\n\
+            lv2:name \"MIDI\" ; atom:bufferType atom:Sequence ], [\n\
+            a lv2:OutputPort, lv2:AudioPort ; lv2:index 1 ; lv2:symbol \"out\" ; lv2:name \"Out\" ], [\n\
+            a lv2:InputPort, lv2:ControlPort ; lv2:index 2 ; lv2:symbol \"cutoff\" ;\n\
+            lv2:name \"Cutoff\" ; lv2:portProperty lv2:sampleRate ;\n\
+            lv2:default 0.25 ; lv2:minimum 0.0 ; lv2:maximum 0.5 ] .\n";
+        let rate_latency = "@prefix atom: <http://lv2plug.in/ns/ext/atom#> .\n\
+            @prefix doap: <http://usefulinc.com/ns/doap#> .\n\
+            @prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n\
+            @prefix urid: <http://lv2plug.in/ns/ext/urid#> .\n\
+            <urn:openwave:test:ratelatency> a lv2:Plugin ; doap:name \"Rate Latency\" ;\n\
+            lv2:binary <liblv2_gain.so> ; lv2:requiredFeature urid:map ;\n\
+            lv2:port [ a lv2:InputPort, lv2:AudioPort ; lv2:index 0 ; lv2:symbol \"in_l\" ;\n\
+            lv2:name \"In L\" ], [ a lv2:InputPort, lv2:AudioPort ; lv2:index 1 ;\n\
+            lv2:symbol \"in_r\" ; lv2:name \"In R\" ], [ a lv2:OutputPort, lv2:AudioPort ;\n\
+            lv2:index 2 ; lv2:symbol \"out_l\" ; lv2:name \"Out L\" ], [\n\
+            a lv2:OutputPort, lv2:AudioPort ; lv2:index 3 ; lv2:symbol \"out_r\" ;\n\
+            lv2:name \"Out R\" ], [ a lv2:InputPort, lv2:ControlPort ; lv2:index 4 ;\n\
+            lv2:symbol \"gain\" ; lv2:name \"Gain\" ; lv2:default 1.0 ; lv2:minimum 0.0 ;\n\
+            lv2:maximum 2.0 ], [ a lv2:OutputPort, lv2:ControlPort ; lv2:index 5 ;\n\
+            lv2:symbol \"latency\" ; lv2:name \"Latency\" ;\n\
+            lv2:portProperty lv2:reportsLatency, lv2:integer ], [\n\
+            a lv2:InputPort, atom:AtomPort ; lv2:index 6 ; lv2:symbol \"midi\" ;\n\
+            lv2:name \"MIDI\" ; atom:bufferType atom:Sequence ] .\n";
         Bundles {
             good: bundle("good.lv2", manifest.clone()),
             crashing: bundle("crashing.lv2", crashing.into()),
@@ -69,6 +104,8 @@ fn bundles() -> &'static Bundles {
                 "malformed.lv2",
                 "@prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n<urn:x> a lv2:Plugin ; lv2:binary <".into(),
             ),
+            per_rate: bundle("per_rate.lv2", per_rate.into()),
+            rate_latency: bundle("rate_latency.lv2", rate_latency.into()),
         }
     })
 }
@@ -164,6 +201,33 @@ fn state_and_controls_round_trip() {
     second.configure(96_000, BLOCK).unwrap();
     let (left, _) = run(second.processor().as_mut(), &impulse(), &impulse(), &[]);
     assert_eq!(left[LATENCY as usize], -0.5);
+}
+
+/// `livi` clamps a value to the bounds as written, so a port whose bounds are multiples of the
+/// sample rate could not hold what the host would offer for it.
+#[test]
+fn a_port_scaled_by_the_sample_rate_is_refused() {
+    let report = scanner().scan(&[bundles().per_rate.clone()], true);
+    assert!(report.plugins().is_empty(), "{:?}", report.files);
+    let status = &report.files[0].status;
+    assert!(matches!(status, ScanStatus::Failed { .. }), "{status:?}");
+    assert!(format!("{status:?}").contains("sampleRate"), "{status:?}");
+}
+
+#[test]
+fn a_new_sample_rate_reports_its_latency_before_any_block() {
+    const KIND: &str = "lv2:urn:openwave:test:ratelatency";
+    let cache = PluginCache::new(std::sync::Arc::new(ThreadExecutor::new()));
+    let report = scanner().scan(&[bundles().rate_latency.clone()], false);
+    assert!(report.failures().is_empty(), "{:?}", report.files);
+    cache.directory().set(report.plugins());
+
+    let plugin = cache
+        .acquire(1, KIND, &BTreeMap::new(), None, RATE, BLOCK)
+        .unwrap();
+    assert_eq!(plugin.processor().latency_frames(), 64);
+    plugin.configure(96_000, BLOCK).unwrap();
+    assert_eq!(plugin.processor().latency_frames(), 128);
 }
 
 #[test]
