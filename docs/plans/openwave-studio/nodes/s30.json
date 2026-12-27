@@ -39,6 +39,11 @@
       "done": false,
       "origin": "S30",
       "text": "`docs/plugins/lv2.md` documents LV2 scan folders including LV2_PATH, the `lv2:` kind and state tag and the license notes, and `docs/plugins.md` links it and no longer lists LV2 as unsupported: `grep -n 'LV2_PATH' docs/plugins/lv2.md` and `grep -n 'lv2.md' docs/plugins.md` each match and `grep -c 'Not supported: AU and LV2' docs/plugins.md` prints 0; CI docs job green."
+    },
+    {
+      "done": false,
+      "origin": "S30",
+      "text": "The deb and rpm packages declare lilv as a dependency (`bundle.linux.deb.depends` and `bundle.linux.rpm.depends` in `src-tauri/tauri.conf.json`): in the Linux job of `.github/workflows/build.yml`, `dpkg-deb -f <deb> Depends` names liblilv and, when an rpm is built, `rpm -qp --requires <rpm>` names lilv; the step fails if either is missing."
     }
   ],
   "aliases": [
