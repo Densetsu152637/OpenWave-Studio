@@ -18,14 +18,16 @@ for target in "${targets[@]}"; do args+=(--target "$target"); done
 cargo xtask bundle-plugins "${args[@]}"
 
 bundled="${CARGO_TARGET_DIR:-target}/bundled"
-mapfile -t names < <(cargo xtask plugin-names | tr -d '\r')
+# Not `mapfile`: macOS ships bash 3.2.
+names=()
+while IFS= read -r name; do names+=("$name"); done < <(cargo xtask plugin-names | tr -d '\r')
 if [ "${#names[@]}" -eq 0 ]; then
   echo "::error::No exported plugins."
   exit 1
 fi
 
 stage="$(mktemp -d)"
-for name in "${names[@]}"; do
+for name in ${names[@]+"${names[@]}"}; do
   for format in clap vst3; do
     cp -R "$bundled/$name.$format" "$stage/"
   done
