@@ -99,6 +99,7 @@ impl IpcState {
         }
         control.replace_project(project, Some(dir.to_string_lossy().into_owned()), target);
         drop(old_temp);
+        self.note_recent(&dir.to_string_lossy());
         Ok(control.snapshot())
     }
 
@@ -156,6 +157,7 @@ impl IpcState {
         }
         self.prepare_peaks(&dest, &project);
         control.mark_saved();
+        self.note_recent(&saved_path);
         Ok(saved_path)
     }
 

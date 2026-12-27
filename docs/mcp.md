@@ -45,7 +45,7 @@ Every tool returns structured content (JSON) and a short text summary. Argument 
 | `alloc_ids` | Reserves entity ids. New tracks, buses, clips, devices and markers need ids that no other entity has; reserve them first. |
 | `undo`, `redo` | Step through history. |
 | `transport` | `play`, `stop`, `locate` (to a beat), `status` (audio state, position in frames and beats, `moving`, true while playing or counting in; `counting_in` and `recording` tell them apart). |
-| `project` | `new`, `open`, `save`, `save_as` (a `.owave` bundle directory). |
+| `project` | `new`, `open`, `save`, `save_as` (a `.owave` bundle directory); `start_info` (recent projects and templates), `new_from_template` (`template`: an id), `save_as_template` (`template`: a new name, never replacing one) and `save_copy` (a self-contained copy at the new bundle `path`). |
 | `import_audio` | Decodes an audio file into the media pool and answers the media id, plus the `tempo` and `key` detected in it (nothing for a file without a clear beat or over ten minutes); a clip that references it is added with `edit`. |
 | `library_scan` | Scans the loop and sample library (the folders in the preferences, `audio_settings` `set` with `{"paths": {"libraryDirs": ["/absolute/folder"]}}`) for tempo, key and length. It starts the scan and answers at once (`scanning: true`); `action: "status"` reports progress and the end, `"cancel"` stops it, and `force: true` analyses unchanged files again. |
 | `library_search` | Searches the scanned library by words, tags, tempo range (`bpm_min`, `bpm_max`, `include_half_double`) and `key` (such as `Am`); answers path, tempo, key, length and tags. |
@@ -56,7 +56,7 @@ Every tool returns structured content (JSON) and a short text summary. Argument 
 | `import_midi` | Reads a `.mid` file (format 0 or 1) into MIDI clips, on new MIDI tracks with a synth or on one existing MIDI track. |
 | `export_midi` | Writes MIDI clips, the clips of tracks or every MIDI track to a `.mid` file. |
 | `analyze` | Renders the project (the master, or one strip after its fader; whole project or a beat range) and measures integrated, short-term and momentary loudness, true peak, sample peak, RMS, crest factor, stereo correlation and eight band energies. |
-| `export_wav` | Renders to a 32-bit float WAV, optionally normalised to a target integrated loudness with a true-peak ceiling. |
+| `export_wav` | Renders to a WAV (`format` `wav16`, `wav24` or `wav32f`, the default) or FLAC (`flac16`, `flac24`) file; the path's extension must match. `scope` is `mix` (default, with a one-second tail), `stems` (one file per track and bus feeding the master, without master processing; existing stem files are never replaced), `selection` (`start_beat` to `end_beat`) or `loop`; the last two have no tail. Optionally normalised to a target integrated loudness with a true-peak ceiling. |
 | `audio_settings` | List audio devices and MIDI inputs, get and set preferences, retry a failed device, toggle the test tone. |
 | `scan_plugins` | Scans for CLAP and VST3 plugins: the standard folders of the OS, `CLAP_PATH`, `VST3_PATH` and the extra folders in the preferences (`audio_settings` `set` with `{"paths": {"pluginDirs": ["/absolute/folder"]}}`). Each file is loaded in a child process, so a plugin that crashes or hangs is skipped and reported. `force: true` scans unchanged files again. |
 | `list_plugins` | The plugins the last scan found and the files it skipped, without scanning again. |

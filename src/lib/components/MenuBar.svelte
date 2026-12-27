@@ -5,6 +5,8 @@
   let {
     onSettings,
     onUpdates,
+    onStart,
+    onExport,
     file,
     title,
     hasProject,
@@ -15,6 +17,10 @@
     onSettings: () => void;
     /** Opens Settings at the Updates section. */
     onUpdates: () => void;
+    /** Opens the start screen (recent projects and templates). */
+    onStart: () => void;
+    /** Opens the export dialog. */
+    onExport: () => void;
     file: FileActions;
     /** The project's name, with a mark when it has unsaved changes. */
     title: string;
@@ -28,10 +34,14 @@
 
   const menus = ["Edit", "View", "Track", "Help"];
   const items: { label: string; run: () => Promise<boolean>; needsProject?: boolean }[] = [
+    { label: "Start Screen…", run: async () => (onStart(), true) },
     { label: "New", run: () => file.newProject() },
     { label: "Open…", run: () => file.openProject() },
     { label: "Save", run: () => file.save(), needsProject: true },
     { label: "Save As…", run: () => file.saveAs(), needsProject: true },
+    { label: "Save a Self-Contained Copy…", run: () => file.saveCopy(), needsProject: true },
+    { label: "Save as Template…", run: async () => (onStart(), true), needsProject: true },
+    { label: "Export…", run: async () => (onExport(), true), needsProject: true },
     { label: "Export WAV…", run: () => file.exportWav(), needsProject: true },
     { label: "Export WAV, normalised to -14 LUFS…", run: () => file.exportNormalized(), needsProject: true },
   ];

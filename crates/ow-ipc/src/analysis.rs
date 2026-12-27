@@ -2,7 +2,7 @@
 //! functions take and answer. The measurements come from `ow-media::analysis`; the app crate
 //! fills these in. Levels that are `None` are digital silence (nothing to report in dB).
 
-use ow_model::MixerRef;
+use ow_model::{BeatRange, MixerRef};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -103,11 +103,55 @@ pub struct NormalizationReport {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct ExportOptions {
-    /// The file to write (`.wav` is added when it has no extension).
+    /// The file to write (the format's extension is added when it has none). A stem export
+    /// writes one file per stem beside it, named after it.
     pub path: String,
     /// Scale the mix to a loudness first; `None` exports it as rendered.
     #[serde(default)]
     pub normalize: Option<NormalizeOptions>,
+    /// Sample format and container.
+    #[serde(default)]
+    pub format: ExportFormat,
+    /// Which part of the project to export.
+    #[serde(default)]
+    pub scope: ExportScope,
+    /// The beats a `selection` export covers.
+    #[serde(default)]
+    pub range: Option<BeatRange>,
+}
+
+/// The file format of an audio export.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(rename_all = "lowercase")]
+pub enum ExportFormat {
+    /// 16-bit integer WAV.
+    Wav16,
+    /// 24-bit integer WAV.
+    Wav24,
+    /// 32-bit float WAV.
+    #[default]
+    Wav32f,
+    /// 16-bit FLAC.
+    Flac16,
+    /// 24-bit FLAC.
+    Flac24,
+}
+
+/// Which part of the project an audio export covers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(rename_all = "lowercase")]
+pub enum ExportScope {
+    /// The whole project through the master, with a tail after the last clip.
+    #[default]
+    Mix,
+    /// One file for every track and bus that feeds the master, without master processing.
+    Stems,
+    /// The mix of the beats in `range`, with no tail.
+    Selection,
+    /// The mix of the project's loop range, with no tail.
+    Loop,
 }
 
 /// What an export wrote.
@@ -115,8 +159,13 @@ pub struct ExportOptions {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct ExportResult {
-    /// The file written.
+    /// The file written (the first one of a stem export).
     pub path: String,
+    /// Every file written.
+    pub files: Vec<String>,
+    /// Frames at the end of each file that are effect tail rather than the chosen material.
+    #[ts(type = "number")]
+    pub tail_frames: u64,
     /// Sample rate of the file.
     pub sample_rate: u32,
     /// Frames written.

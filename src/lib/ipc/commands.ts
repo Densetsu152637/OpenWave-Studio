@@ -20,9 +20,11 @@ import type {
   SamplerLoadReply,
   MidiEdit,
   MidiEditReply,
+  MidiExportReply,
   ModelPatch,
   PluginScanSummary,
   Snapshot,
+  StartInfo,
   TouchReply,
   UiCommand,
 } from "./types";
@@ -366,4 +368,37 @@ export function deviceReadout(
   transport: IpcTransport = tauriTransport,
 ): Promise<DeviceReadout | null> {
   return transport.invoke<DeviceReadout | null>("device_readout", { device });
+}
+
+/** Writes every MIDI track to a standard MIDI file, replacing an existing one (the save dialog asked). */
+export function midiExport(
+  path: string,
+  transport: IpcTransport = tauriTransport,
+): Promise<MidiExportReply> {
+  return queued(transport, () =>
+    transport.invoke<MidiExportReply>("midi_export", { path, clips: [], tracks: [], overwrite: true }),
+  );
+}
+
+/** The recent projects and the templates, for the start screen. */
+export function startInfo(transport: IpcTransport = tauriTransport): Promise<StartInfo> {
+  return queued(transport, () => transport.invoke<StartInfo>("start_info"));
+}
+
+/** Starts an unsaved project from the template `id`. */
+export function templateNew(id: string, transport: IpcTransport = tauriTransport): Promise<Snapshot> {
+  return queued(transport, () => transport.invoke<Snapshot>("template_new", { id }));
+}
+
+/** Saves the open project as the new template `name`; answers its id. */
+export function templateSave(name: string, transport: IpcTransport = tauriTransport): Promise<string> {
+  return queued(transport, () => transport.invoke<string>("template_save", { name }));
+}
+
+/** Writes a self-contained copy of the project to the new bundle `path`; answers its path. */
+export function projectConsolidate(
+  path: string,
+  transport: IpcTransport = tauriTransport,
+): Promise<string> {
+  return queued(transport, () => transport.invoke<string>("project_consolidate", { path }));
 }

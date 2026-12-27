@@ -11,6 +11,7 @@ export interface Dialogs {
   pickProjectSavePath(defaultName: string): Promise<string | null>;
   pickAudioToImport(): Promise<string | null>;
   pickExportPath(defaultName: string): Promise<string | null>;
+  pickCopyPath(defaultName: string): Promise<string | null>;
 }
 
 /** The project commands the file menu issues. */
@@ -20,6 +21,7 @@ export interface ProjectOps {
   projectSave(path?: string): Promise<string>;
   exportWav(path: string): Promise<string>;
   exportMix(path: string, normalize: NormalizeOptions): Promise<unknown>;
+  projectConsolidate(path: string): Promise<string>;
 }
 
 /** The mirror's view of the project the file menu needs. */
@@ -64,6 +66,13 @@ export function fileActions(
       return true;
     },
     saveAs,
+    /** Writes a self-contained copy of the project; the open project stays where it is. */
+    async saveCopy(): Promise<boolean> {
+      const path = await dialogs.pickCopyPath(state().name);
+      if (!path) return false;
+      await ops.projectConsolidate(path);
+      return true;
+    },
     async exportWav(): Promise<boolean> {
       const path = await dialogs.pickExportPath(state().name);
       if (!path) return false;

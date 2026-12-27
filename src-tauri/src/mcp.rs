@@ -30,25 +30,26 @@ use std::time::Duration;
 
 use ow_engine::Engine;
 use ow_ipc::{
-    AnalysisRequest, CommandReply, EditCommand, ExportOptions, ModelPatch, NormalizeOptions,
-    PatchOp, PluginScanSummary, Snapshot, UiCommand,
+    AnalysisRequest, CommandReply, EditCommand, ExportFormat, ExportOptions, ExportScope,
+    ModelPatch, NormalizeOptions, PatchOp, PluginScanSummary, Snapshot, UiCommand,
 };
 use ow_mcp::listener::{McpListener, announce_disabled};
 use ow_mcp::tools::{
-    AnalyzeArgs, AudioAction, AudioSettingsArgs, AutomationAction, AutomationArgs, EditArgs,
-    EditorAction, ExportMidiArgs, ExportWavArgs, ImportAudioArgs, ImportMidiArgs,
-    LibraryPreviewAction, LibraryPreviewArgs, LibraryScanAction, LibraryScanArgs,
+    AnalyzeArgs, AudioAction, AudioFormat, AudioScope, AudioSettingsArgs, AutomationAction,
+    AutomationArgs, EditArgs, EditorAction, ExportMidiArgs, ExportWavArgs, ImportAudioArgs,
+    ImportMidiArgs, LibraryPreviewAction, LibraryPreviewArgs, LibraryScanAction, LibraryScanArgs,
     LibrarySearchArgs, MidiEditArgs, PluginEditorArgs, ProjectAction, ProjectArgs, RecordAction,
     RecordArgs, SamplerAction, SamplerArgs, TouchPhase, TransportAction, TransportArgs,
 };
 use ow_mcp::{Server, ToolBackend, ToolCall, ToolError, ToolOutput, endpoint};
+use ow_model::BeatRange;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
 use crate::engine::EngineState;
 use crate::ipc::IpcState;
 use crate::ipc::control::Control;
-use crate::ipc::export::wav_path;
+use crate::ipc::export::export_path;
 use crate::ipc::project::bundle_path;
 use crate::paths::Paths;
 use crate::plugins::Plugins;
@@ -546,6 +547,42 @@ impl AppBackend {
                 let snapshot = ipc.project_open(Path::new(path), engine)?;
                 Ok(summarise_snapshot("Opened the project", &snapshot))
             }
+            ProjectAction::StartInfo => {
+                let info = ipc.start_info();
+                let summary = format!(
+                    "{} recent project(s), {} template(s).",
+                    info.recent.len(),
+                    info.templates.len()
+                );
+                Ok(ToolOutput::new(to_json(&info)?, summary))
+            }
+            ProjectAction::NewFromTemplate => {
+                let id = args
+                    .template
+                    .as_deref()
+                    .ok_or("new_from_template needs `template` (an id from start_info)")?;
+                refuse_unsaved("a new project")?;
+                let snapshot = ipc.template_new(id, engine)?;
+                Ok(summarise_snapshot("Started from the template", &snapshot))
+            }
+            ProjectAction::SaveAsTemplate => {
+                let name = args
+                    .template
+                    .as_deref()
+                    .ok_or("save_as_template needs `template` (the new template's name)")?;
+                let id = ipc.template_save(name)?;
+                Ok(ToolOutput::new(
+                    json!({"id": id}),
+                    format!("Saved the template {id}."),
+                ))
+            }
+            ProjectAction::SaveCopy => {
+                let saved = ipc.project_consolidate(Path::new(need_path()?))?;
+                Ok(ToolOutput::new(
+                    json!({"path": saved}),
+                    format!("Wrote a self-contained copy to {saved}."),
+                ))
+            }
             ProjectAction::Save => {
                 let saved = ipc.project_save(None, engine)?;
                 Ok(ToolOutput::new(
@@ -925,16 +962,39 @@ impl AppBackend {
     }
 
     fn export_wav(&self, args: ExportWavArgs) -> Result<ToolOutput, String> {
+        let format = match args.format {
+            None | Some(AudioFormat::Wav32f) => ExportFormat::Wav32f,
+            Some(AudioFormat::Wav16) => ExportFormat::Wav16,
+            Some(AudioFormat::Wav24) => ExportFormat::Wav24,
+            Some(AudioFormat::Flac16) => ExportFormat::Flac16,
+            Some(AudioFormat::Flac24) => ExportFormat::Flac24,
+        };
+        let extension = match format {
+            ExportFormat::Flac16 | ExportFormat::Flac24 => "flac",
+            ExportFormat::Wav16 | ExportFormat::Wav24 | ExportFormat::Wav32f => "wav",
+        };
         if !Path::new(&args.path)
             .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("wav"))
+            .is_some_and(|found| found.eq_ignore_ascii_case(extension))
         {
-            return Err(
-                "the export path must end in .wav; export_wav never writes other file types".into(),
-            );
+            return Err(format!(
+                "the export path must end in .{extension}; export_wav never writes other file types"
+            ));
         }
-        let target = wav_path(Path::new(&args.path));
-        if target.exists() && !args.overwrite {
+        let scope = match args.scope {
+            None | Some(AudioScope::Mix) => ExportScope::Mix,
+            Some(AudioScope::Stems) => ExportScope::Stems,
+            Some(AudioScope::Selection) => ExportScope::Selection,
+            Some(AudioScope::Loop) => ExportScope::Loop,
+        };
+        let range = match (args.start_beat, args.end_beat) {
+            (Some(start), Some(end)) => Some(BeatRange { start, end }),
+            (None, None) => None,
+            _ => return Err("give both start_beat and end_beat, or neither".into()),
+        };
+        // Stem files have their own names and are never replaced (the export refuses).
+        let target = export_path(Path::new(&args.path), format);
+        if scope != ExportScope::Stems && target.exists() && !args.overwrite {
             return Err(format!(
                 "{} already exists; pass overwrite=true to replace it",
                 target.display()
@@ -942,6 +1002,9 @@ impl AppBackend {
         }
         let result = self.ipc().export_mix(&ExportOptions {
             path: args.path,
+            format,
+            scope,
+            range,
             normalize: args.normalize.map(|normalize| NormalizeOptions {
                 target_lufs: normalize.target_lufs,
                 true_peak_ceiling_db: normalize.true_peak_ceiling_db,
@@ -1142,6 +1205,10 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("project_new", "project"),
     ("project_open", "project"),
     ("project_save", "project"),
+    ("project_consolidate", "project"),
+    ("start_info", "project"),
+    ("template_new", "project"),
+    ("template_save", "project"),
     ("media_import", "import_audio"),
     ("library_scan", "library_scan"),
     ("library_scan_status", "library_scan"),
@@ -2580,6 +2647,75 @@ mod tests {
                     .await
                     .contains(".mid")
             );
+        });
+    }
+
+    #[test]
+    fn mcp_exports_other_formats_and_writes_copies_and_templates() {
+        let fixture = Fixture::start();
+        let out = |name: &str| {
+            fixture
+                .work
+                .path()
+                .join(name)
+                .to_string_lossy()
+                .into_owned()
+        };
+        block_on(async {
+            let mut client = fixture.client().await;
+            let flac = client
+                .call(
+                    "export_wav",
+                    json!({"path": out("mix.flac"), "format": "flac16"}),
+                )
+                .await;
+            assert_eq!(flac["tailFrames"], flac["sampleRate"]);
+            assert!(Path::new(&out("mix.flac")).is_file());
+            let error = client
+                .call_error(
+                    "export_wav",
+                    json!({"path": out("x.wav"), "format": "flac24"}),
+                )
+                .await;
+            assert!(error.contains(".flac"), "{error}");
+            let range = client
+                .call(
+                    "export_wav",
+                    json!({"path": out("range.wav"), "scope": "selection",
+                        "start_beat": 0.0, "end_beat": 1.0}),
+                )
+                .await;
+            assert_eq!(range["tailFrames"], 0);
+
+            client
+                .call(
+                    "project",
+                    json!({"action": "save_copy", "path": out("copy")}),
+                )
+                .await;
+            assert!(
+                Path::new(&out("copy.owave"))
+                    .join(ow_model::PROJECT_FILE)
+                    .is_file()
+            );
+            let error = client
+                .call_error(
+                    "project",
+                    json!({"action": "save_copy", "path": out("copy")}),
+                )
+                .await;
+            assert!(error.contains("already exists"), "{error}");
+            let info = client
+                .call("project", json!({"action": "start_info"}))
+                .await;
+            assert_eq!(info["templates"][0]["id"], "factory:empty");
+            client
+                .call(
+                    "project",
+                    json!({"action": "new_from_template", "template": "factory:beat",
+                        "discard_changes": true}),
+                )
+                .await;
         });
     }
 
