@@ -87,13 +87,22 @@ jobs:
       - run: pnpm build
       - run: bash scripts/check-rust.sh
       # Device stage 9: the source-build-only ASIO feature must keep compiling. Build only, never
-      # published. cpal's build script downloads the SDK; bindgen needs the runner's LLVM.
+      # published. bindgen needs the runner's LLVM. The ASIO SDK is pinned: asio-sys otherwise
+      # downloads Steinberg's latest, and 2.3.5 changed include paths that asio-sys 0.4.0 cannot
+      # resolve.
       - name: Build ow-io with ASIO (build only)
         if: runner.os == 'Windows'
         timeout-minutes: 20
         env:
           LIBCLANG_PATH: 'C:/Program Files/LLVM/bin'
-        run: cargo build -p ow-io --features asio --locked
+          ASIO_SDK_URL: https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip
+          ASIO_SDK_SHA256: d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/asio-sdk.zip" "$ASIO_SDK_URL"
+          echo "$ASIO_SDK_SHA256  $RUNNER_TEMP/asio-sdk.zip" | sha256sum -c -
+          # Windows' tar (bsdtar) reads zip archives; the archive's top folder is ASIOSDK.
+          "$SYSTEMROOT/System32/tar.exe" -xf "$RUNNER_TEMP/asio-sdk.zip" -C "$RUNNER_TEMP"
+          CPAL_ASIO_DIR="$RUNNER_TEMP/ASIOSDK" cargo build -p ow-io --features asio --locked
       # Engine stage 6: the RT-safety suite again with eight DSP workers (allocation guard on
       # every worker and the callback thread).
       - name: RT safety with 8 DSP workers
