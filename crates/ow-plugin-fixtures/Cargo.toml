@@ -16,6 +16,8 @@ gain = []
 crash = []
 # Linux only: the editor that registers a timer and a descriptor with the host's run loop.
 runloop = []
+# macOS only: the Audio Unit factories that crash or hang.
+au-bad = []
 vst3 = ["dep:vst3"]
 
 [dependencies]
@@ -31,8 +33,11 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 x11rb = "0.13"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = "0.3"
+objc2-audio-toolbox = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "objc2-core-audio-types", "AUAudioUnit", "AUAudioUnitImplementation", "AUComponent", "AUParameters", "AudioComponent", "AudioUnitProperties"] }
+objc2-core-audio-types = "0.3"
 objc2-foundation = "0.3"
 
 # The plugin entry points are exported C symbols (Rust 2024 spells them `#[unsafe(no_mangle)]`) and

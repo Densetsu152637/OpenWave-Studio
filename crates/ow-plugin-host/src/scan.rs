@@ -1,4 +1,5 @@
-//! Finding plugin files (CLAP and VST3) and scanning them out of process.
+//! Finding plugins (CLAP and VST3 files, Audio Units in the component registry) and scanning
+//! them out of process.
 //!
 //! A scan loads each candidate in a child process (`ow-scan <file>`, or the app's own
 //! `openwave-studio --scan-plugin <file>`): loading a plugin and instantiating it to read its
@@ -8,6 +9,10 @@
 //! dies, prints no result or runs past the timeout (10 s by default) marks the file `crashed` or
 //! `timed_out`; the record is cached by path, size and modification time, so the file is not
 //! tried again until it changes (or a forced rescan).
+//!
+//! An Audio Unit is not a file: the root [`au::REGISTRY`] stands for the component registry,
+//! each unit in it is a candidate named `au:<type>:<subtype>:<maker>`, and the unit's version
+//! takes the place of the file's size and time.
 
 use std::ffi::OsString;
 use std::fs;
@@ -21,7 +26,7 @@ use crate::executor::{InlineExecutor, MainThreadExecutor};
 use crate::info::{
     FileRecord, Format, PluginInfo, RECORD_VERSION, ScanCache, ScanOutput, ScanStatus,
 };
-use crate::{clap, vst3};
+use crate::{au, clap, vst3};
 
 /// The scanner's timeout per file.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -64,19 +69,27 @@ pub fn run_child(path: &Path) -> i32 {
 }
 
 /// Scans `path` in this process and returns the plugins (what `run_child` prints). The format
-/// follows the file's extension (`.clap` or `.vst3`). A crashing plugin crashes the caller:
+/// follows the file's extension (`.clap` or `.vst3`), or the `au:` prefix. A crashing plugin crashes the caller:
 /// tests and tools that need isolation use [`Scanner`].
 pub fn scan_in_process(path: &Path) -> Result<Vec<PluginInfo>, String> {
     let executor: Arc<dyn MainThreadExecutor> = Arc::new(InlineExecutor::new());
     match format_of(path) {
         Some(Format::Vst3) => vst3::describe_file(&executor, path),
         Some(Format::Clap) => clap::describe_file(&executor, path),
+        Some(Format::Au) => au::describe(&path.to_string_lossy()),
         None => Err("not a CLAP or VST3 plugin file (expected .clap or .vst3)".into()),
     }
 }
 
 /// The plugin format a file name's extension stands for.
 pub fn format_of(path: &Path) -> Option<Format> {
+    // The unit codes may hold dots and slashes: the prefix decides, not an extension.
+    if path
+        .to_str()
+        .is_some_and(|text| text.starts_with(au::REGISTRY))
+    {
+        return Some(Format::Au);
+    }
     let extension = path.extension()?.to_str()?;
     if extension.eq_ignore_ascii_case("clap") {
         Some(Format::Clap)
@@ -368,6 +381,10 @@ impl Scanner {
 /// Size and modification time (milliseconds since the epoch) of a plugin file; for a macOS
 /// bundle, of its executable.
 pub fn fingerprint(path: &Path) -> Option<(u64, u64)> {
+    if format_of(path) == Some(Format::Au) {
+        let id = au::ComponentId::parse_path(path.to_str()?)?;
+        return Some((0, u64::from(au::version_of(id)?)));
+    }
     let file = executable_of(path);
     let meta = fs::metadata(file.as_deref().unwrap_or(path)).ok()?;
     let modified = meta
@@ -423,7 +440,8 @@ fn is_plugin_name(path: &Path) -> bool {
 }
 
 /// The plugin files under `roots`: files or bundle folders named `*.clap` or `*.vst3`, found up to
-/// [`MAX_DEPTH`] folders down, in path order. A root that is itself a plugin file counts.
+/// [`MAX_DEPTH`] folders down, in path order. A root that is itself a plugin file counts. The
+/// root [`au::REGISTRY`] stands for every installed Audio Unit.
 pub fn candidates(roots: &[PathBuf]) -> Vec<PathBuf> {
     fn walk(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(dir) else {
@@ -444,6 +462,14 @@ pub fn candidates(roots: &[PathBuf]) -> Vec<PathBuf> {
     }
     let mut found = Vec::new();
     for root in roots {
+        if format_of(root) == Some(Format::Au) {
+            if root.as_os_str() == au::REGISTRY {
+                found.extend(au::registry_paths());
+            } else {
+                found.push(root.clone());
+            }
+            continue;
+        }
         // Absolute, so the path a record stores still means the same file after the working
         // directory changes.
         let root = std::path::absolute(root).unwrap_or_else(|_| root.clone());

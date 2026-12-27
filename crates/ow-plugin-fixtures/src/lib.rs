@@ -19,6 +19,10 @@
 
 use std::path::PathBuf;
 
+#[cfg(all(feature = "au-bad", target_os = "macos"))]
+mod au_bad;
+#[cfg(target_os = "macos")]
+pub mod au_unit;
 #[cfg(feature = "crash")]
 mod crash;
 #[cfg(feature = "gain")]
@@ -227,6 +231,28 @@ pub mod hooks {
         /// Height of the view in pixels.
         pub height: u32,
     }
+}
+
+/// Plugin id of the in-process AUv3 fixture (`au_unit`, macOS).
+pub const AU_FIXTURE_ID: &str = "aufx:owlt:OwFx";
+/// Frames by which the AUv3 fixture delays its output, as it reports.
+pub const AU_LATENCY: u32 = 64;
+/// Parameter id of the AUv3 fixture's gain (0 to 2, default 1).
+pub const AU_PARAM_GAIN: u32 = 1;
+/// Parameter id of the AUv3 fixture's polarity (0 normal, 1 inverted).
+pub const AU_PARAM_POLARITY: u32 = 2;
+
+/// Plugin id of the component that aborts when it is instantiated.
+pub const AU_CRASH_ID: &str = "aufx:owcr:OwFx";
+/// Plugin id of the component that never finishes instantiating.
+pub const AU_HANG_ID: &str = "aufx:owhg:OwFx";
+/// File name of the component bundle holding the two bad units (macOS only).
+pub const AU_BAD_FILE: &str = "ow-fixture-bad.component";
+
+/// The component bundle with the crashing and the hanging unit: beside [`bundle_dir`], not in it.
+/// A test installs it in the user's Components folder, where the registry looks.
+pub fn au_bad_path() -> PathBuf {
+    PathBuf::from(format!("{BUNDLE_DIR}-au")).join(AU_BAD_FILE)
 }
 
 /// Where the bundles live.

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Third-party plugin hosting for OpenWave Studio: CLAP and VST3, the out-of-process scanner, parameters, state and editor windows"
+description = "Third-party plugin hosting for OpenWave Studio: CLAP, VST3 and Audio Units, the out-of-process scanner, parameters, state and editor windows"
 
 [dependencies]
 assert_no_alloc = { version = "1.1.2", features = ["disable_release"] }
@@ -27,8 +27,12 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 libc = "0.2"
 x11rb = "0.13"
 
+# Audio Units: `AUAudioUnit` and its blocks.
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 objc2 = "0.6"
+objc2-audio-toolbox = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "objc2-core-audio-types", "AUAudioUnit", "AUAudioUnitImplementation", "AUComponent", "AUParameters", "AudioComponent", "AudioUnitProperties"] }
+objc2-core-audio-types = "0.3"
 objc2-app-kit = "0.3"
 objc2-core-foundation = "0.3"
 objc2-foundation = "0.3"

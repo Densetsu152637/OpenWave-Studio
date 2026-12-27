@@ -451,7 +451,7 @@ pub struct PluginEditorArgs {
     /// Open or close.
     pub action: EditorAction,
     /// The device id of the hosted plugin (a device in the project whose kind starts with
-    /// `clap:` or `vst3:`).
+    /// `clap:`, `vst3:` or `au:`).
     pub device: u64,
 }
 
@@ -547,7 +547,7 @@ tools! {
     GetProject(NoArgs) = "get_project",
         "Read the whole open project as the UI shows it: settings, tempo and time-signature maps, tracks (with their strip settings: volume, pan, mute, solo, output routing, sends), buses, the master strip, clips (MIDI clips with their notes), patterns, the media pool, devices with their current parameter values, automation lanes, markers. Also the history state (can_undo, can_redo, dirty, armed_tracks, missing_media, engine_error) and the saved project path. All ids are numbers, unique across every kind of entity.";
     GetDeviceTypes(NoArgs) = "get_device_types",
-        "List the device kinds that can be added as a track's instrument or as an insert effect: each kind's id (the `kind` of a Device), its name and its parameters (id, name, range, default, unit, scale, choice labels). Parameter values are set with the edit tool's set_device_param command, for built-in devices and third-party plugins alike. `builtin` lists the built-in devices and `plugins` the scanned CLAP and VST3 plugins (kind `clap:<plugin id>` or `vst3:<class id>`; instruments are added as a MIDI track's instrument, effects as inserts). A plugin's state is saved with the project.";
+        "List the device kinds that can be added as a track's instrument or as an insert effect: each kind's id (the `kind` of a Device), its name and its parameters (id, name, range, default, unit, scale, choice labels). Parameter values are set with the edit tool's set_device_param command, for built-in devices and third-party plugins alike. `builtin` lists the built-in devices and `plugins` the scanned CLAP, VST3 and (on macOS) Audio Unit plugins (kind `clap:<plugin id>`, `vst3:<class id>` or `au:<type>:<subtype>:<maker>`; instruments are added as a MIDI track's instrument, effects as inserts). A plugin's state is saved with the project.";
     Edit(EditArgs) = "edit",
         "Change the project with edit commands, exactly as the UI does (the UI updates live and every call is an undo step). Anything a user can do to the project is an edit command: add, remove and move tracks and buses, add and move clips, notes, devices and sends, set volume, pan, mute, solo, output routing, tempo, markers and project settings. New entities need ids: reserve them with alloc_ids first and use them in the command (insert_track takes a bundle with the track, its clips and its devices). Read get_project to see ids and current values. Pass several commands to apply them atomically as one undo step.";
     AllocIds(AllocIdsArgs) = "alloc_ids",

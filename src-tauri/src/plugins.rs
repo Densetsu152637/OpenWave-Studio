@@ -39,6 +39,7 @@ use ow_ipc::{
     PluginScanSummary, UiCommand,
 };
 use ow_model::DeviceId;
+use ow_plugin_host::au;
 use ow_plugin_host::editor;
 use ow_plugin_host::scan::default_paths;
 use ow_plugin_host::{
@@ -119,6 +120,8 @@ pub struct Plugins {
     cache: PluginCache,
     scanner: Scanner,
     last: Mutex<Last>,
+    /// Whether a scan lists the system's Audio Units (macOS; the app's registry does).
+    audio_units: bool,
     /// Held while a scan runs, so two scans never overlap.
     scanning: Mutex<()>,
     /// Set when the app is closing: the background thread ends.
@@ -132,6 +135,7 @@ impl Plugins {
             cache,
             scanner: Scanner::new(command).with_cache(cache_file),
             last: Mutex::new(Last::default()),
+            audio_units: false,
             scanning: Mutex::new(()),
             stop: AtomicBool::new(false),
         }
@@ -140,11 +144,13 @@ impl Plugins {
     /// A registry that scans with this executable (`--scan-plugin`), the app's normal setup.
     pub fn for_app(cache: PluginCache, cache_dir: &std::path::Path) -> Self {
         let program = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("openwave-studio"));
-        Self::new(
+        let mut plugins = Self::new(
             cache,
             ScanCommand::with_args(program, &["--scan-plugin"]),
             cache_dir.join(CACHE_FILE),
-        )
+        );
+        plugins.audio_units = cfg!(target_os = "macos");
+        plugins
     }
 
     /// The plugin cache the engine compiles against.
@@ -162,7 +168,7 @@ impl Plugins {
         self.cache.directory().set(plugins);
     }
 
-    /// Scans the default folders, `CLAP_PATH` and `extra` (absolute folders from the
+    /// Scans the default folders, `CLAP_PATH`, the Audio Unit registry (macOS) and `extra` (absolute folders from the
     /// preferences), reusing the cache for files that did not change unless `force`. Updates
     /// the directory and answers what is usable and what had to be given up on.
     pub fn scan(&self, extra: &[String], force: bool) -> PluginScanSummary {
@@ -175,7 +181,12 @@ impl Plugins {
                 .filter(|path| path.is_absolute()),
         );
         folders.dedup();
-        let report = self.scanner.scan(&folders, force);
+        let mut roots = folders.clone();
+        // Not a folder, so it is not among the folders the summary shows.
+        if self.audio_units {
+            roots.push(PathBuf::from(au::REGISTRY));
+        }
+        let report = self.scanner.scan(&roots, force);
         self.cache.directory().set(report.plugins());
         *lock(&self.last) = Last {
             files: report.files,

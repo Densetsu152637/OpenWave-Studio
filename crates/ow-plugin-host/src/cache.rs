@@ -2,7 +2,7 @@
 //!
 //! This is to plugins what `SourceCache` is to loaded audio: shared by every compile, so a
 //! recompile finds the plugin it built last time instead of making another. An instance is
-//! created the first time a device of kind `clap:<id>` or `vst3:<id>` is compiled and lives until its device
+//! created the first time a device of kind `clap:<id>`, `vst3:<id>` or `au:<id>` is compiled and lives until its device
 //! leaves the project or changes kind; parameter edits and recompiles never re-instantiate it.
 //! Cloning a cache shares it.
 //!
@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
+#[cfg(target_os = "macos")]
+use crate::au::AuPlugin;
 use crate::clap::ClapPlugin;
 use crate::executor::MainThreadExecutor;
 use crate::hosted::{EditorEdit, HostedPlugin, PluginError, Requests};
@@ -198,6 +200,20 @@ impl PluginCache {
                 max_block,
                 state,
             )?,
+            #[cfg(target_os = "macos")]
+            Format::Au => AuPlugin::create(
+                Arc::clone(&self.inner.executor),
+                info,
+                sample_rate,
+                max_block,
+                state,
+            )?,
+            #[cfg(not(target_os = "macos"))]
+            Format::Au => {
+                return Err(PluginError::Plugin(
+                    "Audio Units are only hosted on macOS".into(),
+                ));
+            }
         };
         self.inner.created.fetch_add(1, Ordering::SeqCst);
         attach_sink(&self.inner, device, plugin.as_ref());

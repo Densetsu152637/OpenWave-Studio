@@ -8,16 +8,18 @@
 //! * [`MainThreadExecutor`]: the one place that decides which thread is "the plugin main
 //!   thread" ([`executor`]).
 //! * [`HostedPlugin`] / [`PluginProcessor`]: one instance, split into the control-side object
-//!   and the audio-thread half ([`hosted`]). [`clap`] implements them on `clack-host` and
-//!   [`vst3`] on the `vst3` crate's bindings.
+//!   and the audio-thread half ([`hosted`]). [`clap`] implements them on `clack-host`,
+//!   [`vst3`] on the `vst3` crate's bindings and [`au`] on `AUAudioUnit` (macOS).
 //! * [`editor`]: the native windows plugin editors are shown in, and the Linux
 //!   editor run loop.
 //! * [`PluginCache`]: instances by device id, surviving recompiles ([`cache`]).
-//! * [`Scanner`] and `ow-scan`: finding plugin files (CLAP and VST3) and reading them in a child process, with a
-//!   timeout and a cache keyed by path, size and modification time ([`scan`], [`info`]).
+//! * [`Scanner`] and `ow-scan`: finding plugins (CLAP and VST3 files, Audio Units in the
+//!   component registry) and reading them in a child process, with a timeout and a cache keyed
+//!   by path, size and modification time or unit version ([`scan`], [`info`]).
 //!
 //! `docs/plugins.md` describes the user-facing side.
 
+pub mod au;
 pub mod cache;
 pub mod clap;
 pub mod device;
