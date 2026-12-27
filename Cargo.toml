@@ -20,6 +20,10 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
+# The crates.io `clipboard-win` is BSL-1.0, which deny.toml does not allow (crates/clipboard-win).
+[patch.crates-io]
+clipboard-win = { path = "crates/clipboard-win" }
+
 # The plugin bundles (`cargo xtask bundle-plugins`): one link per plugin, so no LTO.
 [profile.plugin]
 inherits = "release"
