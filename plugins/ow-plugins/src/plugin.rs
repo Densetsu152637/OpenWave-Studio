@@ -223,7 +223,14 @@ impl<const K: usize> Plugin for OwPlugin<K> {
         let latency = device.latency_frames();
         if latency != self.latency {
             self.latency = latency;
-            context.set_latency_samples(latency);
+            // CLAP allows a new latency only during activation, where `activate` reports it.
+            // Announcing it from here makes the wrapper call the host's `changed` whenever its
+            // main thread gets to it, which may be after the plugin was deactivated.
+            if context.plugin_api() == PluginApi::Clap {
+                context.request_restart();
+            } else {
+                context.set_latency_samples(latency);
+            }
         }
         self.events.clear();
         while let Some(event) = context.next_event() {
