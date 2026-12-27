@@ -8,22 +8,32 @@
     {
       "done": false,
       "origin": "S24",
-      "text": "Hosted VST3 automation: a lane ramp on a hosted VST3 parameter changes the output in both the realtime path and the offline export, and the parameter changes reach the plugin with in-block sample offsets no further apart than `DEVICE_GRAIN` frames: `cargo test -p ow-plugin-host --test automation vst3` passes and at least 1 test runs."
+      "text": "Hosted VST3 automation: a lane ramp on a hosted VST3 parameter changes the output in both the realtime path and the offline export, and the stream positions (frames of earlier process calls plus the event offset) of successive parameter changes during the ramp are at most `DEVICE_GRAIN` frames apart: `cargo test -p ow-plugin-host --test automation vst3` passes and at least 1 test runs."
     },
     {
       "done": false,
       "origin": "S24",
-      "text": "Hosted CLAP automation: a lane ramp on a hosted CLAP parameter changes the output in both the realtime path and the offline export, and the parameter events carry in-block sample offsets no further apart than `DEVICE_GRAIN` frames: `cargo test -p ow-plugin-host --test automation clap` passes and at least 1 test runs."
+      "text": "Hosted CLAP automation: a lane ramp on a hosted CLAP parameter changes the output in both the realtime path and the offline export, and the stream positions (frames of earlier process calls plus the event offset) of successive parameter changes during the ramp are at most `DEVICE_GRAIN` frames apart: `cargo test -p ow-plugin-host --test automation clap` passes and at least 1 test runs."
     },
     {
       "done": false,
       "origin": "S24",
-      "text": "Thread check as the plugin sees it: a fixture CLAP records `is_main_thread` true inside its main-thread calls on the executor thread and false inside `process` and on a worker thread, and `is_audio_thread` true inside `process` and false in main-thread calls: `cargo test -p ow-plugin-host --test main_thread` passes (all three OSes, CI)."
+      "text": "Thread check as the plugin sees it: a fixture CLAP records `is_main_thread` true inside its main-thread calls on the executor thread and false inside `process` and on a worker thread, and `is_audio_thread` true inside `process` and false in main-thread calls, and inside `clap_plugin_thread_pool.exec` `is_audio_thread` is true and `is_main_thread` false: `cargo test -p ow-plugin-host --test main_thread` passes (all three OSes, CI)."
     },
     {
       "done": false,
       "origin": "S24",
-      "text": "Library-validation entitlement verified on the built app: `scripts/ci/smoke.sh` greps the `codesign -d --entitlements -` output of the `.app` for `com.apple.security.cs.disable-library-validation` and fails without it: `grep -c disable-library-validation scripts/ci/smoke.sh` is at least 1 and the macOS `bundle` job of build.yml is green."
+      "text": "Library-validation entitlement verified on the built app: `scripts/ci/smoke.sh` greps the `codesign -d --entitlements -` output of the `.app` for `com.apple.security.cs.disable-library-validation` and fails without it: `grep -c disable-library-validation scripts/ci/smoke.sh` is at least 1, and (post-merge; build.yml is workflow_call only) `gh run list --workflow experimental.yml --commit <merge sha> --json conclusion` reports success."
+    },
+    {
+      "done": false,
+      "origin": "S24",
+      "text": "After a lane on a hosted CLAP or VST3 parameter is removed or disabled, or its strip mode set to off, and the graph is recompiled, the plugin reports the model value (or the plugin's default when the model holds none) and renders with it, for a parameter the model sets and one it does not: `cargo test -p ow-plugin-host --test automation restore` passes and at least 1 test runs for each format."
+    },
+    {
+      "done": false,
+      "origin": "S24",
+      "text": "Recording hosted automation keeps plain values: a touch pass on a fixture parameter with range 0..2 records 1.5 as 1.5: `cargo test -p openwave-studio hosted_automation_range` passes and at least 1 test runs."
     }
   ],
   "aliases": [
@@ -57,7 +67,10 @@
     "crates/ow-plugin-host/tests/automation.rs",
     "crates/ow-plugin-host/tests/main_thread.rs",
     "crates/ow-plugin-host/tests/thread_pool.rs",
-    "scripts/ci/smoke.sh"
+    "docs/architecture.md",
+    "scripts/ci/smoke.sh",
+    "src-tauri/src/ipc/automation.rs",
+    "src-tauri/src/ipc/automation/tests.rs"
   ],
   "prs": [],
   "repos": [

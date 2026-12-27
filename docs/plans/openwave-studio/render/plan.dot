@@ -29,7 +29,7 @@ digraph plan {
   "S15" [label="S15\ndone"];
   "S16" [label="S16\ndone"];
   "S17" [label="S17\ndone"];
-  "S18" [label="S18\nin progress"];
+  "S18" [label="S18\npending"];
   "S19" [label="S19\ndone"];
   "S20" [label="S20\ndone"];
   "S21" [label="S21\ndone"];
@@ -98,6 +98,7 @@ digraph plan {
   "S27" -> "S28";
   "M9" -> "S29";
   "S24" -> "S29";
+  "S25" -> "S29";
   "S25" -> "S30";
   "S28" -> "S30";
 }

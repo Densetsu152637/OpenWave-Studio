@@ -38,7 +38,17 @@
     {
       "done": false,
       "origin": "S18",
-      "text": "Journey (manual): load samples on two drum pads, program a pattern with velocity, probability and swing, place it twice in the playlist, edit it (both instances change), make one unique, save and reopen with everything kept. Record pass or fail per step in Outcome."
+      "text": "Journey (manual): load samples on two drum pads, program a pattern with velocity, probability and swing, place it twice in the playlist, edit it (both instances change), make one unique, save and reopen with everything kept. In the channel-rack view add a channel and toggle steps, set a per-step pitch, change the pattern length and color (every instance shows the new color and length behaviour), and hear the pitched step. Record pass or fail per step in Outcome."
+    },
+    {
+      "done": false,
+      "origin": "S18",
+      "text": "Each of the 16 pads loads and clears a sample without disturbing the others, survives save and reopen, and a pad index above 15, a missing or undecodable file, or a pad load on a non-drum device returns an error without a panic: `cargo test -p openwave-studio sampler_load_pad` passes and at least 1 test runs. The builder names the tests with that prefix."
+    },
+    {
+      "done": false,
+      "origin": "S18",
+      "text": "A step's pitch offset and the pattern length change the notes an instance plays (steps past the length do not play): `cargo test -p ow-engine --test patterns` passes and includes a case for each."
     }
   ],
   "aliases": [
@@ -53,7 +63,7 @@
   "id": "S18",
   "issues": [],
   "kind": "pr",
-  "notes": "- Objective: drum machine device (16 sampler pads, choke groups); step sequencer (steps, velocity, probability, swing, per-step pitch); pattern editor and playlist (pattern instances, make unique, pattern length and color); channel-rack view.\n- Depends on (source text): stage 17\n- Owned paths: `crates/ow-dsp/src/instruments/drum.rs`, `crates/ow-model/src/pattern/`, `src/lib/stepseq/`, `src/lib/playlist/`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: patterns are ordinary clips to the compiler.\n- Git re-verification 2026-12-27: in progress on branch worktree-agent-aa05b7f0396b72e83, not merged into experimental: `6a0e28c` (pattern step grids, format version 6), `7e20565` (builtin.drum and the step sequencer), `5258483` (pattern instances compiled as MIDI clips), `c37b916` (wip: drum pad loading through sampler_load and the MCP sampler tool), based on `f51226d`.",
+  "notes": "- Objective: drum machine device (16 sampler pads, choke groups); step sequencer (steps, velocity, probability, swing, per-step pitch); pattern editor and playlist (pattern instances, make unique, pattern length and color); channel-rack view.\n- Depends on (source text): stage 17\n- Owned paths: `crates/ow-dsp/src/instruments/drum.rs`, `crates/ow-model/src/pattern/`, `src/lib/stepseq/`, `src/lib/playlist/`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: patterns are ordinary clips to the compiler.\n- Git re-verification 2026-12-27: in progress on branch worktree-agent-aa05b7f0396b72e83, not merged into experimental: `6a0e28c` (pattern step grids, format version 6), `7e20565` (builtin.drum and the step sequencer), `5258483` (pattern instances compiled as MIDI clips), `c37b916` (wip: drum pad loading through sampler_load and the MCP sampler tool), based on `f51226d`.\nWIP from a stopped agent on branch worktree-agent-aa05b7f0396b72e83 (6a0e28c, 7e20565, 5258483, c37b916, last commit 2026-11-29, unmerged); reuse it as starting material after review.",
   "paths": [
     "Cargo.lock",
     "crates/ow-dsp/src/instruments/drum.rs",
@@ -74,12 +84,21 @@
     "crates/ow-model/src/pattern/",
     "crates/ow-model/src/validate.rs",
     "crates/ow-model/tests/",
+    "docs/architecture.md",
+    "docs/mcp.md",
     "src-tauri/src/ipc/",
     "src-tauri/src/lib.rs",
     "src-tauri/src/mcp.rs",
+    "src/App.svelte",
+    "src/lib/arrange/",
+    "src/lib/components/",
+    "src/lib/devices/",
+    "src/lib/ipc/commands.ts",
     "src/lib/ipc/generated/",
+    "src/lib/ipc/types.ts",
     "src/lib/playlist/",
-    "src/lib/stepseq/"
+    "src/lib/stepseq/",
+    "src/lib/stores/fixtures/"
   ],
   "prs": [],
   "repos": [
@@ -88,7 +107,7 @@
   "security": true,
   "securityReason": "Project format v6 parses untrusted project files (pattern data) and the drum pads load user sample files.",
   "size": "few-medium",
-  "status": "in progress",
+  "status": "pending",
   "title": "Step sequencer, drum machine and pattern workflow",
   "tree": "S18"
 }

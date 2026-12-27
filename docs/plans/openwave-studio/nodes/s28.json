@@ -3,7 +3,7 @@
     {
       "done": false,
       "origin": "S28",
-      "text": "Every AU component ID listed in `plugins/au-wrapper/CMakeLists.txt` (one per exported plugin) appears in `auval -a`, and `auval -v <type> <subtype> <manufacturer>` exits 0 for each: the macOS CI auval job is green and its log names every ID."
+      "text": "Every AU component ID listed in `plugins/au-wrapper/CMakeLists.txt` (one per exported plugin) appears in `auval -a`, and `auval -v <type> <subtype> <manufacturer>` exits 0 for each: the macOS CI auval job is green and its log names every ID; the job fails unless the number of listed component IDs equals the number of plugins in the `.clap` bundles that S27's bundle step produced, and the log prints both lists."
     },
     {
       "done": false,
@@ -18,7 +18,17 @@
     {
       "done": false,
       "origin": "S28",
-      "text": "clap-wrapper, the CLAP SDK and AudioUnitSDK are each fetched at a full commit SHA: `grep -rn GIT_TAG plugins/au-wrapper/` (or the submodule pins) shows only 40-hex SHAs."
+      "text": "`plugins/au-wrapper/CMakeLists.txt` declares clap-wrapper, the CLAP SDK and AudioUnitSDK each with its own FetchContent GIT_TAG equal to a 40-hex SHA, passes those source directories to clap-wrapper (CLAP_SDK_ROOT, AUDIOUNIT_SDK_ROOT) and sets CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES=OFF: `grep -rhE \"GIT_TAG +[0-9a-f]{40}\" plugins/au-wrapper/` prints three lines, `grep -rh GIT_TAG plugins/au-wrapper/` prints no other line, and the macOS CI configure log shows no other dependency download."
+    },
+    {
+      "done": false,
+      "origin": "S28",
+      "text": "In the macOS OpenWave-Plugins zip, `unzip -l` lists one `<name>.component` for every exported `.clap`; after unzipping, `codesign --verify --deep --strict <bundle>` exits 0 and `lipo -archs` on each bundle binary prints both x86_64 and arm64. The macOS CI auval job builds the zip with the same scripts build.yml uses, runs these checks and the license-notice listing, and copies the components it validates with auval out of that zip."
+    },
+    {
+      "done": false,
+      "origin": "S28",
+      "text": "`docs/plugins/export.md` names the AUv2 components, their install folder, clap-wrapper (MIT) and AudioUnitSDK (Apache-2.0): `grep -n -E \"AUv2|clap-wrapper|AudioUnitSDK\" docs/plugins/export.md` matches all three."
     }
   ],
   "aliases": [
@@ -37,9 +47,11 @@
   "paths": [
     ".github/workflows/build.yml",
     ".github/workflows/ci.yml",
+    "docs/architecture.md",
     "docs/plugins/export.md",
     "plugins/au-wrapper/",
     "scripts/ci/bundle-au.sh",
+    "scripts/ci/bundle-plugins.sh",
     "scripts/ci/collect-dist.sh"
   ],
   "prs": [],

@@ -8,7 +8,7 @@ The machine is shared and the Imperium App release has priority for the processo
 
 - Build output stays on `F:`. Set `CARGO_TARGET_DIR` to the build folder you were lent (a zerg train lends `F:/Build-Targets/openwave-1` or `openwave-2`); outside a train, use `F:/Build-Targets/openwave-<worktree name>` for a worktree that is not on `F:`.
 - At most 4 jobs: `export CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 RAYON_NUM_THREADS=4`, `cargo ... -j 4`, `pnpm exec vitest run --maxWorkers=4`. This machine's `~/.cargo/config.toml` sets 20 jobs; the variables override it.
-- Every build or test suite runs under the hardware lock: acquire `cpu` 4 (plus `ram` and the disk you build on) before it, release after. Never start a second build or suite while one of yours runs.
+- Every build or test suite runs under the hardware lock: acquire `cpu` 4 (plus `ram` and the disk you build on) before it, release after. Exception: the RT-safety suite with `OW_TEST_WORKERS=8` takes `cpu` 8, because its result depends on eight threads really running at once. Never start a second build or suite while one of yours runs.
 - On a refused or queued lock, do other work and report `needs proof` with the head and the commands instead of breaking the lock.
 - When `F:` runs low, delete build output no longer needed, oldest first; never source, never a folder another session uses.
 

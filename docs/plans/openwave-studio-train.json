@@ -86,8 +86,11 @@
       "F:/Build-Targets/openwave-2"
     ],
     "minFreeGB": 60,
-    "maxWorktrees": 10,
-    "rule": "Owner rule 2026-12-28: build files stay on F:. When F: runs low, delete build output no longer needed, oldest first; never source, never a folder another session uses."
+    "maxWorktrees": 10
   },
-  "limits": "at most 4 cores per builder (CARGO_BUILD_JOBS=4), every build and test through the hardware lock; the App release has CPU priority"
+  "limits": "at most 4 cores per builder (CARGO_BUILD_JOBS=4), every build and test through the hardware lock; the App release has CPU priority",
+  "generated": [
+    "Cargo.lock",
+    "pnpm-lock.yaml"
+  ]
 }
