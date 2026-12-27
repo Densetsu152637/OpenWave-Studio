@@ -288,6 +288,8 @@ jobs:
             unzip -q "$zip" -d "$RUNNER_TEMP/clap-validator"
           fi
       - name: Build the VST3 SDK validator
+        # The validator is configured whatever the hosting examples option says; leaving the
+        # examples off skips the SDK's editor host, which needs gtkmm on Linux.
         run: |
           sdk="$RUNNER_TEMP/vst3sdk"
           git init -q "$sdk"
@@ -297,7 +299,7 @@ jobs:
           git -C "$sdk" submodule update -q --init --depth 1 base cmake pluginterfaces public.sdk
           cmake -S "$sdk" -B "$sdk/build" -DCMAKE_BUILD_TYPE=Release \
             -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF \
-            -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=ON -DSMTG_RUN_VST_VALIDATOR=OFF
+            -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=OFF -DSMTG_RUN_VST_VALIDATOR=OFF
           cmake --build "$sdk/build" --config Release --target validator --parallel
       - name: Validate every plugin
         run: |
