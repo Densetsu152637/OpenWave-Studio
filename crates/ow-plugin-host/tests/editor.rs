@@ -1,4 +1,4 @@
-//! Plugin editor windows (Windows and macOS): creating, attaching and closing an editor for a
+//! Plugin editor windows: creating, attaching and closing an editor for a
 //! CLAP and a VST3 plugin, honouring the editor's resize requests, and an editor-side parameter
 //! change arriving at the host with its gesture.
 //!
@@ -7,7 +7,8 @@
 //! the app's event loop (it runs the plugin main-thread jobs and the window messages) while the
 //! checks run on a second thread and call the plugins like the control layer does.
 //!
-//! On Linux (no editor windows) the test only checks that the editor is refused.
+//! Linux shows CLAP editors only: there the VST3 plugin must report no editor and refuse to open
+//! one. The Linux checks need an X server (CI runs them under Xvfb) and fail without one.
 
 mod common;
 
@@ -91,7 +92,11 @@ fn run_checks(executor: &Arc<dyn MainThreadExecutor>) {
         return;
     }
     check_editor("CLAP", &cache, &gain_kind());
-    check_editor("VST3", &cache, &vst3_gain_kind());
+    if cfg!(target_os = "linux") {
+        check_no_editor(&cache, &vst3_gain_kind());
+    } else {
+        check_editor("VST3", &cache, &vst3_gain_kind());
+    }
     println!("project close and device removal close the editors");
 }
 
@@ -161,6 +166,19 @@ fn check_gesture(format: &str, cache: &PluginCache, kind: &str) {
         [EditPhase::Begin, EditPhase::End],
         "{format}: {seen:?}"
     );
+    cache.clear();
+}
+
+/// A format this platform shows no editors of: the plugin reports none and opening is refused.
+fn check_no_editor(cache: &PluginCache, kind: &str) {
+    println!("{kind}: no editor on this platform");
+    let plugin = cache
+        .acquire(3, kind, &BTreeMap::new(), None, RATE, BLOCK)
+        .unwrap();
+    assert!(!plugin.info().editor, "no editor button for this device");
+    let error = plugin.open_editor().unwrap_err().to_string();
+    assert!(error.contains("not available"), "{error}");
+    assert!(!plugin.editor_open());
     cache.clear();
 }
 

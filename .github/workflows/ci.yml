@@ -81,11 +81,18 @@ jobs:
           components: rustfmt, clippy
       - if: runner.os == 'Linux'
         run: bash scripts/ci/install-linux-deps.sh
+      # The plugin editor tests open X11 windows and fail without an X server.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends xvfb xauth
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: pnpm install --frozen-lockfile
       # The app crate embeds the built frontend, so it must exist before fmt/clippy/test.
       - run: pnpm build
-      - run: bash scripts/check-rust.sh
+      - if: runner.os != 'Linux'
+        run: bash scripts/check-rust.sh
+      - name: Rust checks under an X server
+        if: runner.os == 'Linux'
+        run: xvfb-run -a bash scripts/check-rust.sh
       # Device stage 9: the source-build-only ASIO feature must keep compiling. Build only, never
       # published. bindgen needs the runner's LLVM. The ASIO SDK is pinned: asio-sys otherwise
       # downloads Steinberg's latest, and 2.3.5 changed include paths that asio-sys 0.4.0 cannot

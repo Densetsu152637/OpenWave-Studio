@@ -50,9 +50,13 @@ use clack_extensions::params::{
     HostParams, HostParamsImplMainThread, HostParamsImplShared, ParamClearFlags, ParamInfoBuffer,
     ParamInfoFlags, ParamRescanFlags, PluginParams,
 };
+#[cfg(target_os = "linux")]
+use clack_extensions::posix_fd::PluginPosixFd;
 use clack_extensions::state::{HostState, HostStateImpl, PluginState};
 use clack_extensions::thread_check::{HostThreadCheck, HostThreadCheckImpl};
 use clack_extensions::thread_pool::{HostThreadPool, HostThreadPoolImpl, PluginThreadPool};
+#[cfg(target_os = "linux")]
+use clack_extensions::timer::PluginTimer;
 use clack_host::events::Match;
 use clack_host::events::event_types::{NoteOffEvent, NoteOnEvent, ParamValueEvent};
 use clack_host::events::spaces::CoreEventSpace;
@@ -60,6 +64,7 @@ use clack_host::plugin::PluginSharedHandle;
 use clack_host::prelude::*;
 use ow_dsp::{Event, EventKind};
 
+use crate::editor::run_loop::{self, OwnerKey};
 use crate::editor::{self, EditorWindow, WindowEvent};
 use crate::edits::{Edit, EditSender};
 use crate::executor::{self, MainThreadExecutor};
@@ -108,6 +113,10 @@ struct Extensions {
     note_ports: Option<PluginNotePorts>,
     gui: Option<PluginGui>,
     thread_pool: Option<PluginThreadPool>,
+    #[cfg(target_os = "linux")]
+    timer: Option<PluginTimer>,
+    #[cfg(target_os = "linux")]
+    posix_fd: Option<PluginPosixFd>,
 }
 
 thread_local! {
@@ -137,6 +146,9 @@ struct Shared {
     flags: Arc<Flags>,
     executor: Arc<dyn MainThreadExecutor>,
     extensions: OnceLock<Extensions>,
+    /// What the plugin's timers and file descriptors are registered under.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    run_loop: OwnerKey,
 }
 
 impl<'a> SharedHandler<'a> for Shared {
@@ -149,6 +161,10 @@ impl<'a> SharedHandler<'a> for Shared {
             note_ports: instance.get_extension(),
             gui: instance.get_extension(),
             thread_pool: instance.get_extension(),
+            #[cfg(target_os = "linux")]
+            timer: instance.get_extension(),
+            #[cfg(target_os = "linux")]
+            posix_fd: instance.get_extension(),
         });
     }
 
@@ -240,6 +256,114 @@ impl HostParamsImplMainThread for MainHandler<'_> {
 impl HostStateImpl for MainHandler<'_> {
     fn mark_dirty(&self) {
         self.shared.flags.state_dirty.store(true, Ordering::Release);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Editor run loop (Linux): the plugin's timers and file descriptors, served on the plugin main
+// thread between jobs.
+
+#[cfg(target_os = "linux")]
+mod loop_support {
+    use std::os::fd::RawFd;
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    use clack_extensions::posix_fd::{FdFlags, HostPosixFdImpl};
+    use clack_extensions::timer::{HostTimerImpl, TimerId};
+    use clack_host::host::HostError;
+
+    use super::{MainHandler, with_main};
+    use crate::editor::run_loop::{self, Events};
+
+    impl MainHandler<'_> {
+        /// Only the plugin main thread's loop is ever run, so only it may register.
+        fn on_loop_thread(&self) -> Result<(), HostError> {
+            if self.shared.executor.is_main_thread() {
+                Ok(())
+            } else {
+                Err(HostError::Message("not the plugin main thread"))
+            }
+        }
+    }
+
+    fn events_of(flags: FdFlags) -> Events {
+        Events {
+            read: flags.contains(FdFlags::READ),
+            write: flags.contains(FdFlags::WRITE),
+            error: flags.contains(FdFlags::ERROR),
+        }
+    }
+
+    fn flags_of(events: Events) -> FdFlags {
+        let mut flags = FdFlags::empty();
+        flags.set(FdFlags::READ, events.read);
+        flags.set(FdFlags::WRITE, events.write);
+        flags.set(FdFlags::ERROR, events.error);
+        flags
+    }
+
+    impl HostTimerImpl for MainHandler<'_> {
+        fn register_timer(&self, period_ms: u32) -> Result<TimerId, HostError> {
+            self.on_loop_thread()?;
+            let key = self.shared.key;
+            let id = run_loop::add_timer(
+                self.shared.run_loop,
+                Duration::from_millis(u64::from(period_ms)),
+                Rc::new(move |id| {
+                    let _ = with_main(key, |main| {
+                        if let Some(timer) = main.extensions.timer {
+                            timer.on_timer(&main.instance.plugin_handle(), TimerId(id));
+                        }
+                    });
+                }),
+            );
+            Ok(TimerId(id))
+        }
+
+        fn unregister_timer(&self, timer_id: TimerId) -> Result<(), HostError> {
+            self.on_loop_thread()?;
+            run_loop::remove_timer(self.shared.run_loop, timer_id.0)
+                .then_some(())
+                .ok_or(HostError::Message("no such timer"))
+        }
+    }
+
+    impl HostPosixFdImpl for MainHandler<'_> {
+        fn register_fd(&self, fd: RawFd, flags: FdFlags) -> Result<(), HostError> {
+            self.on_loop_thread()?;
+            let key = self.shared.key;
+            let added = run_loop::add_fd(
+                self.shared.run_loop,
+                fd,
+                events_of(flags),
+                Rc::new(move |fd, events| {
+                    let _ = with_main(key, |main| {
+                        if let Some(extension) = main.extensions.posix_fd {
+                            let handle = main.instance.plugin_handle();
+                            extension.on_fd(&handle, fd, flags_of(events));
+                        }
+                    });
+                }),
+            );
+            added
+                .then_some(())
+                .ok_or(HostError::Message("the descriptor cannot be watched"))
+        }
+
+        fn modify_fd(&self, fd: RawFd, flags: FdFlags) -> Result<(), HostError> {
+            self.on_loop_thread()?;
+            run_loop::modify_fd(self.shared.run_loop, fd, events_of(flags))
+                .then_some(())
+                .ok_or(HostError::Message("the descriptor is not watched"))
+        }
+
+        fn unregister_fd(&self, fd: RawFd) -> Result<(), HostError> {
+            self.on_loop_thread()?;
+            run_loop::remove_fd(self.shared.run_loop, fd)
+                .then_some(())
+                .ok_or(HostError::Message("the descriptor is not watched"))
+        }
     }
 }
 
@@ -402,6 +526,10 @@ impl HostHandlers for ClapHost {
             .register::<HostState>()
             .register::<HostThreadCheck>()
             .register::<HostThreadPool>();
+        #[cfg(target_os = "linux")]
+        builder
+            .register::<clack_extensions::timer::HostTimer>()
+            .register::<clack_extensions::posix_fd::HostPosixFd>();
     }
 }
 
@@ -414,6 +542,8 @@ struct Main {
     extensions: Extensions,
     /// The sample rate the plugin was last activated for (bounds its reported latency).
     sample_rate: u32,
+    /// Removes the plugin's timers and descriptors; declared after `instance`, so it outlives it.
+    _run_loop: run_loop::Owner,
 }
 
 /// What activation needs and produces.
@@ -468,12 +598,15 @@ fn create_instance(
     let flags = Arc::new(Flags::default());
     let executor = Arc::clone(executor);
     let shared_flags = Arc::clone(&flags);
+    let owner = run_loop::Owner::new();
+    let loop_key = owner.key();
     let instance = PluginInstance::<ClapHost>::new(
         move |_| Shared {
             key,
             flags: shared_flags,
             executor,
             extensions: OnceLock::new(),
+            run_loop: loop_key,
         },
         |shared| MainHandler { shared },
         &entry,
@@ -487,6 +620,7 @@ fn create_instance(
         instance,
         extensions,
         sample_rate: 48_000,
+        _run_loop: owner,
     };
     Ok((main, flags))
 }
@@ -648,7 +782,14 @@ fn parent_window(handle: *mut std::ffi::c_void) -> Option<GuiWindow<'static, 'st
         // SAFETY: as above.
         Some(unsafe { GuiWindow::from_cocoa_nsview(handle) })
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        // The X11 window id travels in the pointer.
+        Some(GuiWindow::from_x11_handle(
+            handle as usize as std::ffi::c_ulong,
+        ))
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = handle;
         None
@@ -722,7 +863,7 @@ fn open_gui(key: u64, main: &mut Main, title: &str) -> Result<(), String> {
 }
 
 /// Hides and destroys the plugin's GUI and its window. Idempotent. Main thread only.
-// Without editor windows (Linux) the window type has nothing to release.
+// Without editor windows the window type has nothing to release.
 #[allow(clippy::drop_non_drop)]
 fn close_gui(key: u64, main: &mut Main) {
     let editor = EDITORS.with(|editors| editors.borrow_mut().remove(&key));
