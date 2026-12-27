@@ -1,6 +1,7 @@
 <script lang="ts">
   import { DEFAULT_CHOICE, FORMATS, SCOPES, runExport, type ExportChoice } from "./export";
   import type { ExportDialogs, ExportOps } from "./export";
+  import { selectedSpan } from "./selection";
 
   let {
     name,
@@ -66,7 +67,9 @@
         {/each}
       </select>
     </label>
-    {#if choice.scope === "selection" && !midi}
+    {#if choice.scope === "selection" && !midi && $selectedSpan}
+      <p class="note">Exports from the first selected clip to the end of the last one.</p>
+    {:else if choice.scope === "selection" && !midi}
       <div class="bars">
         <label>From bar <input type="number" min="1" step="1" bind:value={choice.fromBar} /></label>
         <label>To bar <input type="number" min="1" step="1" bind:value={choice.toBar} /></label>
@@ -115,6 +118,9 @@
   }
   .check {
     justify-content: flex-start;
+  }
+  .note {
+    margin: 0;
   }
   .bars {
     display: flex;

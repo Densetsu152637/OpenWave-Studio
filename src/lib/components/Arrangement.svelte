@@ -113,6 +113,7 @@
     selectAll,
     type ClipSelection,
   } from "../arrange/selection";
+  import { publishSelection } from "../export/selection";
   import {
     DEFAULT_SNAP,
     SNAP_OPTIONS,
@@ -339,6 +340,11 @@
       return clip ? [clip] : [];
     }),
   );
+  // The export dialog's selection scope exports what is selected here.
+  $effect(() => {
+    publishSelection(selectedClips);
+    return () => publishSelection([]);
+  });
   // The piano roll follows the project too: it closes when its clip is gone (undo, delete, open).
   const rollClip = $derived.by(() => {
     const clip = openClip === null ? undefined : project?.clips.get(openClip);
