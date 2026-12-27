@@ -355,7 +355,7 @@ impl HostedPlugin for Vst3Plugin {
     }
 
     fn open_editor(&self) -> Result<(), PluginError> {
-        if !crate::editor::AVAILABLE {
+        if !crate::editor::available_for(Format::Vst3) {
             return Err(PluginError::Plugin(
                 "plugin editor windows are not available on this platform".into(),
             ));
@@ -531,7 +531,7 @@ fn describe_class(path: &Path, class: &ClassInfo) -> Result<PluginInfo, String> 
         .map(str::to_string)
         .collect();
     let instrument = features.iter().any(|feature| feature == "Instrument");
-    let editor = main.controller.is_some();
+    let editor = main.controller.is_some() && crate::editor::available_for(Format::Vst3);
     main.teardown();
     Ok(PluginInfo {
         format: Format::Vst3,

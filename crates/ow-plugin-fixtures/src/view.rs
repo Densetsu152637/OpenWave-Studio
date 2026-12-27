@@ -2,8 +2,8 @@
 //! its parent's client area with a solid colour and draws nothing else.
 //!
 //! The CLAP and the VST3 fixture share it, so what the host-side tests check (a view attaches to
-//! the host's window, follows its size and goes away when removed) is the same for both. Linux
-//! has no editor windows, and [`ChildView::create`] answers `None` there.
+//! the host's window, follows its size and goes away when removed) is the same for both. On
+//! Linux it is an X11 child window on a connection of the view's own, as a plugin's would be.
 
 #![allow(unsafe_code)]
 
@@ -180,7 +180,89 @@ mod platform {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+mod platform {
+    use std::ffi::c_void;
+
+    use x11rb::COPY_DEPTH_FROM_PARENT;
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{
+        ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, Window, WindowClass,
+    };
+    use x11rb::rust_connection::RustConnection;
+    use x11rb::wrapper::ConnectionExt as _;
+
+    pub struct ChildView {
+        connection: RustConnection,
+        window: Window,
+    }
+
+    fn clamp(size: u32) -> u16 {
+        u16::try_from(size).unwrap_or(u16::MAX).max(1)
+    }
+
+    impl ChildView {
+        /// `parent` carries the host's X11 window id.
+        pub fn create(parent: *mut c_void, width: u32, height: u32) -> Option<Self> {
+            let parent = u32::try_from(parent as usize).ok()?;
+            let (connection, screen) = x11rb::connect(None).ok()?;
+            let root = &connection.setup().roots[screen];
+            let (visual, white) = (root.root_visual, root.white_pixel);
+            let window = connection.generate_id().ok()?;
+            connection
+                .create_window(
+                    COPY_DEPTH_FROM_PARENT,
+                    window,
+                    parent,
+                    0,
+                    0,
+                    clamp(width),
+                    clamp(height),
+                    0,
+                    WindowClass::INPUT_OUTPUT,
+                    visual,
+                    &CreateWindowAux::new().background_pixel(white),
+                )
+                .ok()?
+                .check()
+                .ok()?;
+            connection.map_window(window).ok()?;
+            connection.sync().ok()?;
+            Some(Self { connection, window })
+        }
+
+        pub fn set_size(&self, width: u32, height: u32) {
+            let _ = self.connection.configure_window(
+                self.window,
+                &ConfigureWindowAux::new()
+                    .width(u32::from(clamp(width)))
+                    .height(u32::from(clamp(height))),
+            );
+            let _ = self.connection.sync();
+        }
+
+        pub fn size(&self) -> (u32, u32) {
+            self.connection
+                .get_geometry(self.window)
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+                .map_or((0, 0), |g| (u32::from(g.width), u32::from(g.height)))
+        }
+
+        pub fn handle(&self) -> *mut c_void {
+            self.window as usize as *mut c_void
+        }
+    }
+
+    impl Drop for ChildView {
+        fn drop(&mut self) {
+            let _ = self.connection.destroy_window(self.window);
+            let _ = self.connection.sync();
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod platform {
     use std::ffi::c_void;
 

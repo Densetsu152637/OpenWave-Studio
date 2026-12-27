@@ -16,6 +16,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// The Linux run-loop fixture, written to its own folder (`<bundles>-runloop`), so that the
+/// folder the other fixtures are scanned from holds the same files on every platform.
+const RUNLOOP_FIXTURE: (&str, &str, &str) = ("runloop", "ow-fixture-runloop", "clap");
+
 /// (Cargo feature, bundle name without the extension, extension) of every fixture library.
 const FIXTURES: &[(&str, &str, &str)] = &[
     ("gain", "ow-fixture-gain", "clap"),
@@ -48,6 +52,19 @@ fn main() {
         let library = build_cdylib(feature, release, &nested_target);
         install(&library, &bundles, name, extension);
     }
+    if cfg!(target_os = "linux") {
+        let (feature, name, extension) = RUNLOOP_FIXTURE;
+        let folder = runloop_dir(&bundles);
+        fs::create_dir_all(&folder).expect("create the run-loop fixture folder");
+        let library = build_cdylib(feature, release, &nested_target);
+        install(&library, &folder, name, extension);
+    }
+}
+
+fn runloop_dir(bundles: &Path) -> PathBuf {
+    let mut name = bundles.as_os_str().to_os_string();
+    name.push("-runloop");
+    PathBuf::from(name)
 }
 
 /// The Cargo target folder this build writes under (`<target>` or `<target>/<triple>`).

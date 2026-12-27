@@ -23,7 +23,9 @@ use std::path::PathBuf;
 mod crash;
 #[cfg(feature = "gain")]
 mod gain;
-#[cfg(any(feature = "gain", feature = "vst3"))]
+#[cfg(all(feature = "runloop", target_os = "linux"))]
+mod runloop;
+#[cfg(any(feature = "gain", feature = "vst3", feature = "runloop"))]
 mod view;
 #[cfg(feature = "vst3")]
 mod vst3_gain;
@@ -45,6 +47,13 @@ pub const VST3_GAIN_ID: &str = "4F574658565354334741494E50524F43";
 pub const VST3_GAIN_CONTROLLER_ID: &str = "4F574658565354334741494E43544C52";
 /// Class id of the VST3 tone instrument (one class: component and controller in one object).
 pub const VST3_TONE_ID: &str = "4F57465856535433544F4E4550524F43";
+
+/// File name of the CLAP bundle of the run-loop plugin (Linux only, in [`runloop_dir`]).
+pub const RUNLOOP_FILE: &str = "ow-fixture-runloop.clap";
+/// Plugin id of the run-loop plugin.
+pub const RUNLOOP_ID: &str = "com.openwave.fixture.runloop";
+/// The period of the run-loop plugin's timer, in milliseconds.
+pub const RUNLOOP_PERIOD_MS: u32 = 10;
 
 /// Plugin id of the gain effect.
 pub const GAIN_ID: &str = "com.openwave.fixture.gain";
@@ -114,6 +123,30 @@ pub const CRASH_MODE_ENV: &str = "OW_FIXTURE_CRASH_MODE";
 /// * `ow_fixture_editor_state(out: *mut EditorState)`: whether the editor's view is attached and
 ///   how big it is.
 pub mod hooks {
+    /// Name of `ow_fixture_runloop_report(out: *mut RunLoopReport)`: what the run-loop plugin's
+    /// callbacks saw.
+    pub const RUNLOOP_REPORT: &[u8] = b"ow_fixture_runloop_report\0";
+    /// Name of `ow_fixture_runloop_write()`: writes one byte into the pipe the plugin watches.
+    pub const RUNLOOP_WRITE: &[u8] = b"ow_fixture_runloop_write\0";
+    /// Name of `ow_fixture_runloop_reset()`: zeroes the report's counts.
+    pub const RUNLOOP_RESET: &[u8] = b"ow_fixture_runloop_reset\0";
+
+    /// What `ow_fixture_runloop_report` fills in.
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct RunLoopReport {
+        /// Timer callbacks.
+        pub timers: u32,
+        /// Descriptor callbacks.
+        pub fds: u32,
+        /// Bytes the descriptor callbacks read from the pipe.
+        pub fd_bytes: u32,
+        /// Gui callbacks.
+        pub gui: u32,
+        /// Callbacks of any of these kinds in which the host's `is_main_thread` was not true.
+        pub off_main: u32,
+    }
+
     /// Name of the simulated-gesture function.
     pub const SIMULATE_EDIT: &[u8] = b"ow_fixture_simulate_edit\0";
     /// Name of the resize-request function.
@@ -214,6 +247,16 @@ pub fn crash_path() -> PathBuf {
 /// Path of the VST3 module (the file, or the `.vst3` folder on macOS and Linux).
 pub fn vst3_path() -> PathBuf {
     bundle_dir().join(VST3_FILE)
+}
+
+/// The folder of the run-loop bundle: beside [`bundle_dir`], not in it.
+pub fn runloop_dir() -> PathBuf {
+    PathBuf::from(format!("{BUNDLE_DIR}-runloop"))
+}
+
+/// Path of the run-loop bundle (built on Linux only).
+pub fn runloop_path() -> PathBuf {
+    runloop_dir().join(RUNLOOP_FILE)
 }
 
 /// The shared library inside a fixture module, for tests that call its exported hooks: the file

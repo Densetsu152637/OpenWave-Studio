@@ -15,6 +15,7 @@
     type DockSpace,
   } from "../arrange/dock";
   import LoopBrowser from "../browser/LoopBrowser.svelte";
+  import PluginBrowser from "../plugins/PluginBrowser.svelte";
   import {
     clampTranspose,
     setClipsTranspose,
@@ -218,6 +219,7 @@
   let dockDrag: { pointer: number; startY: number; startHeight: number } | null = null;
   /** The loop browser is shown above the dock. */
   let browserOpen = $state(false);
+  let pluginsOpen = $state(false);
   /** A bus (its id) or the master selected instead of a track; its FX and sends fill the dock. */
   let selectedBus = $state<number | "master" | null>(null);
   let selection = $state.raw<ClipSelection>(NO_SELECTION);
@@ -1136,6 +1138,14 @@
     >
       Loops
     </button>
+    <button
+      type="button"
+      aria-pressed={pluginsOpen}
+      title="Show the plugin browser"
+      onclick={() => (pluginsOpen = !pluginsOpen)}
+    >
+      Plugins
+    </button>
     <span class="spacer"></span>
     <button
       type="button"
@@ -1480,6 +1490,18 @@
         }}
         {onError}
         onClose={() => (browserOpen = false)}
+      />
+    {/if}
+    {#if pluginsOpen}
+      <PluginBrowser
+        target={dockRef && dockStrip ? { ref: dockRef, strip: dockStrip } : null}
+        trackCount={tracks.length}
+        onAdded={(added) => {
+          if ("deviceId" in added) selectedDevice = added.deviceId;
+          else selectedTrack = added.trackId;
+        }}
+        {onError}
+        onClose={() => (pluginsOpen = false)}
       />
     {/if}
     {#if dockRef && dockStrip}

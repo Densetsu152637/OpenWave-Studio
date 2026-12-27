@@ -1,4 +1,4 @@
-//! No editor windows on this platform (Linux: a non-goal of the editor track).
+//! No editor windows on this platform.
 
 use std::ffi::c_void;
 

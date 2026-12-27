@@ -575,12 +575,14 @@ static EDITS: Mutex<Vec<(u32, u32, f64)>> = Mutex::new(Vec::new());
 /// The instance whose editor is open (set by `gui.create`, cleared by `gui.destroy`).
 static ACTIVE_GUI: AtomicPtr<GainMain<'static>> = AtomicPtr::new(std::ptr::null_mut());
 
-/// The GUI API this platform's fixture editor embeds (none on Linux).
+/// The GUI API this platform's fixture editor embeds.
 fn native_api() -> Option<GuiApiType<'static>> {
     if cfg!(windows) {
         Some(GuiApiType::WIN32)
     } else if cfg!(target_os = "macos") {
         Some(GuiApiType::COCOA)
+    } else if cfg!(target_os = "linux") {
+        Some(GuiApiType::X11)
     } else {
         None
     }
@@ -650,6 +652,11 @@ impl PluginGuiImpl for GainMain<'_> {
         let parent = window
             .as_win32_hwnd()
             .or_else(|| window.as_cocoa_nsview())
+            .or_else(|| {
+                // The X11 window id travels in the pointer (see `crate::view`).
+                let id = window.as_x11_handle()?;
+                Some(id as usize as *mut std::ffi::c_void)
+            })
             .ok_or(PluginError::Message("no native parent window"))?;
         let (width, height) = self.gui.borrow().size;
         let view = ChildView::create(parent, width, height)

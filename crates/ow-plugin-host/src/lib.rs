@@ -10,7 +10,8 @@
 //! * [`HostedPlugin`] / [`PluginProcessor`]: one instance, split into the control-side object
 //!   and the audio-thread half ([`hosted`]). [`clap`] implements them on `clack-host` and
 //!   [`vst3`] on the `vst3` crate's bindings.
-//! * [`editor`]: the native windows plugin editors are shown in (Windows and macOS).
+//! * [`editor`]: the native windows plugin editors are shown in, and the Linux
+//!   editor run loop.
 //! * [`PluginCache`]: instances by device id, surviving recompiles ([`cache`]).
 //! * [`Scanner`] and `ow-scan`: finding plugin files (CLAP and VST3) and reading them in a child process, with a
 //!   timeout and a cache keyed by path, size and modification time ([`scan`], [`info`]).
