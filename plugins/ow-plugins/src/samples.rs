@@ -12,10 +12,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use ow_dsp::Device;
 use ow_dsp::instruments::drum::PADS;
 use ow_dsp::instruments::sampler::{LoadedProgram, Program, SampleData, sfz};
-use ow_media::import::{ImportLimits, decode_file};
+use ow_media::import::{ImportLimits, decode_file, probe_rate, resample};
 use ow_media::sampler::{
     DrumPad, MAX_SFZ_BYTES, SampleRef, SamplerSource, SamplerState, build_program, drum_sfz,
-    pad_sample_path, read_wav_sampler_info, sample_data, single_sample_sfz,
+    pad_sample_path, read_wav_sampler_info, sample_data, scale_loop, single_sample_sfz,
 };
 use serde::{Deserialize, Serialize};
 
@@ -91,12 +91,18 @@ impl std::fmt::Display for SpecError {
 
 impl std::error::Error for SpecError {}
 
+/// Whether `path` names a network share: it starts with two separators. Windows reads either of
+/// `/` and `\` in that prefix, in any mix.
+fn is_network(path: &str) -> bool {
+    matches!(path.as_bytes(), [b'/' | b'\\', b'/' | b'\\', ..])
+}
+
 fn check_path(path: &str) -> Result<(), SpecError> {
     if path.len() > MAX_PATH_BYTES {
         return Err(SpecError::Invalid("a path is too long"));
     }
     // A network path in a project someone else made would contact their server on open.
-    if path.starts_with("\\\\") || path.starts_with("//") {
+    if is_network(path) {
         return Err(SpecError::Invalid("network paths are not loaded"));
     }
     if !Path::new(path).is_absolute() {
@@ -159,26 +165,41 @@ impl SampleSpec {
     }
 }
 
-/// Decodes files once each, within [`MAX_DECODED`].
-#[derive(Default)]
+/// Refuses a network path before anything asks the file system about it, then anything that is
+/// not a regular file.
+fn check_file(path: &Path) -> Result<(), String> {
+    if is_network(&path.to_string_lossy()) {
+        return Err("network paths are not loaded".to_owned());
+    }
+    if !fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
+        return Err("not a file".to_owned());
+    }
+    Ok(())
+}
+
+/// Decodes files once each at the host's rate, within [`MAX_DECODED`].
 struct Loader {
+    rate: u32,
     decoded: u64,
 }
 
 impl Loader {
     fn load(&mut self, path: &Path) -> Result<Arc<SampleData>, String> {
-        let regular = fs::metadata(path).map_err(|e| e.to_string())?.is_file();
-        if !regular {
-            return Err("not a file".to_owned());
-        }
+        check_file(path)?;
         let limits = ImportLimits {
             max_samples: MAX_DECODED - self.decoded,
             ..ImportLimits::default()
         };
         let pcm = decode_file(path, &limits).map_err(|e| e.to_string())?;
+        // The app resamples a sample when it imports it, so the device plays the same data here.
+        let pcm =
+            resample(pcm, self.rate, MAX_DECODED - self.decoded).map_err(|e| e.to_string())?;
         self.decoded += (pcm.frames() * pcm.channels.len()) as u64;
-        let loops = read_wav_sampler_info(path).and_then(|info| info.loop_points);
-        sample_data(&pcm.channels, pcm.sample_rate, loops).map(Arc::new)
+        let loops = read_wav_sampler_info(path).and_then(|info| {
+            info.loop_points
+                .map(|points| scale_loop(points, info.sample_rate, self.rate))
+        });
+        sample_data(&pcm.channels, self.rate, loops).map(Arc::new)
     }
 }
 
@@ -198,8 +219,9 @@ fn read_sfz(path: &str) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-/// The program `spec` describes, and one line for each thing that could not be loaded.
-pub fn build(spec: &SampleSpec) -> (Option<Arc<Program>>, Vec<String>) {
+/// The program `spec` describes for a host at `rate`, and one line for each thing that could not
+/// be loaded.
+pub fn build(spec: &SampleSpec, rate: u32) -> (Option<Arc<Program>>, Vec<String>) {
     let mut problems = Vec::new();
     // Path as the SFZ text names it, to the file on disk.
     let mut files: HashMap<String, PathBuf> = HashMap::new();
@@ -211,7 +233,8 @@ pub fn build(spec: &SampleSpec) -> (Option<Arc<Program>>, Vec<String>) {
                 media: refs.len() as u64,
                 name: name.clone(),
                 loop_points: None,
-                source_rate: None,
+                // The SFZ's frame opcodes count the file's own frames.
+                source_rate: check_file(&file).ok().and_then(|()| probe_rate(&file)),
             });
             files.insert(name, file);
         }
@@ -277,11 +300,11 @@ pub fn build(spec: &SampleSpec) -> (Option<Arc<Program>>, Vec<String>) {
         warnings: Vec::new(),
         summary: Default::default(),
     };
-    let mut loader = Loader::default();
+    let mut loader = Loader { rate, decoded: 0 };
     let mut failures = Vec::new();
     let (program, warnings, _) = build_program(
         &state,
-        48_000,
+        rate,
         |_| None,
         |sample| {
             let file = files
@@ -312,9 +335,14 @@ struct Handoff {
     retired: Option<Box<LoadedProgram>>,
 }
 
+/// The rate samples are loaded at until a host activates the instance.
+const DEFAULT_RATE: u32 = 48_000;
+
 /// The samples of one instance.
 pub struct SampleSlot {
     drum: bool,
+    /// The host's sample rate. Held while loading, so loads and rate changes do not cross.
+    rate: Mutex<u32>,
     content: Mutex<Content>,
     handoff: Mutex<Handoff>,
 }
@@ -328,6 +356,7 @@ impl SampleSlot {
     pub fn new(drum: bool) -> Self {
         Self {
             drum,
+            rate: Mutex::new(DEFAULT_RATE),
             content: Mutex::default(),
             handoff: Mutex::default(),
         }
@@ -354,7 +383,27 @@ impl SampleSlot {
         if serde_json::to_string(&spec).map_or(true, |json| json.len() > MAX_SPEC_BYTES) {
             return Err(SpecError::Invalid("the sample list is too large"));
         }
-        let (program, problems) = build(&spec);
+        let rate = lock(&self.rate);
+        self.load(spec, *rate);
+        Ok(())
+    }
+
+    /// Takes the host's sample rate, and reloads the samples if it differs from the one they
+    /// were loaded at. Reads and decodes their files on the calling thread.
+    pub fn set_rate(&self, rate: f32) {
+        let mut current = lock(&self.rate);
+        // `as` saturates, and resampling refuses a rate out of range.
+        let rate = rate.round() as u32;
+        if *current != rate {
+            *current = rate;
+            self.load(self.spec(), rate);
+        }
+    }
+
+    /// Builds `spec`, already checked, at `rate` and hands it to the audio thread. The caller
+    /// holds the `rate` lock.
+    fn load(&self, spec: SampleSpec, rate: u32) {
+        let (program, problems) = build(&spec, rate);
         let mut content = lock(&self.content);
         content.spec = spec;
         content.program.clone_from(&program);
@@ -363,7 +412,6 @@ impl SampleSlot {
         handoff.retired = None;
         handoff.next = program.map(LoadedProgram::boxed);
         handoff.changed = true;
-        Ok(())
     }
 
     /// Unloads everything.

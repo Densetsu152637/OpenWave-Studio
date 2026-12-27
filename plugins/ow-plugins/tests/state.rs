@@ -4,8 +4,8 @@ mod common;
 
 use common::*;
 use nice_plug::params::InternalParamMut;
-use nice_plug::prelude::Params;
-use ow_plugins::params::SAMPLES_FIELD;
+use nice_plug::prelude::{Param, ParamPtr, Params};
+use ow_plugins::params::{SAMPLES_FIELD, SIDECHAIN_ID, host_id};
 use ow_plugins::samples::{MAX_SPEC_BYTES, SampleSpec, SpecError};
 use ow_plugins::state::{MAX_STATE_BYTES, RestoreError, restore, save};
 use ow_plugins::{EXPORTS, OwPlugin};
@@ -105,6 +105,9 @@ fn a_bad_sample_list_is_refused_and_changes_nothing() {
         format!("{{\"version\":1,\"sample\":{path}}}"),
         "{\"version\":1,\"pads\":[{\"pad\":0,\"path\":\"relative.wav\"}]}".to_owned(),
         "{\"version\":1,\"pads\":[{\"pad\":0,\"path\":\"//server/share/a.wav\"}]}".to_owned(),
+        // Windows reads either separator in a network prefix (the JSON value is `\/server`).
+        "{\"version\":1,\"pads\":[{\"pad\":0,\"path\":\"\\\\/server/share/a.wav\"}]}".to_owned(),
+        "{\"version\":1,\"pads\":[{\"pad\":0,\"path\":\"/\\\\server/share/a.wav\"}]}".to_owned(),
         format!("{{\"version\":1,\"pads\":[{{\"pad\":0,\"path\":\"/{long}\"}}]}}"),
     ];
     for list in &cases {
@@ -190,4 +193,80 @@ fn an_sfz_loads_beside_its_samples_and_a_new_list_reaches_a_running_instance() {
         &[ow_dsp::Event::note_on(0, 60, 100)],
     );
     assert!(energy(&[left, right]) > 0.0);
+}
+
+#[test]
+fn a_network_path_in_an_sfz_is_reported_and_not_opened() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let sfz = folder.path().join("kit.sfz");
+    // `//` starts a comment in an SFZ, so a pack spells its share with backslashes.
+    for text in [
+        "<region> sample=\\\\server.invalid\\share\\a.wav\n",
+        "<control> default_path=\\\\server.invalid\\share\\\n<region> sample=a.wav\n",
+    ] {
+        std::fs::write(&sfz, text).expect("write SFZ");
+        let slot = ow_plugins::samples::SampleSlot::new(false);
+        slot.set(SampleSpec {
+            sfz: Some(sfz.to_str().expect("UTF-8").to_owned()),
+            ..SampleSpec::default()
+        })
+        .expect("the SFZ itself is local");
+        // The message is the refusal's own, not the operating system's about a file it looked for.
+        let problems = slot.problems();
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.ends_with("a.wav: network paths are not loaded")),
+            "{text}: {problems:?}"
+        );
+    }
+}
+
+/// The state as the CLAP and VST3 wrappers make and apply it: the ids and pointers of
+/// `param_map` and the persisted fields, without this crate's `save` and `restore`.
+fn host_round_trip<const K: usize>() {
+    let samples = Samples::new();
+    let mut first = configured::<K>(&samples);
+    let mut second = OwPlugin::<K>::default();
+    let (from, to) = (first.parameters().clone(), second.parameters().clone());
+    let saved = from.param_map();
+    let mut ids: Vec<&str> = saved.iter().map(|(id, _, _)| id.as_str()).collect();
+    let mut expected: Vec<String> = from.info.params.iter().map(|p| host_id(p.id)).collect();
+    if from.info.sidechain {
+        expected.push(SIDECHAIN_ID.to_owned());
+    }
+    ids.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(ids, expected, "{}: what the host saves", EXPORTS[K].name);
+    let loaded = to.param_map();
+    for (id, ptr, _) in &saved {
+        let (_, target, _) = loaded
+            .iter()
+            .find(|(other, _, _)| other == id)
+            .expect("the same ids");
+        // SAFETY: nothing else touches the parameters, and each pointer matches its variant.
+        unsafe {
+            match (ptr, target) {
+                (ParamPtr::FloatParam(a), ParamPtr::FloatParam(b)) => {
+                    (**b)._internal_set_plain_value((**a).value());
+                }
+                (ParamPtr::IntParam(a), ParamPtr::IntParam(b)) => {
+                    (**b)._internal_set_plain_value((**a).value());
+                }
+                (ParamPtr::BoolParam(a), ParamPtr::BoolParam(b)) => {
+                    (**b)._internal_set_plain_value((**a).value());
+                }
+                _ => panic!("{id}: unexpected kind of parameter"),
+            }
+        }
+    }
+    to.deserialize_fields(&from.serialize_fields());
+    assert_eq!(save(&to), save(&from), "{}", EXPORTS[K].name);
+    let expected = render_plugin(&mut first);
+    assert_eq!(render_plugin(&mut second), expected, "{}", EXPORTS[K].name);
+}
+
+#[test]
+fn what_the_host_saves_restores_every_parameter_and_the_samples() {
+    for_each_plugin!(host_round_trip);
 }

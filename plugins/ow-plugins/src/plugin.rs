@@ -181,6 +181,7 @@ impl<const K: usize> Plugin for OwPlugin<K> {
         self.applied = info.params.iter().map(|p| p.default.to_bits()).collect();
         Self::apply_params(&self.params, &mut self.applied, device.as_mut());
         if let Some(samples) = &self.params.samples {
+            samples.set_rate(config.sample_rate);
             samples.install(device.as_mut());
         }
         // Nobody reads a readout here.

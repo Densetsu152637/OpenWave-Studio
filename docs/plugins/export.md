@@ -72,10 +72,15 @@ reopened the files are read again. A file that is missing, moved or unreadable l
 silent; the path is kept, so restoring the file and reloading the project brings it back. To move a
 project to another computer, move the sample files to the same paths.
 
+Samples are resampled to the host's sample rate when they are loaded, as the app resamples them to
+the project's rate on import; when the host changes rate, the files are read again.
+
 Limits: paths must be absolute and at most 2048 bytes; network paths (`\\server\share`) are not
-loaded; an SFZ file is at most 4 MiB and names at most 1024 samples; decoded samples are at most
-1 GiB per instance. A saved state that is damaged or over a limit is refused and leaves the plugin
-as it was.
+loaded, neither from the saved list nor from the samples an SFZ names; an SFZ file is at most 4 MiB
+and names at most 1024 samples; decoded samples, after resampling, are at most 1 GiB per instance.
+In a host, the plugin framework reads the saved state and sets no size limit on it as a whole. Only
+the sample list has a limit there (64 KiB): a list that is damaged or over a limit is not loaded,
+and the plugin keeps the samples it had.
 
 ## Build
 

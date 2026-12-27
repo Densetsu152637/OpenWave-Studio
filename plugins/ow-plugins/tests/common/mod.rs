@@ -12,10 +12,10 @@ use nice_plug::prelude::*;
 use ow_dsp::instruments::drum::pad_key;
 use ow_dsp::instruments::sampler::{LoadedProgram, Program};
 use ow_dsp::{Device, DeviceInfo, Event, EventKind, ParamKind};
-use ow_media::import::{ImportLimits, decode_file, write_wav};
+use ow_media::import::{ImportLimits, decode_file, import_file, probe_rate, write_wav};
 use ow_media::sampler::{
-    DrumPad, SampleRef, SamplerSource, SamplerState, build_program, drum_sfz, sample_data,
-    single_sample_sfz,
+    DrumPad, SampleRef, SamplerSource, SamplerState, build_program, drum_sfz,
+    read_wav_sampler_info, sample_data, scale_loop, single_sample_sfz,
 };
 use ow_plugins::params::Control;
 use ow_plugins::samples::{PadSpec, SampleSpec};
@@ -147,9 +147,14 @@ fn note(timing: u32, kind: EventKind) -> NoteEvent<()> {
 
 /// Activates `plugin` and renders the score through it.
 pub fn render_plugin<const K: usize>(plugin: &mut OwPlugin<K>) -> [Vec<f32>; 2] {
+    render_plugin_at(plugin, RATE)
+}
+
+/// [`render_plugin`] in a host that runs at `rate`.
+pub fn render_plugin_at<const K: usize>(plugin: &mut OwPlugin<K>, rate: f32) -> [Vec<f32>; 2] {
     let info = EXPORTS[K].info;
     let config = BufferConfig {
-        sample_rate: RATE,
+        sample_rate: rate,
         min_buffer_size: None,
         max_buffer_size: MAX_BLOCK as u32,
         process_mode: ProcessMode::Realtime,
@@ -171,7 +176,7 @@ pub fn render_plugin<const K: usize>(plugin: &mut OwPlugin<K>) -> [Vec<f32>; 2] 
     let mut start = 0;
     for frames in BLOCKS {
         let range = start..start + frames;
-        let mut transport = Transport::new(RATE);
+        let mut transport = Transport::new(rate);
         transport.playing = true;
         transport.tempo = Some(TEMPO);
         let mut context = Context {
@@ -216,7 +221,18 @@ pub fn render_device(
     program: Option<Arc<Program>>,
     external_key: bool,
 ) -> [Vec<f32>; 2] {
-    let mut device: Box<dyn Device> = info.create(RATE, MAX_BLOCK);
+    render_device_at(info, values, program, external_key, RATE)
+}
+
+/// [`render_device`] in a project at `rate`.
+pub fn render_device_at(
+    info: &DeviceInfo,
+    values: &[(u32, f64)],
+    program: Option<Arc<Program>>,
+    external_key: bool,
+    rate: f32,
+) -> [Vec<f32>; 2] {
+    let mut device: Box<dyn Device> = info.create(rate, MAX_BLOCK);
     for &(id, value) in values {
         device.set_param(id, value);
     }
@@ -349,8 +365,14 @@ impl Samples {
         spec
     }
 
-    /// The same samples as the app builds them from a project.
+    /// The same samples as the app builds them from a project at [`RATE`].
     pub fn program(&self, drum: bool) -> Arc<Program> {
+        self.program_at(drum, RATE as u32)
+    }
+
+    /// The same samples imported into a project at `rate`, the way the app's sampler load does it.
+    pub fn program_at(&self, drum: bool, rate: u32) -> Arc<Program> {
+        let project = tempfile::tempdir().expect("project folder");
         let count = if drum { 2 } else { 1 };
         let names: Vec<String> = (0..count).map(|i| format!("hit{i}.wav")).collect();
         let (source, sfz) = if drum {
@@ -383,12 +405,18 @@ impl Samples {
             samples: names
                 .iter()
                 .zip(0..)
-                .map(|(name, media)| SampleRef {
-                    path: name.clone(),
-                    media,
-                    name: name.clone(),
-                    loop_points: None,
-                    source_rate: None,
+                .map(|(name, media)| {
+                    let file = self.folder.path().join(name);
+                    SampleRef {
+                        path: name.clone(),
+                        media,
+                        name: name.clone(),
+                        loop_points: read_wav_sampler_info(&file).and_then(|info| {
+                            info.loop_points
+                                .map(|points| scale_loop(points, info.sample_rate, rate))
+                        }),
+                        source_rate: probe_rate(&file),
+                    }
                 })
                 .collect(),
             missing: Vec::new(),
@@ -397,13 +425,16 @@ impl Samples {
         };
         let (program, _, failed) = build_program(
             &state,
-            48_000,
+            rate,
             |_| None,
             |sample| {
                 let file = self.folder.path().join(&sample.path);
-                let pcm =
-                    decode_file(&file, &ImportLimits::default()).map_err(|e| e.to_string())?;
-                sample_data(&pcm.channels, pcm.sample_rate, None).map(Arc::new)
+                let limits = ImportLimits::default();
+                let imported =
+                    import_file(&file, project.path(), rate, &limits).map_err(|e| e.to_string())?;
+                let pcm = decode_file(&project.path().join(imported.path), &limits)
+                    .map_err(|e| e.to_string())?;
+                sample_data(&pcm.channels, rate, sample.loop_points).map(Arc::new)
             },
         );
         assert!(failed.is_empty());

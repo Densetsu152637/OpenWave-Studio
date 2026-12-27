@@ -1,5 +1,7 @@
 //! Saving and restoring an instance, in the layout the CLAP and VST3 wrappers write (nice-plug's
-//! [`PluginState`]), with the limits the wrappers do not apply.
+//! [`PluginState`]), with a size limit the wrappers do not apply. A host does not call this
+//! module: the wrappers read [`Params::param_map`] and the persisted fields themselves, so only
+//! the limits of the sample list hold there.
 
 use nice_plug::params::InternalParamMut;
 use nice_plug::plugin::ParamValue;
@@ -36,17 +38,24 @@ impl std::error::Error for RestoreError {}
 
 /// The state of an instance.
 pub fn save(params: &OwParams) -> Vec<u8> {
-    let mut values = std::collections::BTreeMap::new();
-    for (descriptor, control) in params.info.params.iter().zip(&params.controls) {
-        let value = match control {
-            Control::Float(p) => ParamValue::F32(p.value()),
-            Control::Choice(p) => ParamValue::I32(p.value()),
-        };
-        values.insert(host_id(descriptor.id), value);
-    }
-    if let Some(p) = &params.sidechain {
-        values.insert(SIDECHAIN_ID.to_owned(), ParamValue::Bool(p.value()));
-    }
+    // The ids and pointers the wrappers save, so this cannot list other parameters than a host.
+    let values = params
+        .param_map()
+        .into_iter()
+        .filter_map(|(id, ptr, _)| {
+            // SAFETY: the pointers point into `params`, which is borrowed here.
+            let value = unsafe {
+                match ptr {
+                    ParamPtr::FloatParam(p) => ParamValue::F32((*p).value()),
+                    ParamPtr::IntParam(p) => ParamValue::I32((*p).value()),
+                    ParamPtr::BoolParam(p) => ParamValue::Bool((*p).value()),
+                    // No parameter of these plugins is an enum.
+                    ParamPtr::EnumParam(_) => return None,
+                }
+            };
+            Some((id, value))
+        })
+        .collect();
     let state = PluginState {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         params: values,
