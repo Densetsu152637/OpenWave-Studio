@@ -6,7 +6,7 @@ import type { ParamDescriptorDto } from "./ParamDescriptorDto";
  */
 export type DeviceDescriptor = { 
 /**
- * The `Device::kind` string, for example `builtin.synth` or `clap:com.vendor.plugin`, `vst3:<class id>` or `au:aufx:lpas:appl`.
+ * The `Device::kind` string, for example `builtin.synth` or `clap:com.vendor.plugin`, `vst3:<class id>`, `au:aufx:lpas:appl` or `lv2:<plugin URI>`.
  */
 kind: string, 
 /**
@@ -22,7 +22,7 @@ instrument: boolean,
  */
 params: Array<ParamDescriptorDto>, 
 /**
- * The plugin format (`clap` or `vst3`); absent for a built-in device.
+ * The plugin format (`clap`, `vst3`, `au` or `lv2`); absent for a built-in device.
  */
 format?: string, 
 /**

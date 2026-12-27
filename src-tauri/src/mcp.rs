@@ -21,7 +21,8 @@
 //! `get_device_types` lists the scanned plugins next to the built-in devices; a plugin's
 //! parameters are edited with the `edit` tool's `set_device_param` like any device's. The
 //! `plugin_editor` tool opens and closes a hosted plugin's own editor window (CLAP and VST3 on
-//! all three systems); what the user does in that window reaches the project as
+//! all three systems, Audio Units on macOS, none for
+//! LV2); what the user does in that window reaches the project as
 //! `set_device_param` edits, so `undo`, `get_project` and this server see them.
 
 use std::path::Path;

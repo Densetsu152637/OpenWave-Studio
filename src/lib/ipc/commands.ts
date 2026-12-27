@@ -307,8 +307,8 @@ export function recordStart(transport: IpcTransport = tauriTransport): Promise<v
 }
 
 /**
- * Scans the plugin folders (the standard ones, `CLAP_PATH` and the saved extra folders) for CLAP and VST3
- * plugins. Each file is loaded in a separate process, so a plugin that crashes or hangs is
+ * Scans the plugin folders (the standard ones, `CLAP_PATH` and the saved extra folders) for CLAP, VST3,
+ * (Linux) LV2 and (macOS, from the component registry) Audio Unit plugins. Each file or unit is loaded in a separate process, so a plugin that crashes or hangs is
  * skipped and reported in `failures`. Unchanged files come from the cache unless `force`. Not
  * queued behind edits: a scan can take seconds. The backend also emits `plugins-changed`.
  */
@@ -328,7 +328,7 @@ export function pluginsList(
 
 /**
  * Shows the editor window of the hosted plugin on device `device`, or brings it forward when it
- * is open (CLAP and VST3, Windows and macOS). What the user does in the window arrives as
+ * is open (CLAP and VST3; Audio Units on macOS; not LV2). What the user does in the window arrives as
  * ordinary `set_device_param` edits, one undo step per gesture. Rejects when the device is not a
  * loaded plugin or the plugin has no editor. Not queued behind edits.
  */
