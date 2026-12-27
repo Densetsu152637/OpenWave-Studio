@@ -265,6 +265,19 @@ fn mirror_random_sequences_really_change_things() {
     assert_same(&session, &mirror);
 }
 
+/// The id reservation is the one patch of a refused action, whatever the environment then does.
+/// Six ids per run walk through every remainder of 7 in seven runs.
+#[test]
+fn mirror_a_refused_action_counts_no_patch_whatever_ids_are_reserved() {
+    let (mut session, _) = fresh();
+    for round in 0..7 {
+        let mut produced = 0;
+        let marker = run_commands(&mut session, &Action::FailingBatch, |_, _| produced += 1);
+        run_environment(&mut session, marker, |_, _| {});
+        assert_eq!(produced, 1, "round {round}");
+    }
+}
+
 /// Every command variant the random generator can produce is also driven directly: it must change
 /// the model (or be refused, for the one that must be), the mirror must equal the model after it,
 /// after undoing it and after redoing it.
