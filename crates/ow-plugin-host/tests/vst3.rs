@@ -255,3 +255,147 @@ fn an_instrument_plays_note_events_at_their_sample_offsets() {
     let (left, _) = run(processor.as_mut(), &loud, &loud, &[Event::note_off(0, 61)]);
     assert!(left.iter().all(|s| *s == 0.0));
 }
+
+/// One SDK example, loaded from the folder `OW_VST3_SDK_PLUGINS` names.
+struct SdkExample {
+    cache: ow_plugin_host::PluginCache,
+    plugin: Arc<dyn ow_plugin_host::HostedPlugin>,
+    kind: String,
+}
+
+/// Scans `<OW_VST3_SDK_PLUGINS>/<file>` and creates its plugin `name`, which must report
+/// `latency` frames. `None` (the test passes without running) when the variable is not set.
+fn sdk_example(file: &str, name: &str, latency: u32) -> Option<SdkExample> {
+    let Some(dir) = std::env::var_os("OW_VST3_SDK_PLUGINS") else {
+        println!("{name}: not run, OW_VST3_SDK_PLUGINS is not set");
+        return None;
+    };
+    let path = std::path::PathBuf::from(dir).join(file);
+    assert!(path.exists(), "{name}: {} is missing", path.display());
+    let report = scanner().scan(std::slice::from_ref(&path), false);
+    assert!(report.failures().is_empty(), "{:#?}", report.files);
+    let plugins = report.plugins();
+    let info = plugins
+        .iter()
+        .find(|p| p.name == name)
+        .unwrap_or_else(|| panic!("{name} is not in {}: {plugins:#?}", path.display()));
+    assert_eq!(info.latency, latency, "{name}: scanned latency");
+    let kind = info.kind.clone();
+    let cache = ow_plugin_host::PluginCache::new(Arc::new(ow_plugin_host::ThreadExecutor::new()));
+    cache.directory().set(plugins);
+    let plugin = cache
+        .acquire(1, &kind, &BTreeMap::new(), None, RATE, BLOCK)
+        .unwrap();
+    assert_eq!(plugin.latency_frames(), latency, "{name}: reported latency");
+    assert_eq!(plugin.processor().latency_frames(), latency);
+    println!("{name}: loaded, latency {latency}");
+    Some(SdkExample {
+        cache,
+        plugin,
+        kind,
+    })
+}
+
+/// Sets `param` to `value`, saves the state and restores it into a second instance.
+fn sdk_state_round_trip(example: &SdkExample, param: u32, value: f64) {
+    let SdkExample {
+        cache,
+        plugin,
+        kind,
+    } = example;
+    let name = &plugin.info().name;
+    plugin.set_params(&BTreeMap::from([(param, value)]));
+    // The processor gets the value with its next block, and saves what it has.
+    let mut processor = plugin.processor();
+    run(processor.as_mut(), &impulse(), &impulse(), &[]);
+    let state = plugin.save_state().unwrap();
+    let other = cache
+        .acquire(2, kind, &BTreeMap::new(), Some(state.clone()), RATE, BLOCK)
+        .unwrap();
+    let restored = other.param_value(param).unwrap().unwrap();
+    assert!(
+        (restored - value).abs() < 1e-6,
+        "{name}: parameter {param} restored as {restored}, saved {value}"
+    );
+    assert_eq!(other.save_state().unwrap(), state, "{name}: state");
+    println!("{name}: state round-tripped ({} bytes)", state.len());
+}
+
+#[test]
+fn sdk_again() {
+    let Some(example) = sdk_example("again.vst3", "AGain VST3", 0) else {
+        return;
+    };
+    let mut processor = example.plugin.processor();
+    let (left, right) = run(processor.as_mut(), &impulse(), &impulse(), &[]);
+    assert_eq!((left[0], right[0]), (1.0, 1.0), "unity gain by default");
+    example.plugin.set_params(&BTreeMap::from([(0, 0.5)]));
+    let (left, _) = run(processor.as_mut(), &impulse(), &impulse(), &[]);
+    assert_eq!(left[0], 0.5);
+    println!("AGain VST3: processed");
+    sdk_state_round_trip(&example, 0, 0.25);
+}
+
+#[test]
+fn sdk_adelay() {
+    let Some(example) = sdk_example("adelay.vst3", "ADelay", 0) else {
+        return;
+    };
+    // The shortest delay the example has is one sample. The delay is its effect, not latency.
+    example.plugin.set_params(&BTreeMap::from([(100, 0.0)]));
+    let mut processor = example.plugin.processor();
+    let (left, right) = run(processor.as_mut(), &impulse(), &impulse(), &[]);
+    assert_eq!((left[0], left[1], right[1]), (0.0, 1.0, 1.0));
+    println!("ADelay: processed");
+    sdk_state_round_trip(&example, 100, 0.5);
+}
+
+#[test]
+fn sdk_note_expression_synth() {
+    let Some(example) = sdk_example("note-expression-synth.vst3", "Note Expression Synth", 0)
+    else {
+        return;
+    };
+    assert!(example.plugin.info().instrument);
+    let mut processor = example.plugin.processor();
+    let silence = vec![0.0; BLOCK];
+    let mut peak = 0.0_f32;
+    let mut events = vec![Event::note_on(0, 60, 127)];
+    for _ in 0..32 {
+        let (left, _) = run(processor.as_mut(), &silence, &silence, &events);
+        peak = left.iter().fold(peak, |peak, s| peak.max(s.abs()));
+        events.clear();
+    }
+    assert!(peak > 0.001 && peak.is_finite(), "peak {peak}");
+    println!("Note Expression Synth: processed, peak {peak}");
+    let param = example
+        .plugin
+        .info()
+        .params
+        .iter()
+        .find(|p| p.name == "Master Volume")
+        .expect("the synth has a master volume")
+        .id;
+    sdk_state_round_trip(&example, param, 0.25);
+}
+
+/// The case with a latency the host has to compensate.
+#[test]
+fn sdk_host_checker() {
+    let Some(example) = sdk_example("host-checker.vst3", "VST3 Host Checker", 256) else {
+        return;
+    };
+    let mut processor = example.plugin.processor();
+    let (left, right) = run(processor.as_mut(), &impulse(), &impulse(), &[]);
+    assert!(left.iter().chain(&right).all(|s| s.is_finite()));
+    println!("VST3 Host Checker: processed");
+    let param = example
+        .plugin
+        .info()
+        .params
+        .iter()
+        .find(|p| p.name == "Bypass")
+        .expect("the checker has a bypass")
+        .id;
+    sdk_state_round_trip(&example, param, 1.0);
+}
