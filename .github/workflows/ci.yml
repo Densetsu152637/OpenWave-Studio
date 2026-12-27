@@ -287,6 +287,11 @@ jobs:
           else
             unzip -q "$zip" -d "$RUNNER_TEMP/clap-validator"
           fi
+          # The Linux and macOS archives hold a .tar.gz with the program in it.
+          for inner in "$RUNNER_TEMP"/clap-validator/*.tar.gz; do
+            [ -e "$inner" ] || continue
+            tar -xzf "$inner" -C "$RUNNER_TEMP/clap-validator"
+          done
       - name: Build the VST3 SDK validator
         # The validator is configured whatever the hosting examples option says; leaving the
         # examples off skips the SDK's editor host, which needs gtkmm on Linux.
@@ -305,6 +310,11 @@ jobs:
         run: |
           clap="$(find "$RUNNER_TEMP/clap-validator" -type f \( -name clap-validator -o -name clap-validator.exe \) | head -n 1)"
           vst3="$(find "$RUNNER_TEMP/vst3sdk/build" -type f \( -name validator -o -name validator.exe \) | head -n 1)"
+          if [ -z "$clap" ] || [ -z "$vst3" ]; then
+            echo "::error::Validator not found (clap-validator: ${clap:-missing}, VST3 validator: ${vst3:-missing})."
+            find "$RUNNER_TEMP/clap-validator" -type f
+            exit 1
+          fi
           chmod +x "$clap" "$vst3"
           failed=()
           count=0
