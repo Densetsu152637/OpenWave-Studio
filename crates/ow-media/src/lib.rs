@@ -12,6 +12,7 @@
 //!   by [`MemorySource`] (short clips, default under 30 s) and [`StreamSource`] (a prefetch
 //!   thread fills lock-free blocks ahead of the playhead; an underrun yields silence and bumps
 //!   a counter).
+//! * [`export`]: WAV (16, 24 and 32-bit float) and FLAC (16 and 24 bit) writers.
 //! * [`record`]: [`RecordWriter`], a hound-based writer fed from a lock-free ring.
 //! * [`sampler`]: the saved form of a sampler program (SFZ text plus media references), the
 //!   `smpl` chunk reader and the program builder the engine uses.
@@ -25,6 +26,7 @@
 //! peak computation run on the control thread or on a thread this crate owns.
 
 pub mod analysis;
+pub mod export;
 pub mod import;
 pub mod library;
 pub mod peaks;

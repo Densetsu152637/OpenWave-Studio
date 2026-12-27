@@ -1,0 +1,613 @@
+{
+  "format_version": 6,
+  "name": "Demo song",
+  "settings": {
+    "sample_rate": 48000,
+    "loop_range": null,
+    "count_in_bars": 0,
+    "punch_range": null,
+    "punch_enabled": false,
+    "pan_law": "constant_power_3db"
+  },
+  "tempo_map": [
+    {
+      "beat": 0.0,
+      "bpm": 120.0,
+      "ramp": false
+    }
+  ],
+  "time_signature_map": [
+    {
+      "bar": 0,
+      "numerator": 4,
+      "denominator": 4
+    }
+  ],
+  "tracks": [
+    {
+      "id": 7,
+      "name": "Synth",
+      "color": 3368652,
+      "kind": "midi",
+      "strip": {
+        "settings": {
+          "gain_db": -10.0,
+          "pan": 0.0,
+          "mute": false,
+          "solo": false,
+          "solo_safe": false,
+          "invert_phase": false,
+          "output": {
+            "bus": 4
+          }
+        },
+        "sends": [],
+        "inserts": [],
+        "automation": "read"
+      },
+      "instrument": 8,
+      "input": null,
+      "monitor": "off"
+    },
+    {
+      "id": 10,
+      "name": "Drums",
+      "color": 3368652,
+      "kind": "midi",
+      "strip": {
+        "settings": {
+          "gain_db": -6.0,
+          "pan": 0.0,
+          "mute": false,
+          "solo": false,
+          "solo_safe": false,
+          "invert_phase": false,
+          "output": "master"
+        },
+        "sends": [],
+        "inserts": [],
+        "automation": "read"
+      },
+      "instrument": 11,
+      "input": null,
+      "monitor": "off"
+    },
+    {
+      "id": 14,
+      "name": "Guitar",
+      "color": 3368652,
+      "kind": "audio",
+      "strip": {
+        "settings": {
+          "gain_db": -6.0,
+          "pan": 0.0,
+          "mute": false,
+          "solo": false,
+          "solo_safe": false,
+          "invert_phase": false,
+          "output": "master"
+        },
+        "sends": [
+          {
+            "target": 5,
+            "level_db": -12.0,
+            "pre_fader": false
+          }
+        ],
+        "inserts": [
+          16
+        ],
+        "automation": "read"
+      },
+      "instrument": null,
+      "input": null,
+      "monitor": "off"
+    }
+  ],
+  "buses": [
+    {
+      "id": 4,
+      "name": "Glue",
+      "color": 4500104,
+      "strip": {
+        "settings": {
+          "gain_db": 0.0,
+          "pan": 0.0,
+          "mute": false,
+          "solo": false,
+          "solo_safe": false,
+          "invert_phase": false,
+          "output": "master"
+        },
+        "sends": [],
+        "inserts": [
+          17
+        ],
+        "automation": "read"
+      }
+    },
+    {
+      "id": 5,
+      "name": "Space",
+      "color": 4500104,
+      "strip": {
+        "settings": {
+          "gain_db": 0.0,
+          "pan": 0.0,
+          "mute": false,
+          "solo": false,
+          "solo_safe": false,
+          "invert_phase": false,
+          "output": "master"
+        },
+        "sends": [],
+        "inserts": [
+          18
+        ],
+        "automation": "read"
+      }
+    }
+  ],
+  "master": {
+    "settings": {
+      "gain_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "solo_safe": false,
+      "invert_phase": false,
+      "output": "master"
+    },
+    "sends": [],
+    "inserts": [],
+    "automation": "read"
+  },
+  "clips": [
+    {
+      "id": 9,
+      "track": 7,
+      "name": "Synth",
+      "start": 0.0,
+      "length": 8.0,
+      "muted": false,
+      "content": {
+        "type": "midi",
+        "notes": [
+          {
+            "start": 0.0,
+            "length": 0.75,
+            "key": 57,
+            "velocity": 100
+          },
+          {
+            "start": 1.0,
+            "length": 0.75,
+            "key": 60,
+            "velocity": 100
+          },
+          {
+            "start": 2.0,
+            "length": 0.75,
+            "key": 64,
+            "velocity": 100
+          },
+          {
+            "start": 3.0,
+            "length": 0.75,
+            "key": 67,
+            "velocity": 100
+          },
+          {
+            "start": 4.0,
+            "length": 0.75,
+            "key": 65,
+            "velocity": 100
+          },
+          {
+            "start": 5.0,
+            "length": 0.75,
+            "key": 64,
+            "velocity": 100
+          },
+          {
+            "start": 6.0,
+            "length": 0.75,
+            "key": 60,
+            "velocity": 100
+          },
+          {
+            "start": 7.0,
+            "length": 0.75,
+            "key": 57,
+            "velocity": 100
+          }
+        ],
+        "controllers": []
+      },
+      "take": null
+    },
+    {
+      "id": 12,
+      "track": 10,
+      "name": "Drums",
+      "start": 0.0,
+      "length": 4.0,
+      "muted": false,
+      "content": {
+        "type": "pattern",
+        "pattern": 6
+      },
+      "take": null
+    },
+    {
+      "id": 13,
+      "track": 10,
+      "name": "Drums",
+      "start": 4.0,
+      "length": 4.0,
+      "muted": false,
+      "content": {
+        "type": "pattern",
+        "pattern": 6
+      },
+      "take": null
+    },
+    {
+      "id": 15,
+      "track": 14,
+      "name": "Guitar",
+      "start": 2.0,
+      "length": 3.0,
+      "muted": false,
+      "content": {
+        "type": "audio",
+        "media": 3,
+        "source_offset": 0,
+        "gain_db": -3.0,
+        "fade_in": 0.0,
+        "fade_out": 0.25
+      },
+      "take": {
+        "group": 15,
+        "index": 0,
+        "active": true
+      }
+    }
+  ],
+  "patterns": [
+    {
+      "id": 6,
+      "name": "Beat",
+      "color": 16744448,
+      "length": 4.0,
+      "notes": [],
+      "steps": 16,
+      "step_length": 0.25,
+      "swing": 0.0,
+      "seed": 0,
+      "channels": [
+        {
+          "name": "Kick",
+          "key": 36,
+          "muted": false,
+          "gate": 0.5,
+          "steps": [
+            {
+              "on": true,
+              "velocity": 120,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": true,
+              "velocity": 120,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": true,
+              "velocity": 120,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": true,
+              "velocity": 120,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            }
+          ]
+        },
+        {
+          "name": "Hat",
+          "key": 37,
+          "muted": false,
+          "gate": 0.5,
+          "steps": [
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": true,
+              "velocity": 90,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": true,
+              "velocity": 90,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": true,
+              "velocity": 90,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": true,
+              "velocity": 90,
+              "probability": 1.0,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1.0,
+              "pitch": 0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "media_pool": [
+    {
+      "id": 1,
+      "name": "kick",
+      "path": "audio/kick.wav",
+      "hash": "kick",
+      "sample_rate": 48000,
+      "channels": 1,
+      "frames": 9600
+    },
+    {
+      "id": 2,
+      "name": "hat",
+      "path": "audio/hat.wav",
+      "hash": "hat",
+      "sample_rate": 48000,
+      "channels": 1,
+      "frames": 4800
+    },
+    {
+      "id": 3,
+      "name": "take1",
+      "path": "audio/take1.wav",
+      "hash": "take1",
+      "sample_rate": 48000,
+      "channels": 1,
+      "frames": 72000
+    }
+  ],
+  "devices": [
+    {
+      "id": 8,
+      "kind": "builtin.synth",
+      "name": "Synth",
+      "enabled": true,
+      "params": {},
+      "state": [],
+      "sidechain": null
+    },
+    {
+      "id": 11,
+      "kind": "builtin.drum",
+      "name": "Drums",
+      "enabled": true,
+      "params": {},
+      "state": [
+        {
+          "format": "builtin.sampler",
+          "data": "eyJ2ZXJzaW9uIjoxLCJuYW1lIjoiRHJ1bSBraXQiLCJzb3VyY2UiOnsia2luZCI6ImRydW0iLCJwYWRzIjpbeyJwYWQiOjAsInBhdGgiOiJwYWQxLWhpdC53YXYiLCJuYW1lIjoicGFkMS1oaXQud2F2Iiwib25lX3Nob3QiOnRydWV9LHsicGFkIjoxLCJwYXRoIjoicGFkMi1oaXQud2F2IiwibmFtZSI6InBhZDItaGl0LndhdiIsIm9uZV9zaG90Ijp0cnVlfV19LCJzZnoiOiIvLyBEcnVtIG1hY2hpbmUgcGFkcywgd3JpdHRlbiBieSBPcGVuV2F2ZSBTdHVkaW8uXG48cmVnaW9uPiBsb2tleT0zNiBoaWtleT0zNiBwaXRjaF9rZXljZW50ZXI9MzYgcGl0Y2hfa2V5dHJhY2s9MCBsb29wX21vZGU9b25lX3Nob3Qgc2FtcGxlPXBhZDEtaGl0LndhdlxuPHJlZ2lvbj4gbG9rZXk9MzcgaGlrZXk9MzcgcGl0Y2hfa2V5Y2VudGVyPTM3IHBpdGNoX2tleXRyYWNrPTAgbG9vcF9tb2RlPW9uZV9zaG90IHNhbXBsZT1wYWQyLWhpdC53YXZcbiIsInNhbXBsZXMiOlt7InBhdGgiOiJwYWQxLWhpdC53YXYiLCJtZWRpYSI6MSwibmFtZSI6InBhZDEtaGl0LndhdiJ9LHsicGF0aCI6InBhZDItaGl0LndhdiIsIm1lZGlhIjoyLCJuYW1lIjoicGFkMi1oaXQud2F2In1dLCJtaXNzaW5nIjpbXSwid2FybmluZ3MiOltdLCJzdW1tYXJ5Ijp7InpvbmVzIjoyLCJrZXlzIjpbMzYsMzddfX0="
+        }
+      ],
+      "sidechain": null
+    },
+    {
+      "id": 16,
+      "kind": "builtin.eq",
+      "name": "EQ",
+      "enabled": true,
+      "params": {},
+      "state": [],
+      "sidechain": null
+    },
+    {
+      "id": 17,
+      "kind": "builtin.compressor",
+      "name": "Ducker",
+      "enabled": true,
+      "params": {},
+      "state": [],
+      "sidechain": {
+        "track": 10
+      }
+    },
+    {
+      "id": 18,
+      "kind": "builtin.reverb",
+      "name": "Reverb",
+      "enabled": true,
+      "params": {},
+      "state": [],
+      "sidechain": null
+    }
+  ],
+  "automation": [
+    {
+      "id": 19,
+      "target": {
+        "type": "strip",
+        "strip": {
+          "track": 7
+        },
+        "param": "gain"
+      },
+      "points": [
+        {
+          "beat": 0.0,
+          "value": -18.0,
+          "curve": 0.0,
+          "shape": "curve"
+        },
+        {
+          "beat": 8.0,
+          "value": -8.0,
+          "curve": 0.0,
+          "shape": "curve"
+        }
+      ],
+      "enabled": true
+    }
+  ],
+  "markers": [],
+  "midi_mappings": [],
+  "next_id": 20
+}
