@@ -11,12 +11,14 @@ use vst3::ComWrapper;
 use vst3::Steinberg::FUnknown;
 use vst3::Steinberg::Vst::*;
 
-use super::audio::{AudioSide, AudioSlot, SharedSlot, Vst3Processor};
+use super::audio::{AudioSide, AudioSlot, Automation, Curve, SharedSlot, Vst3Processor};
 use super::host::{Edit, HostApp, Shared, lock};
 use super::module::{self, AUDIO_CATEGORY, ClassInfo, cid_text};
 use super::{EDIT_QUEUE, INSTANCES, Main, NEXT_KEY, create_main, with_main};
 use crate::executor::{self, MainThreadExecutor};
-use crate::hosted::{EditSink, HostedPlugin, PluginError, PluginProcessor, Requests};
+use crate::hosted::{
+    EditSink, HostedPlugin, Pending, PluginError, PluginProcessor, Releases, Requests,
+};
 use crate::info::{Format, PluginInfo, kind_of};
 
 /// One VST3 plugin instance.
@@ -27,6 +29,8 @@ pub struct Vst3Plugin {
     slot: SharedSlot,
     shared: Arc<Shared>,
     latency: Arc<AtomicU32>,
+    /// Parameters automation let go of.
+    releases: Arc<Releases>,
     /// (sample rate, max block) the instance is activated for.
     config: Mutex<(u32, usize)>,
     editor_open: Arc<AtomicBool>,
@@ -92,6 +96,7 @@ impl Vst3Plugin {
             slot,
             shared,
             latency: Arc::new(AtomicU32::new(latency)),
+            releases: Releases::new(),
             config: Mutex::new((sample_rate, max_block)),
             editor_open: Arc::new(AtomicBool::new(false)),
             destroyed: AtomicBool::new(false),
@@ -141,11 +146,54 @@ impl HostedPlugin for Vst3Plugin {
     }
 
     fn processor(&self) -> Box<dyn PluginProcessor> {
-        Box::new(Vst3Processor {
-            slot: Arc::clone(&self.slot),
-            latency: Arc::clone(&self.latency),
-            instrument: self.info.instrument,
-        })
+        self.vst3_processor(Vec::new(), self.releases.generation())
+    }
+
+    fn automation_processor(
+        &self,
+        automated: &[u32],
+        lanes: &[u32],
+        params: &BTreeMap<u32, f64>,
+    ) -> Box<dyn PluginProcessor> {
+        if automated.is_empty() && self.releases.idle() {
+            return self.processor();
+        }
+        let key = self.key;
+        let shared = Arc::clone(&self.shared);
+        let releases = Arc::clone(&self.releases);
+        let info = self.info.clone();
+        let (automated, lanes) = (automated.to_vec(), lanes.to_vec());
+        let params = params.clone();
+        // The conversions and the controller belong to the main thread.
+        let made = self.call(move || {
+            with_main(key, |main| {
+                let controller = main.controller.as_ref();
+                let curves = automated
+                    .iter()
+                    .filter_map(|&id| info.param(id).filter(|param| !param.read_only))
+                    .map(|param| curve(&shared, controller, param))
+                    .collect();
+                let mut applied = lock(&shared.applied);
+                let generation = releases.begin(&automated, &lanes, |id| {
+                    let param = info.param(id).filter(|param| !param.read_only)?;
+                    let plain = params
+                        .get(&id)
+                        .map_or(param.default, |value| param.clamp(*value));
+                    applied.insert(id, plain);
+                    let normalized = shared.normalized(id, plain);
+                    if let Some(controller) = controller {
+                        // SAFETY: a live controller.
+                        unsafe { controller.setParamNormalized(id, normalized) };
+                    }
+                    Some(normalized)
+                });
+                (curves, generation)
+            })
+        });
+        match made {
+            Ok(Ok((curves, generation))) => self.vst3_processor(curves, generation),
+            _ => self.processor(),
+        }
     }
 
     fn latency_frames(&self) -> u32 {
@@ -377,6 +425,50 @@ impl HostedPlugin for Vst3Plugin {
 impl Drop for Vst3Plugin {
     fn drop(&mut self) {
         self.destroy();
+    }
+}
+
+/// Samples of a continuous parameter's conversion.
+const CURVE_STEPS: usize = 1024;
+
+/// The conversion of `param` for the audio thread. Main thread only.
+fn curve(
+    shared: &Shared,
+    controller: Option<&vst3::ComPtr<IEditController>>,
+    param: &crate::info::ParamInfo,
+) -> Curve {
+    let range = (param.max - param.min).abs().round() as usize;
+    let stepped = param.stepped && (1..=CURVE_STEPS).contains(&range);
+    let steps = if stepped { range } else { CURVE_STEPS };
+    let plain = (0..=steps)
+        .map(|step| {
+            let normalized = step as f64 / steps as f64;
+            match controller {
+                Some(_) => shared.plain(param.id, normalized),
+                None => normalized,
+            }
+        })
+        .collect();
+    Curve {
+        id: param.id,
+        plain,
+        stepped,
+    }
+}
+
+impl Vst3Plugin {
+    fn vst3_processor(&self, curves: Vec<Curve>, generation: u64) -> Box<Vst3Processor> {
+        Box::new(Vst3Processor {
+            slot: Arc::clone(&self.slot),
+            latency: Arc::clone(&self.latency),
+            instrument: self.info.instrument,
+            automation: Automation {
+                pending: Pending::new(curves.len()),
+                curves,
+                releases: Arc::clone(&self.releases),
+                generation,
+            },
+        })
     }
 }
 

@@ -35,6 +35,8 @@ use clack_extensions::params::{
     PluginMainThreadParams, PluginParams,
 };
 use clack_extensions::state::{PluginState, PluginStateImpl};
+use clack_extensions::thread_check::HostThreadCheck;
+use clack_extensions::thread_pool::{HostThreadPool, PluginThreadPool, PluginThreadPoolImpl};
 use clack_plugin::clack_export_entry;
 use clack_plugin::entry::prelude::*;
 use clack_plugin::events::event_types::{
@@ -47,7 +49,10 @@ use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
 use clack_plugin::utils::Cookie;
 
-use crate::hooks::{EditorState, PHASE_BEGIN, PHASE_CHANGE};
+use crate::hooks::{
+    CONTEXT_EXEC, CONTEXT_MAIN, CONTEXT_PROCESS, CONTEXT_WORKER, EditorState, ExecReport,
+    MAX_TASKS, PHASE_BEGIN, PHASE_CHANGE, ThreadReport,
+};
 use crate::view::{ChildView, DEFAULT_SIZE};
 use crate::{GAIN_ID, GAIN_LATENCY, PARAM_GAIN, PARAM_LEVEL, PARAM_POLARITY, TONE_ID};
 
@@ -114,8 +119,14 @@ impl PluginFactoryImpl for FixtureFactory {
             Some(PluginInstance::new::<Gain>(
                 host_info,
                 &self.gain,
-                |_| Ok(GainShared::default()),
+                |host| {
+                    Ok(GainShared {
+                        host: Some(host),
+                        ..GainShared::default()
+                    })
+                },
                 move |host, shared| {
+                    shared.check(CONTEXT_MAIN);
                     Ok(GainMain {
                         shared,
                         host: host.shared(),
@@ -159,13 +170,27 @@ fn stereo_port(writer: &mut AudioPortInfoWriter) {
 pub struct Gain;
 
 #[derive(Default)]
-pub struct GainShared {
+pub struct GainShared<'a> {
+    host: Option<HostSharedHandle<'a>>,
     gain_bits: AtomicU64,
     inverted: AtomicU32,
     initialised: AtomicU32,
 }
 
-impl GainShared {
+impl GainShared<'_> {
+    /// Asks the host which thread this is and counts the answer under `context`.
+    fn check(&self, context: usize) {
+        let Some(host) = &self.host else {
+            return;
+        };
+        let Some(check) = host.get_extension::<HostThreadCheck>() else {
+            return;
+        };
+        let main = check.is_main_thread(host) == Some(true);
+        let audio = check.is_audio_thread(host) == Some(true);
+        SEEN[context][usize::from(main) * 2 + usize::from(audio)].fetch_add(1, Ordering::SeqCst);
+    }
+
     fn gain(&self) -> f64 {
         if self.initialised.load(Ordering::Relaxed) == 0 {
             1.0
@@ -219,10 +244,25 @@ impl GainShared {
     }
 }
 
-impl PluginShared<'_> for GainShared {}
+impl<'a> PluginShared<'a> for GainShared<'a> {}
+
+impl PluginThreadPoolImpl for GainShared<'_> {
+    fn exec(&self, task_index: u32) {
+        self.check(CONTEXT_EXEC);
+        // Long enough that the host's workers take a share.
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        if let Some(calls) = TASK_CALLS.get(task_index as usize) {
+            calls.fetch_add(1, Ordering::SeqCst);
+        }
+        if *lock(&ASKING) != Some(std::thread::current().id()) {
+            OTHER_THREADS.fetch_add(1, Ordering::SeqCst);
+        }
+        TASKS_DONE.fetch_add(1, Ordering::SeqCst);
+    }
+}
 
 pub struct GainMain<'a> {
-    shared: &'a GainShared,
+    shared: &'a GainShared<'a>,
     host: HostSharedHandle<'a>,
     host_gui: Option<HostGui>,
     gui: RefCell<GuiState>,
@@ -234,21 +274,23 @@ struct GuiState {
     size: (u32, u32),
 }
 
-impl<'a> PluginMainThread<'a, GainShared> for GainMain<'a> {}
+impl<'a> PluginMainThread<'a, GainShared<'a>> for GainMain<'a> {}
 
 pub struct GainAudio<'a> {
-    shared: &'a GainShared,
+    host: HostAudioProcessorHandle<'a>,
+    shared: &'a GainShared<'a>,
     delay: [Vec<f32>; 2],
     position: usize,
 }
 
 impl Plugin for Gain {
     type AudioProcessor<'a> = GainAudio<'a>;
-    type Shared<'a> = GainShared;
+    type Shared<'a> = GainShared<'a>;
     type MainThread<'a> = GainMain<'a>;
 
-    fn declare_extensions(builder: &mut PluginExtensions<Self>, _shared: Option<&GainShared>) {
+    fn declare_extensions(builder: &mut PluginExtensions<Self>, _shared: Option<&GainShared<'_>>) {
         builder
+            .register::<PluginThreadPool>()
             .register::<PluginAudioPorts>()
             .register::<PluginParams>()
             .register::<PluginState>()
@@ -257,14 +299,16 @@ impl Plugin for Gain {
     }
 }
 
-impl<'a> PluginAudioProcessor<'a, GainShared, GainMain<'a>> for GainAudio<'a> {
+impl<'a> PluginAudioProcessor<'a, GainShared<'a>, GainMain<'a>> for GainAudio<'a> {
     fn activate(
-        _host: HostAudioProcessorHandle<'a>,
+        host: HostAudioProcessorHandle<'a>,
         _main_thread: &GainMain<'a>,
-        shared: &'a GainShared,
+        shared: &'a GainShared<'a>,
         _audio_config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
+        shared.check(CONTEXT_MAIN);
         Ok(Self {
+            host,
             shared,
             delay: [vec![0.0; LATENCY], vec![0.0; LATENCY]],
             position: 0,
@@ -277,8 +321,10 @@ impl<'a> PluginAudioProcessor<'a, GainShared, GainMain<'a>> for GainAudio<'a> {
         mut audio: Audio,
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
+        self.shared.check(CONTEXT_PROCESS);
         self.shared.handle_events(events.input);
         self.shared.emit_edits(events.output);
+        self.request_tasks();
         let sign = if self.shared.inverted.load(Ordering::Relaxed) == 1 {
             -1.0
         } else {
@@ -315,6 +361,29 @@ impl<'a> PluginAudioProcessor<'a, GainShared, GainMain<'a>> for GainAudio<'a> {
             line.fill(0.0);
         }
         self.position = 0;
+    }
+}
+
+impl GainAudio<'_> {
+    /// Asks the host to run the tasks a test requested.
+    fn request_tasks(&mut self) {
+        let tasks = REQUESTED_TASKS.swap(0, Ordering::SeqCst);
+        if tasks == 0 {
+            return;
+        }
+        let Some(pool) = self
+            .shared
+            .host
+            .as_ref()
+            .and_then(|host| host.get_extension::<HostThreadPool>())
+        else {
+            EXEC_ACCEPTED.store(2, Ordering::SeqCst);
+            return;
+        };
+        *lock(&ASKING) = Some(std::thread::current().id());
+        let accepted = pool.request_exec(&mut self.host, tasks).is_ok();
+        DONE_AT_RETURN.store(TASKS_DONE.load(Ordering::SeqCst), Ordering::SeqCst);
+        EXEC_ACCEPTED.store(if accepted { 1 } else { 2 }, Ordering::SeqCst);
     }
 }
 
@@ -377,6 +446,10 @@ impl PluginMainThreadParams for GainMain<'_> {
     }
 
     fn get_value(&self, param_id: ClapId) -> Option<f64> {
+        self.shared.check(CONTEXT_MAIN);
+        std::thread::scope(|scope| {
+            scope.spawn(|| self.shared.check(CONTEXT_WORKER));
+        });
         match param_id.get() {
             PARAM_GAIN => Some(self.shared.gain()),
             PARAM_POLARITY => Some(f64::from(self.shared.inverted.load(Ordering::Relaxed))),
@@ -413,6 +486,7 @@ impl PluginMainThreadParams for GainMain<'_> {
 
 impl PluginStateImpl for GainMain<'_> {
     fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
+        self.shared.check(CONTEXT_MAIN);
         let mut bytes = Vec::with_capacity(STATE_LEN);
         bytes.extend_from_slice(STATE_MAGIC);
         bytes.extend_from_slice(&self.shared.gain().to_le_bytes());
@@ -432,6 +506,65 @@ impl PluginStateImpl for GainMain<'_> {
         self.shared.set(PARAM_POLARITY, f64::from(bytes[12]));
         Ok(())
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Thread-check and thread-pool probes
+
+static SEEN: [[AtomicU32; 4]; 4] = [const { [const { AtomicU32::new(0) }; 4] }; 4];
+static REQUESTED_TASKS: AtomicU32 = AtomicU32::new(0);
+static EXEC_ACCEPTED: AtomicU32 = AtomicU32::new(0);
+static TASKS_DONE: AtomicU32 = AtomicU32::new(0);
+static DONE_AT_RETURN: AtomicU32 = AtomicU32::new(0);
+static OTHER_THREADS: AtomicU32 = AtomicU32::new(0);
+static TASK_CALLS: [AtomicU32; MAX_TASKS] = [const { AtomicU32::new(0) }; MAX_TASKS];
+/// The thread inside `request_exec`.
+static ASKING: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Test hook: the next `process` call asks the host to run `tasks` tasks.
+#[unsafe(no_mangle)]
+pub extern "C" fn ow_fixture_request_exec(tasks: u32) {
+    for calls in &TASK_CALLS {
+        calls.store(0, Ordering::SeqCst);
+    }
+    TASKS_DONE.store(0, Ordering::SeqCst);
+    DONE_AT_RETURN.store(0, Ordering::SeqCst);
+    OTHER_THREADS.store(0, Ordering::SeqCst);
+    EXEC_ACCEPTED.store(0, Ordering::SeqCst);
+    REQUESTED_TASKS.store(tasks, Ordering::SeqCst);
+}
+
+/// Test hook: what became of the requested execution.
+///
+/// # Safety
+/// `out` must be valid for a write.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ow_fixture_exec_report(out: *mut ExecReport) {
+    let report = ExecReport {
+        accepted: EXEC_ACCEPTED.load(Ordering::SeqCst),
+        done_at_return: DONE_AT_RETURN.load(Ordering::SeqCst),
+        on_other_threads: OTHER_THREADS.load(Ordering::SeqCst),
+        calls: std::array::from_fn(|i| TASK_CALLS[i].load(Ordering::SeqCst)),
+    };
+    // SAFETY: the caller passes a valid pointer.
+    unsafe { out.write(report) };
+}
+
+/// Test hook: the answers to `thread-check` seen so far.
+///
+/// # Safety
+/// `out` must be valid for a write.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ow_fixture_thread_report(out: *mut ThreadReport) {
+    let report = ThreadReport {
+        seen: std::array::from_fn(|c| std::array::from_fn(|a| SEEN[c][a].load(Ordering::SeqCst))),
+    };
+    // SAFETY: the caller passes a valid pointer.
+    unsafe { out.write(report) };
 }
 
 // ---------------------------------------------------------------------------------------------

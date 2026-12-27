@@ -18,7 +18,7 @@ vst3 = ["dep:vst3"]
 
 [dependencies]
 clack-plugin = "=0.2.0"
-clack-extensions = { version = "=0.2.0", features = ["clack-plugin", "audio-ports", "note-ports", "params", "state", "latency", "gui"] }
+clack-extensions = { version = "=0.2.0", features = ["clack-plugin", "audio-ports", "note-ports", "params", "state", "latency", "gui", "thread-check", "thread-pool"] }
 vst3 = { version = "0.3", optional = true }
 
 # The fixture editors draw a plain native child view.

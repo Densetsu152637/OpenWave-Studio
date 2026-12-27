@@ -118,6 +118,62 @@ pub mod hooks {
     pub const SIMULATE_EDIT: &[u8] = b"ow_fixture_simulate_edit\0";
     /// Name of the resize-request function.
     pub const REQUEST_RESIZE: &[u8] = b"ow_fixture_request_resize\0";
+    /// Name of the CLAP gain fixture's thread-pool request: `ow_fixture_request_exec(tasks: u32)`
+    /// makes the next `process` call ask the host to run `tasks` tasks (at most [`MAX_TASKS`]).
+    pub const REQUEST_EXEC: &[u8] = b"ow_fixture_request_exec\0";
+    /// Name of `ow_fixture_exec_report(out: *mut ExecReport)`: what became of that request.
+    pub const EXEC_REPORT: &[u8] = b"ow_fixture_exec_report\0";
+    /// Name of `ow_fixture_thread_report(out: *mut ThreadReport)`: the host's answers to
+    /// `thread-check` the CLAP gain fixture saw.
+    pub const THREAD_REPORT: &[u8] = b"ow_fixture_thread_report\0";
+
+    /// Most tasks a requested execution counts.
+    pub const MAX_TASKS: usize = 64;
+
+    /// What `ow_fixture_exec_report` fills in.
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy)]
+    pub struct ExecReport {
+        /// 1 when the host accepted the request, 2 when it refused, 0 before any.
+        pub accepted: u32,
+        /// Tasks that had finished when the request returned, inside `process`.
+        pub done_at_return: u32,
+        /// Tasks that ran on another thread than the one that asked.
+        pub on_other_threads: u32,
+        /// How often each task index ran.
+        pub calls: [u32; MAX_TASKS],
+    }
+
+    impl Default for ExecReport {
+        fn default() -> Self {
+            Self {
+                accepted: 0,
+                done_at_return: 0,
+                on_other_threads: 0,
+                calls: [0; MAX_TASKS],
+            }
+        }
+    }
+
+    /// Where the fixture asked the host which thread it was on: a main-thread call.
+    pub const CONTEXT_MAIN: usize = 0;
+    /// Inside `process`.
+    pub const CONTEXT_PROCESS: usize = 1;
+    /// Inside `clap_plugin_thread_pool.exec`.
+    pub const CONTEXT_EXEC: usize = 2;
+    /// On a thread of the plugin's own.
+    pub const CONTEXT_WORKER: usize = 3;
+
+    /// What `ow_fixture_thread_report` fills in: `seen[context][main * 2 + audio]` counts the
+    /// calls of that context in which the host answered `is_main_thread` = `main` and
+    /// `is_audio_thread` = `audio`.
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, Default)]
+    pub struct ThreadReport {
+        /// Counts by context and answer.
+        pub seen: [[u32; 4]; 4],
+    }
+
     /// Name of the editor-state function.
     pub const EDITOR_STATE: &[u8] = b"ow_fixture_editor_state\0";
     /// Gesture phase: take hold of the control.
