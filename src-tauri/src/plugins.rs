@@ -236,12 +236,15 @@ impl Plugins {
         Ok(was_open)
     }
 
-    /// The usable plugins as device descriptors.
+    /// The usable plugins as device descriptors, one per kind: when two files provide a
+    /// plugin, the first one, which the cache instantiates.
     pub fn descriptors(&self) -> Vec<DeviceDescriptor> {
+        let mut kinds = HashSet::new();
         self.cache
             .directory()
             .all()
             .iter()
+            .filter(|info| kinds.insert(info.kind.clone()))
             .map(descriptor_of)
             .collect()
     }
@@ -565,6 +568,35 @@ mod tests {
         info.format = ow_plugin_host::Format::Vst3;
         let vst3 = editor::AVAILABLE && !cfg!(target_os = "linux");
         assert_eq!(descriptor_of(&info).editor, vst3.then_some(true));
+    }
+
+    #[test]
+    fn a_plugin_that_two_files_provide_is_described_once_as_the_first_has_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = PluginCache::new(Arc::new(ThreadExecutor::new()));
+        let plugins = Plugins::new(
+            cache,
+            ScanCommand::new("this-scanner-does-not-exist"),
+            dir.path().join(CACHE_FILE),
+        );
+        let scanned = ow_plugin_host::scan::scan_in_process(&ow_plugin_fixtures::gain_path())
+            .expect("the gain fixture scans");
+        let mut all = scanned.clone();
+        all.extend(scanned.iter().cloned().map(|mut info| {
+            info.name.push_str(" (backup copy)");
+            info
+        }));
+        plugins.cache().directory().set(all);
+        let described: Vec<(String, String)> = plugins
+            .descriptors()
+            .into_iter()
+            .map(|d| (d.kind, d.name))
+            .collect();
+        let first: Vec<(String, String)> = scanned
+            .iter()
+            .map(|info| (info.kind.clone(), info.name.clone()))
+            .collect();
+        assert_eq!(described, first);
     }
 
     #[test]
