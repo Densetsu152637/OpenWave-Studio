@@ -5,7 +5,7 @@ OpenWave Studio hosts CLAP and VST3 plugins as track instruments and insert effe
 Format support:
 
 - CLAP: hosted on Windows, macOS and Linux, with editor windows on all three.
-- VST3: hosted on Windows, macOS and Linux, with editor windows on Windows and macOS only.
+- VST3: hosted on Windows, macOS and Linux, with editor windows on all three (Linux: see [VST3 editors on Linux](plugins/linux-vst3.md)).
 - AU: not supported.
 - LV2: not supported.
 
@@ -56,8 +56,8 @@ Plugins run inside the app after scanning, for speed: a plugin that crashes whil
 A plugin that has an editor this platform can show gets an **Open editor** button in the device panel (select the plugin in the track's device chain). OpenWave creates a plain window and the plugin draws into it: the editor of a CLAP plugin is embedded through the CLAP `gui` extension, that of a VST3 plugin through `IPlugView`. The window follows the plugin's size and its resize requests, and the user can resize it when the plugin allows. Closing the window, removing the device or closing the project closes the editor (and so does the **plugin_editor** MCP tool, see [mcp.md](mcp.md)).
 
 - A parameter changed in the editor is a normal edit: it shows in the device panel, in `get_project`, and an agent sees it. One gesture (from taking hold of a control to letting go) is one undo step named after the parameter (for example "Edit Gain"); a change the plugin makes without a gesture is a step of its own. Undo moves the plugin's control back too.
-- On Linux only CLAP editors are shown: they are X11 windows (in a Wayland session they go through XWayland, so they cannot be kept on top of the main window). A VST3 plugin has no **Open editor** button there and `plugin_editor` answers that its editor is unavailable.
-- On Linux an open editor can register timers and file descriptors with the host (CLAP `timer-support` and `posix-fd-support`); the plugin main thread serves them. Windows and macOS offer neither extension.
+- On Linux the editors of CLAP and VST3 plugins are X11 windows (in a Wayland session they go through XWayland, so they cannot be kept on top of the main window). What a VST3 editor needs there is described in [VST3 editors on Linux](plugins/linux-vst3.md).
+- On Linux an open editor can register timers and file descriptors with the host (CLAP `timer-support` and `posix-fd-support`, VST3 `IRunLoop`); the plugin main thread serves them. Windows and macOS offer none of these.
 - Open editor windows are served about ten times a second (closing and resizing by the user); a plugin that animates its own window draws as it likes.
 
 ## Fixture plugins (for developers)

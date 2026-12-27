@@ -1,6 +1,6 @@
 # VST3 editors on Linux
 
-OpenWave Studio shows the editors of VST3 plugins on Linux as it does on Windows and macOS: the **Editor** button of the device panel (or the `plugin_editor` MCP tool) opens a window, and what you change there becomes ordinary, undoable edits of the project. For everything else about third-party plugins see [plugins.md](../plugins.md).
+OpenWave Studio shows the editors of VST3 plugins on Linux as it does on Windows and macOS: the **Open editor** button of the device panel (or the `plugin_editor` MCP tool) opens a window, and what you change there becomes ordinary, undoable edits of the project. For everything else about third-party plugins see [plugins.md](../plugins.md).
 
 ## The window
 
