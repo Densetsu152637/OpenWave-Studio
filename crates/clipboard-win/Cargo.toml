@@ -28,6 +28,7 @@ windows-sys = { version = "0.61.2", features = [
 windows-sys = { version = "0.61.2", features = [
   "Win32_Security",
   "Win32_System_StationsAndDesktops",
+  "Win32_System_Threading",
 ] }
 
 # The clipboard is reached through the Win32 API.
