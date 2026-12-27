@@ -227,10 +227,10 @@ impl Pending {
 
     /// The latest value of a parameter wins.
     pub(crate) fn set(&mut self, id: u32, value: f64) {
-        match self.values.iter_mut().find(|(known, _)| *known == id) {
-            Some(entry) => entry.1 = value,
-            None if self.values.len() < self.values.capacity() => self.values.push((id, value)),
-            None => {}
+        if let Some(entry) = self.values.iter_mut().find(|(known, _)| *known == id) {
+            entry.1 = value;
+        } else if self.values.len() < self.values.capacity() {
+            self.values.push((id, value));
         }
     }
 
