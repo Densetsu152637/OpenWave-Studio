@@ -2028,26 +2028,22 @@ mod tests {
                 .await;
             assert!(refused.contains("only be changed by the user"), "{refused}");
 
-            // The editor belongs to a hosted plugin: a device that is not one is refused (and
-            // Linux, which has no editor windows, says so first).
-            if ow_plugin_host::editor::AVAILABLE {
-                let refused = client
-                    .call_error("plugin_editor", json!({"action": "open", "device": 1}))
-                    .await;
-                assert!(refused.contains("not a loaded plugin"), "{refused}");
-            } else {
-                let editor = client
-                    .call("plugin_editor", json!({"action": "open", "device": 1}))
-                    .await;
-                assert_eq!(editor["available"], false);
-                assert!(editor["reason"].as_str().unwrap().contains("Linux"));
-            }
+            // The editor belongs to a hosted plugin: a device that is not one is refused.
+            let refused = client
+                .call_error("plugin_editor", json!({"action": "open", "device": 1}))
+                .await;
+            assert!(refused.contains("not a loaded plugin"), "{refused}");
         });
     }
 
     /// The device ids of `insert_track` bundles that put the fixture gain plugin on an audio
     /// track.
     fn gain_track(track: u64, device: u64) -> Value {
+        plugin_track(track, device, "clap:com.openwave.fixture.gain")
+    }
+
+    /// The same bundle for any plugin kind.
+    fn plugin_track(track: u64, device: u64, kind: &str) -> Value {
         use ow_model::{Device, DeviceId};
         let mut bundle = Owned::new(Track {
             id: TrackId(track),
@@ -2064,7 +2060,7 @@ mod tests {
         });
         bundle.devices.push(Device {
             id: DeviceId(device),
-            kind: "clap:com.openwave.fixture.gain".into(),
+            kind: kind.into(),
             name: "Gain".into(),
             enabled: true,
             params: Default::default(),
@@ -2076,6 +2072,48 @@ mod tests {
             bundle: Box::new(bundle),
         })
         .unwrap()
+    }
+
+    /// Linux shows CLAP editors only: the tool answers unavailable for a hosted VST3 device
+    /// instead of trying to open a window.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mcp_the_plugin_editor_is_unavailable_for_a_vst3_device_on_linux() {
+        let fixture = Fixture::start_with(ow_plugin_host::ScanCommand::new(
+            crate::plugins::testing::ow_scan(),
+        ));
+        let bundles = ow_plugin_fixtures::bundle_dir();
+        block_on(async {
+            let mut client = fixture.client().await;
+            client
+                .call(
+                    "audio_settings",
+                    json!({"action": "set", "preferences": {"paths": {"pluginDirs": [bundles]}}}),
+                )
+                .await;
+            client.call("scan_plugins", json!({})).await;
+            let ids = client.call("alloc_ids", json!({"count": 2})).await;
+            let (track, device) = (
+                ids["ids"][0].as_u64().unwrap(),
+                ids["ids"][1].as_u64().unwrap(),
+            );
+            let kind = format!("vst3:{}", ow_plugin_fixtures::VST3_GAIN_ID);
+            client
+                .call(
+                    "edit",
+                    json!({"commands": [plugin_track(track, device, &kind)]}),
+                )
+                .await;
+            assert!(
+                fixture.host.plugins().cache().get(device).is_some(),
+                "the VST3 device is hosted"
+            );
+            let editor = client
+                .call("plugin_editor", json!({"action": "open", "device": device}))
+                .await;
+            assert_eq!(editor["available"], false);
+            assert!(editor["reason"].as_str().unwrap().contains("Linux"));
+        });
     }
 
     #[test]
@@ -2183,7 +2221,8 @@ mod tests {
 
             // The plugin's editor opens and closes through the same tool (the test host's plugin
             // main thread is not the process's main thread, which AppKit insists on, so the
-            // window itself is only created here on Windows).
+            // window itself is only created here on Windows). Linux refusing a VST3 editor has
+            // its own test above.
             if cfg!(windows) {
                 let opened = client
                     .call("plugin_editor", json!({"action": "open", "device": device}))
@@ -2215,11 +2254,6 @@ mod tests {
                     )
                     .await;
                 assert_eq!(again["was_open"], false);
-            } else if !ow_plugin_host::editor::AVAILABLE {
-                let editor = client
-                    .call("plugin_editor", json!({"action": "open", "device": device}))
-                    .await;
-                assert_eq!(editor["available"], false);
             }
         });
         let live = fixture
