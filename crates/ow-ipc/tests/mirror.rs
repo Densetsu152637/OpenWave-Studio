@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{Action, action, run};
+use common::{Action, action, run, run_commands, run_environment};
 use ow_ipc::{EditCommand, Gap, Mirror, Project, Session, UiCommand};
 use proptest::prelude::*;
 
@@ -357,8 +357,13 @@ fn mirror_every_command_variant_through_undo_and_redo() {
     let (mut session, mut mirror) = fresh();
     fn step(session: &mut Session, mirror: &mut Mirror, action: &Action) -> usize {
         let mut produced = 0;
-        run(session, action, |_, patch| {
+        let marker = run_commands(session, action, |_, patch| {
             produced += 1;
+            mirror.apply(&patch).unwrap();
+        });
+        // Session changes no command asked for (saved, missing media, armed tracks) reach the
+        // mirror too, but say nothing about what the action did.
+        run_environment(session, marker, |_, patch| {
             mirror.apply(&patch).unwrap();
         });
         assert_same(session, mirror);

@@ -805,9 +805,20 @@ fn media_of(id: u64, rate: u32) -> MediaItem {
 }
 
 /// Runs `action` against `session`, handing every patch it produces (with the session as it is
-/// right after that patch) to `deliver` in order. Six fresh ids are reserved first, like the UI
-/// does (the reservation is a patch like any other).
+/// right after that patch) to `deliver` in order: those of [`run_commands`], then that of
+/// [`run_environment`].
 pub fn run(session: &mut Session, action: &Action, mut deliver: impl FnMut(&Session, ModelPatch)) {
+    let marker = run_commands(session, action, &mut deliver);
+    run_environment(session, marker, deliver);
+}
+
+/// The commands of `action` only. Six fresh ids are reserved first, like the UI does (the
+/// reservation is a patch like any other). Returns the first of them, for [`run_environment`].
+pub fn run_commands(
+    session: &mut Session,
+    action: &Action,
+    mut deliver: impl FnMut(&Session, ModelPatch),
+) -> Option<u64> {
     let reserve = session.handle(UiCommand::AllocIds { count: 6 });
     let mut ids = reserve.ids.clone().into_iter();
     if let Some(patch) = reserve.patch {
@@ -819,6 +830,15 @@ pub fn run(session: &mut Session, action: &Action, mut deliver: impl FnMut(&Sess
             deliver(session, patch);
         }
     }
+    marker
+}
+
+/// What happens to the session without a command from the action, chosen by `marker`.
+pub fn run_environment(
+    session: &mut Session,
+    marker: Option<u64>,
+    mut deliver: impl FnMut(&Session, ModelPatch),
+) {
     // Now and then the project is saved somewhere (path and dirty flag change, the model does
     // not) or the engine reports media it cannot load.
     if let Some(id) = marker {
