@@ -257,6 +257,230 @@
       "note": "removed forest F-S22c",
       "op": "forest-rm",
       "rev": 28
+    },
+    {
+      "check": 1,
+      "date": "2026-12-27",
+      "node": "S18",
+      "note": "replaced S18 check 1",
+      "op": "replace-check",
+      "rev": 29
+    },
+    {
+      "check": 2,
+      "date": "2026-12-27",
+      "node": "S18",
+      "note": "replaced S18 check 2",
+      "op": "replace-check",
+      "rev": 30
+    },
+    {
+      "check": 2,
+      "date": "2026-12-27",
+      "node": "S23",
+      "note": "replaced S23 check 2",
+      "op": "replace-check",
+      "rev": 31
+    },
+    {
+      "check": 3,
+      "date": "2026-12-27",
+      "node": "S23",
+      "note": "replaced S23 check 3",
+      "op": "replace-check",
+      "rev": 32
+    },
+    {
+      "check": 1,
+      "date": "2026-12-27",
+      "node": "S25",
+      "note": "replaced S25 check 1",
+      "op": "replace-check",
+      "rev": 33
+    },
+    {
+      "check": 1,
+      "date": "2026-12-27",
+      "node": "S28",
+      "note": "replaced S28 check 1",
+      "op": "replace-check",
+      "rev": 34
+    },
+    {
+      "check": 2,
+      "date": "2026-12-27",
+      "node": "S28",
+      "note": "replaced S28 check 2",
+      "op": "replace-check",
+      "rev": 35
+    },
+    {
+      "check": 3,
+      "date": "2026-12-27",
+      "node": "S28",
+      "note": "replaced S28 check 3",
+      "op": "replace-check",
+      "rev": 36
+    },
+    {
+      "check": 1,
+      "date": "2026-12-27",
+      "node": "S24",
+      "note": "replaced S24 check 1",
+      "op": "replace-check",
+      "rev": 37
+    },
+    {
+      "check": 2,
+      "date": "2026-12-27",
+      "node": "S24",
+      "note": "replaced S24 check 2",
+      "op": "replace-check",
+      "rev": 38
+    },
+    {
+      "check": 3,
+      "date": "2026-12-27",
+      "node": "S24",
+      "note": "replaced S24 check 3",
+      "op": "replace-check",
+      "rev": 39
+    },
+    {
+      "check": 4,
+      "date": "2026-12-27",
+      "node": "S24",
+      "note": "replaced S24 check 4",
+      "op": "replace-check",
+      "rev": 40
+    },
+    {
+      "check": 5,
+      "date": "2026-12-27",
+      "node": "S24",
+      "note": "replaced S24 check 5",
+      "op": "replace-check",
+      "rev": 41
+    },
+    {
+      "check": 2,
+      "date": "2026-12-27",
+      "node": "S25",
+      "note": "replaced S25 check 2",
+      "op": "replace-check",
+      "rev": 42
+    },
+    {
+      "check": 3,
+      "date": "2026-12-27",
+      "node": "S25",
+      "note": "replaced S25 check 3",
+      "op": "replace-check",
+      "rev": 43
+    },
+    {
+      "check": 1,
+      "date": "2026-12-27",
+      "node": "S26",
+      "note": "replaced S26 check 1",
+      "op": "replace-check",
+      "rev": 44
+    },
+    {
+      "check": 2,
+      "date": "2026-12-27",
+      "node": "S26",
+      "note": "replaced S26 check 2",
+      "op": "replace-check",
+      "rev": 45
+    },
+    {
+      "check": 3,
+      "date": "2026-12-27",
+      "node": "S26",
+      "note": "replaced S26 check 3",
+      "op": "replace-check",
+      "rev": 46
+    },
+    {
+      "check": 1,
+      "date": "2026-12-27",
+      "node": "S27",
+      "note": "replaced S27 check 1",
+      "op": "replace-check",
+      "rev": 47
+    },
+    {
+      "check": 2,
+      "date": "2026-12-27",
+      "node": "S27",
+      "note": "replaced S27 check 2",
+      "op": "replace-check",
+      "rev": 48
+    },
+    {
+      "check": 3,
+      "date": "2026-12-27",
+      "node": "S27",
+      "note": "replaced S27 check 3",
+      "op": "replace-check",
+      "rev": 49
+    },
+    {
+      "check": 4,
+      "date": "2026-12-27",
+      "node": "S27",
+      "note": "replaced S27 check 4",
+      "op": "replace-check",
+      "rev": 50
+    },
+    {
+      "check": 5,
+      "date": "2026-12-27",
+      "node": "S27",
+      "note": "replaced S27 check 5",
+      "op": "replace-check",
+      "rev": 51
+    },
+    {
+      "check": 1,
+      "date": "2026-12-27",
+      "node": "S29",
+      "note": "replaced S29 check 1",
+      "op": "replace-check",
+      "rev": 52
+    },
+    {
+      "check": 2,
+      "date": "2026-12-27",
+      "node": "S29",
+      "note": "replaced S29 check 2",
+      "op": "replace-check",
+      "rev": 53
+    },
+    {
+      "check": 1,
+      "date": "2026-12-27",
+      "node": "S30",
+      "note": "replaced S30 check 1",
+      "op": "replace-check",
+      "rev": 54
+    },
+    {
+      "check": 2,
+      "date": "2026-12-27",
+      "node": "S30",
+      "note": "replaced S30 check 2",
+      "op": "replace-check",
+      "rev": 55
+    },
+    {
+      "check": 3,
+      "date": "2026-12-27",
+      "node": "S30",
+      "note": "replaced S30 check 3",
+      "op": "replace-check",
+      "rev": 56
     }
   ],
   "schema": 3,

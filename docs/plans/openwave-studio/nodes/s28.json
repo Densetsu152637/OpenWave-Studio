@@ -3,17 +3,22 @@
     {
       "done": false,
       "origin": "S28",
-      "text": "`auval -a` lists the OpenWave components and `auval -v` passes for each (macOS CI)."
+      "text": "Every AU component ID listed in `plugins/au-wrapper/CMakeLists.txt` (one per exported plugin) appears in `auval -a`, and `auval -v <type> <subtype> <manufacturer>` exits 0 for each: the macOS CI auval job is green and its log names every ID."
     },
     {
       "done": false,
       "origin": "S28",
-      "text": "License notices present in the macOS plugin zip (manual check of the zip listing, recorded in Outcome)."
+      "text": "License notices are in the macOS plugin zip: `unzip -l <macOS OpenWave-Plugins zip>` lists a notice file for clap-wrapper (MIT) and one for AudioUnitSDK (Apache-2.0)."
     },
     {
       "done": false,
       "origin": "S28",
-      "text": "The exported synth loads in GarageBand or Logic (manual). Record in Outcome."
+      "text": "The exported synth loads and plays in GarageBand or Logic (host and version recorded) (manual). Record pass or fail in Outcome."
+    },
+    {
+      "done": false,
+      "origin": "S28",
+      "text": "clap-wrapper, the CLAP SDK and AudioUnitSDK are each fetched at a full commit SHA: `grep -rn GIT_TAG plugins/au-wrapper/` (or the submodule pins) shows only 40-hex SHAs."
     }
   ],
   "aliases": [
@@ -28,20 +33,21 @@
   "id": "S28",
   "issues": [],
   "kind": "pr",
-  "notes": "- Objective: `plugins/au-wrapper` CMake project using clap-wrapper to build `.component` bundles from the exported `.clap` files on the macOS runner, included in the macOS plugin zip; bundles ad-hoc signed; `auval` CI job; license notes for clap-wrapper (MIT) and AudioUnitSDK (Apache-2.0) shipped in the zip and recorded in `docs/plugins.md`.\n- Depends on (source text): stage 27\n- Owned paths: `plugins/au-wrapper/`, `scripts/ci/bundle-au.sh`, `.github/workflows/build.yml` (macOS AU step), `.github/workflows/ci.yml` (auval job), `docs/plugins.md` (AU and license section)\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: if clap-wrapper cannot build on the runner within one session, mark blocked with the reason; macOS keeps CLAP and VST3 (architecture revisit condition).",
+  "notes": "- Objective: `plugins/au-wrapper` CMake project using clap-wrapper to build `.component` bundles from the exported `.clap` files on the macOS runner, included in the macOS plugin zip; bundles ad-hoc signed; `auval` CI job; license notes for clap-wrapper (MIT) and AudioUnitSDK (Apache-2.0) shipped in the zip and recorded in `docs/plugins/export.md`.\n- Depends on (source text): stage 27\n- Owned paths: `plugins/au-wrapper/`, `scripts/ci/bundle-au.sh`, `.github/workflows/build.yml` (macOS AU step), `.github/workflows/ci.yml` (auval job), `docs/plugins/export.md` (AU and license section)\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: if clap-wrapper cannot build on the runner within one session, mark blocked with the reason; macOS keeps CLAP and VST3 (architecture revisit condition).\nCritic review 2026-12-27: `docs/plugins.md` is owned by S25 and was dropped from this node's paths; this node edits `docs/plugins/export.md` after S27 creates it.",
   "paths": [
     ".github/workflows/build.yml",
     ".github/workflows/ci.yml",
-    "docs/plugins.md",
+    "docs/plugins/export.md",
     "plugins/au-wrapper/",
-    "scripts/ci/bundle-au.sh"
+    "scripts/ci/bundle-au.sh",
+    "scripts/ci/collect-dist.sh"
   ],
   "prs": [],
   "repos": [
     "Densetsu152637/OpenWave-Studio"
   ],
-  "security": false,
-  "securityReason": "",
+  "security": true,
+  "securityReason": "A C++ wrapper built from fetched sources loads the exported .clap files inside other hosts.",
   "size": "few-medium",
   "status": "pending",
   "title": "Plugin export: AUv2 on macOS",

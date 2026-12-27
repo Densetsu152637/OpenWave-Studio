@@ -3,12 +3,42 @@
     {
       "done": false,
       "origin": "S18",
-      "text": "Editing a pattern changes every instance; \"make unique\" detaches one: `cargo test -p ow-model pattern`."
+      "text": "Editing a pattern changes every instance and \"make unique\" detaches one: `cargo test -p ow-model pattern` passes and at least 1 test runs."
     },
     {
       "done": false,
       "origin": "S18",
-      "text": "Swing and probability are deterministic with a fixed seed: `cargo test -p ow-dsp drum`."
+      "text": "Swing and probability are deterministic with a fixed seed: `cargo test -p ow-dsp drum` and `cargo test -p ow-engine --test patterns` pass, each running at least 1 test."
+    },
+    {
+      "done": false,
+      "origin": "S18",
+      "text": "Choke groups: a hit on a pad cuts the other sounding pads of its group and no pad outside it: `cargo test -p ow-dsp drum_choke` passes and at least 1 test runs."
+    },
+    {
+      "done": false,
+      "origin": "S18",
+      "text": "A golden v5 project (`crates/ow-model/tests/fixtures/v5/project.json`, never rewritten) loads through the v5 to v6 migration and equals the v5 reference plus empty pattern grids: `cargo test -p ow-model --test serde serde_golden_v5` passes and at least 1 test runs."
+    },
+    {
+      "done": false,
+      "origin": "S18",
+      "text": "Playing a drum-machine pattern in the engine does not allocate on the audio thread: `cargo test -p ow-engine --test rt_safety` passes with a case that renders a pattern instance on builtin.drum."
+    },
+    {
+      "done": false,
+      "origin": "S18",
+      "text": "Invalid pattern data (step count, velocity, probability or pitch out of range, or an instance naming a missing pattern) is rejected with an error on load and on edit, without a panic: `cargo test -p ow-model pattern_grid_is_validated` passes and at least 1 test runs."
+    },
+    {
+      "done": false,
+      "origin": "S18",
+      "text": "The step sequencer and the playlist have UI tests under `src/lib/stepseq/` and `src/lib/playlist/`: `pnpm test` passes and lists at least one test file from each folder."
+    },
+    {
+      "done": false,
+      "origin": "S18",
+      "text": "Journey (manual): load samples on two drum pads, program a pattern with velocity, probability and swing, place it twice in the playlist, edit it (both instances change), make one unique, save and reopen with everything kept. Record pass or fail per step in Outcome."
     }
   ],
   "aliases": [
@@ -25,8 +55,29 @@
   "kind": "pr",
   "notes": "- Objective: drum machine device (16 sampler pads, choke groups); step sequencer (steps, velocity, probability, swing, per-step pitch); pattern editor and playlist (pattern instances, make unique, pattern length and color); channel-rack view.\n- Depends on (source text): stage 17\n- Owned paths: `crates/ow-dsp/src/instruments/drum.rs`, `crates/ow-model/src/pattern/`, `src/lib/stepseq/`, `src/lib/playlist/`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: patterns are ordinary clips to the compiler.\n- Git re-verification 2026-12-27: in progress on branch worktree-agent-aa05b7f0396b72e83, not merged into experimental: `6a0e28c` (pattern step grids, format version 6), `7e20565` (builtin.drum and the step sequencer), `5258483` (pattern instances compiled as MIDI clips), `c37b916` (wip: drum pad loading through sampler_load and the MCP sampler tool), based on `f51226d`.",
   "paths": [
+    "Cargo.lock",
     "crates/ow-dsp/src/instruments/drum.rs",
+    "crates/ow-dsp/src/instruments/mod.rs",
+    "crates/ow-dsp/src/instruments/sampler/",
+    "crates/ow-dsp/src/registry.rs",
+    "crates/ow-dsp/tests/",
+    "crates/ow-engine/src/clips/",
+    "crates/ow-engine/src/compile.rs",
+    "crates/ow-engine/tests/",
+    "crates/ow-ipc/",
+    "crates/ow-mcp/",
+    "crates/ow-media/src/sampler.rs",
+    "crates/ow-model/src/format.rs",
+    "crates/ow-model/src/lib.rs",
+    "crates/ow-model/src/migrate.rs",
+    "crates/ow-model/src/model.rs",
     "crates/ow-model/src/pattern/",
+    "crates/ow-model/src/validate.rs",
+    "crates/ow-model/tests/",
+    "src-tauri/src/ipc/",
+    "src-tauri/src/lib.rs",
+    "src-tauri/src/mcp.rs",
+    "src/lib/ipc/generated/",
     "src/lib/playlist/",
     "src/lib/stepseq/"
   ],
@@ -34,8 +85,8 @@
   "repos": [
     "Densetsu152637/OpenWave-Studio"
   ],
-  "security": false,
-  "securityReason": "",
+  "security": true,
+  "securityReason": "Project format v6 parses untrusted project files (pattern data) and the drum pads load user sample files.",
   "size": "few-medium",
   "status": "in progress",
   "title": "Step sequencer, drum machine and pattern workflow",

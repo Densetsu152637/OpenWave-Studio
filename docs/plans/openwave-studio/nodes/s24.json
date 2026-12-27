@@ -3,27 +3,27 @@
     {
       "done": false,
       "origin": "S24",
-      "text": "Load, process, parameter and state round trip on all three OSes: `cargo test -p ow-plugin-host clap` (CI)."
+      "text": "Thread pool: a fixture CLAP that calls `clap_host_thread_pool.request_exec` from `process` gets `exec` once for every task index before the call returns, without allocating: `cargo test -p ow-plugin-host --test thread_pool` passes (all three OSes, CI)."
     },
     {
       "done": false,
       "origin": "S24",
-      "text": "Hosted PDC: a test CLAP reporting 256 samples of latency is aligned to the sample with a dry track: `cargo test -p ow-plugin-host clap_pdc`."
+      "text": "Hosted VST3 automation: a lane ramp on a hosted VST3 parameter changes the output in both the realtime path and the offline export, and the parameter changes reach the plugin with in-block sample offsets no further apart than `DEVICE_GRAIN` frames: `cargo test -p ow-plugin-host --test automation vst3` passes and at least 1 test runs."
     },
     {
       "done": false,
       "origin": "S24",
-      "text": "Hosted automation: an automation ramp on a hosted parameter arrives as sample-accurate parameter events: `cargo test -p ow-plugin-host clap_automation`."
+      "text": "Hosted CLAP automation: a lane ramp on a hosted CLAP parameter changes the output in both the realtime path and the offline export, and the parameter events carry in-block sample offsets no further apart than `DEVICE_GRAIN` frames: `cargo test -p ow-plugin-host --test automation clap` passes and at least 1 test runs."
     },
     {
       "done": false,
       "origin": "S24",
-      "text": "Main thread: work posted through `MainThreadExecutor` runs on the designated thread, and the host's `is_main_thread` is true there and false on audio and worker threads: `cargo test -p ow-plugin-host --test main_thread` (all three OSes)."
+      "text": "Thread check as the plugin sees it: a fixture CLAP records `is_main_thread` true inside its main-thread calls on the executor thread and false inside `process` and on a worker thread, and `is_audio_thread` true inside `process` and false in main-thread calls: `cargo test -p ow-plugin-host --test main_thread` passes (all three OSes, CI)."
     },
     {
       "done": false,
       "origin": "S24",
-      "text": "Entitlement present: in the macOS build job, `codesign -d --entitlements - \"OpenWave Studio.app\"` on the ad-hoc signed bundle shows `com.apple.security.cs.disable-library-validation`."
+      "text": "Library-validation entitlement verified on the built app: `scripts/ci/smoke.sh` greps the `codesign -d --entitlements -` output of the `.app` for `com.apple.security.cs.disable-library-validation` and fails without it: `grep -c disable-library-validation scripts/ci/smoke.sh` is at least 1 and the macOS `bundle` job of build.yml is green."
     }
   ],
   "aliases": [
@@ -31,6 +31,7 @@
   ],
   "blockedReason": "",
   "depends": [
+    "M9",
     "S16",
     "S19",
     "S21"
@@ -40,23 +41,30 @@
   "id": "S24",
   "issues": [],
   "kind": "pr",
-  "notes": "- Objective: `ow-plugin-host` `HostedPlugin` trait; CLAP hosting via `clack-host` (audio, note ports, parameters, state, latency, thread-check and thread-pool extensions); hosted parameters exposed to automation; plugin latency fed into PDC; the `MainThreadExecutor` abstraction (Windows/macOS: Tauri main thread via `run_on_main_thread`; Linux: a dedicated plugin main thread that stage 25 turns into the editor run loop), which also answers the host's `is_main_thread`; adds `com.apple.security.cs.disable-library-validation` to the entitlements file created in stage 2.\n- Depends on (source text): stages 16, 19, 21\n- Owned paths: `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/main_thread.rs`, `crates/ow-plugin-host/src/clap/`, `crates/ow-plugin-host/tests/clap.rs`, `crates/ow-plugin-host/tests/main_thread.rs`, `crates/ow-plugin-host/tests/fixtures/`, `src-tauri/entitlements.plist` (library-validation key only)\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: use clack's example plugins as fixtures until stage 27.\nBase: S24 builds on S17b, S20b and S21, which are on local experimental only (23 commits ahead of origin/experimental on 2026-12-27). Push experimental, or branch from local experimental, before starting.",
+  "notes": "- Objective (remaining delta after M8/M9): working automation of hosted CLAP and VST3 parameters (in playback and export), the CLAP thread-pool extension, plugin-side thread-check coverage, and the CI check of the macOS library-validation entitlement.\n- Depends on (source text): stages 16, 19, 21\n- Owned paths: see the paths field (rewritten to the files M8/M9 created).\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: use clack's example plugins as fixtures until stage 27.\nBase: S24 builds on S17b, S20b and S21, which are on local experimental only (on 2026-12-27: 25 commits ahead of and 2 behind origin/experimental; f51226d is on no remote branch). Push experimental, or branch from local experimental, before starting.\nAlready delivered (2026-12-27, checked against the checkout, no tests run; on origin/main): M8 `3be403a` (CI fixes `f4e26a4`, `0372bee`; CI run 45177497305) and M9 `6e3c6c0` (CI fix `5f912d6`; CI run 45186226078; gate fixes `b2336c0`, `c8be13b`, `8b05fc1`): `HostedPlugin`, CLAP hosting through `clack-host`, state, latency into PDC, `MainThreadExecutor`, and the entitlement key in `src-tauri/entitlements.plist`.\nFormer acceptance items now delivered: (1) CLAP load, process, parameter and state round trip on three OSes: `crates/ow-plugin-host/tests/hosting.rs`, run by `cargo test --workspace` in ci.yml. (2) Hosted PDC: `tests/engine.rs` `plugin_latency_reaches_delay_compensation` (64-frame fixture, not the 256 the item named) and `tests/latency.rs`. (4) Work runs on the designated thread: `src/executor.rs` unit tests and `hosting.rs` `main_thread_calls_run_on_the_executors_thread_and_a_fork_has_its_own_instances`; only the plugin-side answers stay open. (5) Entitlement present in the plist; `scripts/ci/smoke.sh` prints the entitlements but checks only audio-input.\nFormer item 3 (sample-accurate hosted automation) is NOT delivered: see the defect below.\nDefect found 2026-12-27 (static reading, no test run): automation lanes on hosted plugin parameters have no effect. `DeviceNode` applies automation through `Device::set_param`, and `PluginDevice::set_param` (`crates/ow-plugin-host/src/device.rs`) is empty; no other path feeds lane values to the plugin. `compile.rs` `device_automation` builds the lanes anyway.",
   "paths": [
+    "Cargo.lock",
+    "crates/ow-engine/src/compile.rs",
+    "crates/ow-engine/src/device.rs",
+    "crates/ow-plugin-fixtures/",
     "crates/ow-plugin-host/Cargo.toml",
-    "crates/ow-plugin-host/src/clap/",
+    "crates/ow-plugin-host/src/clap.rs",
+    "crates/ow-plugin-host/src/device.rs",
+    "crates/ow-plugin-host/src/executor.rs",
+    "crates/ow-plugin-host/src/hosted.rs",
     "crates/ow-plugin-host/src/lib.rs",
-    "crates/ow-plugin-host/src/main_thread.rs",
-    "crates/ow-plugin-host/tests/clap.rs",
-    "crates/ow-plugin-host/tests/fixtures/",
+    "crates/ow-plugin-host/src/vst3/",
+    "crates/ow-plugin-host/tests/automation.rs",
     "crates/ow-plugin-host/tests/main_thread.rs",
-    "src-tauri/entitlements.plist"
+    "crates/ow-plugin-host/tests/thread_pool.rs",
+    "scripts/ci/smoke.sh"
   ],
   "prs": [],
   "repos": [
     "Densetsu152637/OpenWave-Studio"
   ],
-  "security": false,
-  "securityReason": "",
+  "security": true,
+  "securityReason": "Loads and runs third-party native code over FFI and restores opaque plugin state.",
   "size": "large",
   "status": "pending",
   "title": "Plugin hosting I: CLAP processing core",

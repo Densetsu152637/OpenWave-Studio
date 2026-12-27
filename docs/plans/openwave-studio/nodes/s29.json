@@ -3,12 +3,32 @@
     {
       "done": false,
       "origin": "S29",
-      "text": "Processing, parameters, state and latency with Apple's built-in AUs (for example AUDelay): `cargo test -p ow-plugin-host au` (macOS CI)."
+      "text": "Processing, parameters and state round trip with Apple's built-in AUs: `cargo test -p ow-plugin-host --test au` passes (macOS CI)."
     },
     {
       "done": false,
       "origin": "S29",
-      "text": "Apple's AUSampler opens its view and plays (manual). Record in Outcome."
+      "text": "Apple's AUSampler opens its view and plays (manual). Record pass or fail in Outcome."
+    },
+    {
+      "done": false,
+      "origin": "S29",
+      "text": "A lane ramp on a hosted AU parameter changes the output in realtime and offline: `cargo test -p ow-plugin-host --test au automation` passes and at least 1 test runs (macOS CI)."
+    },
+    {
+      "done": false,
+      "origin": "S29",
+      "text": "The scanner lists the built-in AUs, and a crashing or hanging scan target is blacklisted without crashing the host: `cargo test -p ow-plugin-host --test au scan` passes and at least 1 test runs (macOS CI)."
+    },
+    {
+      "done": false,
+      "origin": "S29",
+      "text": "An AUv3 (app extension) unit instantiates, processes and round-trips state: `cargo test -p ow-plugin-host --test au auv3` passes and at least 1 test runs (macOS CI)."
+    },
+    {
+      "done": false,
+      "origin": "S29",
+      "text": "Latency reaches PDC with a fixture AU that reports a known non-zero latency (built in the repo; AUDelay is not relied on to report one): `cargo test -p ow-plugin-host --test au latency` passes and at least 1 test runs (macOS CI)."
     }
   ],
   "aliases": [
@@ -16,24 +36,33 @@
   ],
   "blockedReason": "",
   "depends": [
-    "S25"
+    "M9",
+    "S24"
   ],
   "forest": "F-S29",
   "group": "plugins",
   "id": "S29",
   "issues": [],
   "kind": "pr",
-  "notes": "- Objective: AU (v2 and v3) hosting with `objc2-audio-toolbox`/`objc2-avf-audio`: `AUAudioUnit` instantiation, processing through its render block with our pull-input block, parameter tree (automation), full state, latency (PDC), view controllers in stage 25's AppKit windows.\n- Depends on (source text): stage 25\n- Owned paths: `crates/ow-plugin-host/src/au/`, `crates/ow-plugin-host/tests/au.rs`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: AUv3 out-of-process units render through the same block API.",
+  "notes": "- Objective: AU (v2 and v3) hosting with `objc2-audio-toolbox`/`objc2-avf-audio`: `AUAudioUnit` instantiation, processing through its render block with our pull-input block, parameter tree (automation), full state, latency (PDC), view controllers in the AppKit editor windows delivered by M9.\n- Depends on (source text): stage 25\n- Owned paths: `crates/ow-plugin-host/src/au/`, `crates/ow-plugin-host/tests/au.rs`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: AUv3 out-of-process units render through the same block API.\nCritic review 2026-12-27: S25 replaced by M9 (the macOS windows and the scanner exist since M8 `3be403a` and M9 `6e3c6c0`); S24 added because hosted automation does not work until S24 fixes it.",
   "paths": [
+    "Cargo.lock",
+    "crates/ow-engine/src/compile.rs",
+    "crates/ow-plugin-host/Cargo.toml",
     "crates/ow-plugin-host/src/au/",
-    "crates/ow-plugin-host/tests/au.rs"
+    "crates/ow-plugin-host/src/cache.rs",
+    "crates/ow-plugin-host/src/editor/macos.rs",
+    "crates/ow-plugin-host/src/lib.rs",
+    "crates/ow-plugin-host/src/scan.rs",
+    "crates/ow-plugin-host/tests/au.rs",
+    "src-tauri/src/plugins.rs"
   ],
   "prs": [],
   "repos": [
     "Densetsu152637/OpenWave-Studio"
   ],
-  "security": false,
-  "securityReason": "",
+  "security": true,
+  "securityReason": "Loads and runs third-party Audio Units and restores their state.",
   "size": "large",
   "status": "pending",
   "title": "Plugin hosting IV: Audio Units on macOS",
