@@ -2,8 +2,10 @@
  * What the export dialog does with the user's choice: which file it asks for and which command
  * gets which options.
  */
+import { get } from "svelte/store";
 import { STREAMING_TARGET } from "../arrange/files";
 import type { BeatRange, ExportFormat, ExportOptions, ExportScope } from "../ipc/types";
+import { selectedSpan } from "./selection";
 
 export type Format = ExportFormat | "midi";
 
@@ -29,7 +31,7 @@ export interface ExportChoice {
   format: Format;
   /** Scale to the streaming loudness target; ignored for MIDI. */
   normalize: boolean;
-  /** The bars of a selection export, numbered from 1, both included. */
+  /** The bars of a selection export with no clips selected, numbered from 1, both included. */
   fromBar: number;
   toBar: number;
 }
@@ -75,7 +77,9 @@ export async function runExport(
   const { format, scope } = choice;
   // Checked before the save dialog, so bad bars are reported at once.
   const range =
-    format !== "midi" && scope === "selection" ? selectionRange(choice, barStart) : null;
+    format !== "midi" && scope === "selection"
+      ? (get(selectedSpan) ?? selectionRange(choice, barStart))
+      : null;
   const extension = FORMATS.find((f) => f.id === format)!.extension;
   const path = await dialogs.pickExportFile(name, extension);
   if (!path) return null;
