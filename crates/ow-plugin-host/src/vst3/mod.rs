@@ -34,6 +34,8 @@
 mod audio;
 mod host;
 mod module;
+#[cfg(target_os = "linux")]
+mod runloop;
 mod view;
 
 use std::cell::RefCell;

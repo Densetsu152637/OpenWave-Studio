@@ -61,11 +61,13 @@ impl Drop for Owner {
     fn drop(&mut self) {
         let key = self.key();
         // The thread's registry is gone when the thread is ending: nothing left to remove.
-        let _ = LOOP.try_with(|cell| {
-            if let Ok(mut registry) = cell.try_borrow_mut() {
+        let retired = LOOP.try_with(|cell| {
+            cell.try_borrow_mut().ok().map(|mut registry| {
                 registry.remove_owner(key);
-            }
+                registry.take_retired()
+            })
         });
+        drop(retired);
     }
 }
 
@@ -92,6 +94,10 @@ struct Registry {
     timers: BTreeMap<u32, Timer>,
     fds: BTreeMap<i32, Watch>,
     last_timer: u32,
+    /// What was removed and not dropped yet: a callback can own a plugin object whose release
+    /// calls back into the loop, so it is dropped once the registry is no longer borrowed.
+    retired_timers: Vec<Timer>,
+    retired_fds: Vec<Watch>,
 }
 
 impl Registry {
@@ -121,7 +127,7 @@ impl Registry {
     fn remove_timer(&mut self, owner: OwnerKey, id: u32) -> bool {
         let owned = self.timers.get(&id).is_some_and(|t| t.owner == owner);
         if owned {
-            self.timers.remove(&id);
+            self.retired_timers.extend(self.timers.remove(&id));
         }
         owned
     }
@@ -154,14 +160,24 @@ impl Registry {
     fn remove_fd(&mut self, owner: OwnerKey, fd: i32) -> bool {
         let owned = self.fds.get(&fd).is_some_and(|w| w.owner == owner);
         if owned {
-            self.fds.remove(&fd);
+            self.retired_fds.extend(self.fds.remove(&fd));
         }
         owned
     }
 
     fn remove_owner(&mut self, owner: OwnerKey) {
-        self.timers.retain(|_, t| t.owner != owner);
-        self.fds.retain(|_, w| w.owner != owner);
+        let timers = self.timers.extract_if(.., |_, t| t.owner == owner);
+        self.retired_timers.extend(timers.map(|(_, timer)| timer));
+        let fds = self.fds.extract_if(.., |_, w| w.owner == owner);
+        self.retired_fds.extend(fds.map(|(_, watch)| watch));
+    }
+
+    /// Hands out what was removed, to be dropped outside the borrow.
+    fn take_retired(&mut self) -> (Vec<Timer>, Vec<Watch>) {
+        (
+            std::mem::take(&mut self.retired_timers),
+            std::mem::take(&mut self.retired_fds),
+        )
     }
 
     /// When the next timer is due.
@@ -191,7 +207,13 @@ thread_local! {
 }
 
 fn with<T>(work: impl FnOnce(&mut Registry) -> T) -> T {
-    LOOP.with(|cell| work(&mut cell.borrow_mut()))
+    let (result, retired) = LOOP.with(|cell| {
+        let mut registry = cell.borrow_mut();
+        let result = work(&mut registry);
+        (result, registry.take_retired())
+    });
+    drop(retired);
+    result
 }
 
 /// Calls `callback` every `period` (at least [`MIN_PERIOD`]); answers the timer's id.
@@ -280,7 +302,7 @@ pub fn run_once(wake: Option<std::os::fd::RawFd>, max_wait: Option<Duration>) {
         }
         if ready.revents & libc::POLLNVAL != 0 {
             // Closed without being unregistered: watching it on would spin.
-            with(|r| r.fds.remove(&ready.fd));
+            with(|r| r.retired_fds.extend(r.fds.remove(&ready.fd)));
             continue;
         }
         let events = Events {
@@ -342,6 +364,30 @@ mod tests {
         assert!(registry.modify_fd(mine.key(), 5, Events::default()));
         assert!(!registry.remove_fd(other.key(), 5));
         assert!(registry.remove_fd(mine.key(), 5));
+    }
+
+    /// A callback can hold the last reference to a plugin object whose release unregisters.
+    #[test]
+    fn what_a_removed_callback_owns_may_call_the_loop_while_it_is_dropped() {
+        struct Unregisters(OwnerKey);
+        impl Drop for Unregisters {
+            fn drop(&mut self) {
+                let _ = remove_timer(self.0, u32::MAX);
+            }
+        }
+        let owner = Owner::new();
+        let key = owner.key();
+        let hour = Duration::from_secs(3600);
+        let holding = || -> OnTimer {
+            let held = Unregisters(key);
+            Rc::new(move |_| {
+                let _ = &held;
+            })
+        };
+        let timer = add_timer(key, hour, holding());
+        assert!(remove_timer(key, timer));
+        let _ = add_timer(key, hour, holding());
+        drop(owner);
     }
 
     #[test]

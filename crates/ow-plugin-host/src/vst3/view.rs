@@ -11,18 +11,26 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
+#[cfg(target_os = "linux")]
+use vst3::Steinberg::Linux::{
+    FileDescriptor, IEventHandler, IRunLoop, IRunLoopTrait, ITimerHandler, TimerInterval,
+};
 use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
 use vst3::{Class, ComPtr, ComWrapper};
 
+#[cfg(target_os = "linux")]
+use super::runloop::RunLoop;
 use crate::editor::{EditorWindow, WindowEvent};
 
 /// The platform's `IPlugView` type name.
 fn platform_type() -> FIDString {
     if cfg!(windows) {
         kPlatformTypeHWND
-    } else {
+    } else if cfg!(target_os = "macos") {
         kPlatformTypeNSView
+    } else {
+        kPlatformTypeX11EmbedWindowID
     }
 }
 
@@ -46,13 +54,48 @@ impl EditorState {
     }
 }
 
-/// The `IPlugFrame` the view reports its size changes to.
+/// The `IPlugFrame` the view reports its size changes to. On Linux it is also the view's
+/// `IRunLoop`.
 pub(super) struct PlugFrame {
     state: Weak<EditorState>,
+    #[cfg(target_os = "linux")]
+    run_loop: RunLoop,
 }
 
 impl Class for PlugFrame {
+    #[cfg(not(target_os = "linux"))]
     type Interfaces = (IPlugFrame,);
+    #[cfg(target_os = "linux")]
+    type Interfaces = (IPlugFrame, IRunLoop);
+}
+
+#[cfg(target_os = "linux")]
+impl IRunLoopTrait for PlugFrame {
+    unsafe fn registerEventHandler(
+        &self,
+        handler: *mut IEventHandler,
+        fd: FileDescriptor,
+    ) -> tresult {
+        // SAFETY: the plugin passes a live handler.
+        unsafe { self.run_loop.register_event_handler(handler, fd) }
+    }
+
+    unsafe fn unregisterEventHandler(&self, handler: *mut IEventHandler) -> tresult {
+        self.run_loop.unregister_event_handler(handler)
+    }
+
+    unsafe fn registerTimer(
+        &self,
+        handler: *mut ITimerHandler,
+        milliseconds: TimerInterval,
+    ) -> tresult {
+        // SAFETY: the plugin passes a live handler.
+        unsafe { self.run_loop.register_timer(handler, milliseconds) }
+    }
+
+    unsafe fn unregisterTimer(&self, handler: *mut ITimerHandler) -> tresult {
+        self.run_loop.unregister_timer(handler)
+    }
 }
 
 impl IPlugFrameTrait for PlugFrame {
@@ -161,6 +204,8 @@ pub(super) fn open(
 
     let frame = ComWrapper::new(PlugFrame {
         state: Rc::downgrade(state),
+        #[cfg(target_os = "linux")]
+        run_loop: RunLoop::new(),
     });
     let frame_ptr = frame
         .to_com_ptr::<IPlugFrame>()
@@ -200,6 +245,7 @@ pub(super) fn open(
     }
     if let Some(window) = state.window.borrow().as_ref() {
         window.show();
+        window.embed_children();
     }
     Ok(())
 }
@@ -214,7 +260,13 @@ pub(super) fn close(state: &EditorState) {
             view.setFrame(std::ptr::null_mut());
         }
     }
-    state.frame.borrow_mut().take();
+    let frame = state.frame.borrow_mut().take();
+    // A plugin may keep its reference to the frame: what it registered ends here.
+    #[cfg(target_os = "linux")]
+    if let Some(frame) = &frame {
+        frame.run_loop.close();
+    }
+    drop(frame);
     state.window.borrow_mut().take();
     state.pending.set(None);
 }
@@ -222,7 +274,11 @@ pub(super) fn close(state: &EditorState) {
 /// Handles what the user did to the window. Returns false once the editor has been closed.
 pub(super) fn poll(state: &EditorState) -> bool {
     let events = match state.window.borrow().as_ref() {
-        Some(window) => window.poll(),
+        Some(window) => {
+            // A view may make its child window some time after `attached`.
+            window.embed_children();
+            window.poll()
+        }
         None => return false,
     };
     for event in events {

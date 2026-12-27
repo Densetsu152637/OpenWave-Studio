@@ -17,6 +17,8 @@ crash = []
 # Linux only: the editor that registers a timer and a descriptor with the host's run loop.
 runloop = []
 vst3 = ["dep:vst3"]
+# Linux only: a VST3 editor that registers a timer and a descriptor with the host's `IRunLoop`.
+runloop_vst3 = ["dep:vst3"]
 
 [dependencies]
 clack-plugin = "=0.2.0"

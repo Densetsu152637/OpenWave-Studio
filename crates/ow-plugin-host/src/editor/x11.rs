@@ -12,8 +12,8 @@ use x11rb::connection::Connection as _;
 use x11rb::properties::WmSizeHints;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
-    AtomEnum, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, PropMode,
-    StackMode, Window as XWindow, WindowClass,
+    AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux,
+    EventMask, PropMode, StackMode, Window as XWindow, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -31,6 +31,10 @@ pub(super) struct Window {
     size: Cell<(u32, u32)>,
     /// What `poll` still has to hand out.
     pending: RefCell<Vec<WindowEvent>>,
+    /// The XEmbed atoms and the children already embedded.
+    xembed: u32,
+    xembed_info: u32,
+    embedded: RefCell<Vec<XWindow>>,
 }
 
 /// The text of an X error, with what was being done.
@@ -65,6 +69,8 @@ impl Window {
         let delete_window = atom(&connection, "WM_DELETE_WINDOW")?;
         let net_wm_name = atom(&connection, "_NET_WM_NAME")?;
         let utf8_string = atom(&connection, "UTF8_STRING")?;
+        let xembed = atom(&connection, "_XEMBED")?;
+        let xembed_info = atom(&connection, "_XEMBED_INFO")?;
         let root = &connection.setup().roots[screen];
         let (parent, visual, black) = (root.root, root.root_visual, root.black_pixel);
         let what = "create the editor window";
@@ -108,6 +114,9 @@ impl Window {
             resizable: Cell::new(resizable),
             size: Cell::new((width, height)),
             pending: RefCell::new(Vec::new()),
+            xembed,
+            xembed_info,
+            embedded: RefCell::new(Vec::new()),
         };
         this.set_title(title);
         this.apply_hints();
@@ -194,6 +203,56 @@ impl Window {
             &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
         );
         self.sync();
+    }
+
+    /// The flags of `window`'s `_XEMBED_INFO`, when it has one.
+    fn xembed_flags(&self, window: XWindow) -> Option<u32> {
+        let reply = self
+            .connection
+            .get_property(false, window, self.xembed_info, AtomEnum::ANY, 0, 2)
+            .ok()?
+            .reply()
+            .ok()?;
+        reply.value32()?.nth(1)
+    }
+
+    /// Tells every child that asks for XEmbed that it is embedded, and maps the ones that ask to
+    /// be shown.
+    pub(super) fn embed_children(&self) {
+        const EMBEDDED_NOTIFY: u32 = 0;
+        const MAPPED: u32 = 1;
+        let Some(tree) = self
+            .connection
+            .query_tree(self.window)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+        else {
+            return;
+        };
+        let mut embedded = self.embedded.borrow_mut();
+        embedded.retain(|child| tree.children.contains(child));
+        for child in tree.children {
+            if embedded.contains(&child) {
+                continue;
+            }
+            let Some(flags) = self.xembed_flags(child) else {
+                continue;
+            };
+            let message = ClientMessageEvent::new(
+                32,
+                child,
+                self.xembed,
+                [0, EMBEDDED_NOTIFY, 0, self.window, 0],
+            );
+            let _ = self
+                .connection
+                .send_event(false, child, EventMask::NO_EVENT, message);
+            if flags & MAPPED != 0 {
+                let _ = self.connection.map_window(child);
+            }
+            embedded.push(child);
+            self.sync();
+        }
     }
 
     fn read_events(&self, into: &mut Vec<WindowEvent>) {

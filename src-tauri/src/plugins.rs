@@ -18,7 +18,7 @@
 //! `plugin_editor` tool, which calls the same [`Plugins`] methods) show and hide a hosted
 //! plugin's own editor. A parameter changed in an editor reaches the project as
 //! `SetDeviceParam` edits, one undo step per gesture ([`start_background`] starts the thread
-//! that applies them). Linux shows CLAP editors only. The plugin reports on the plugin main thread, which must not wait for
+//! that applies them). The plugin reports on the plugin main thread, which must not wait for
 //! the control lock, so the reports are handed to that thread through a channel.
 
 use std::collections::HashSet;
@@ -214,7 +214,7 @@ impl Plugins {
     }
 
     /// False when this platform shows no editor for the plugin on `device`: none at all, or not
-    /// for its format (VST3 on Linux). A device that is not a loaded plugin is left to
+    /// for its format. A device that is not a loaded plugin is left to
     /// [`open_editor`](Self::open_editor) to refuse.
     pub fn editor_available(&self, device: u64) -> bool {
         editor::AVAILABLE
@@ -563,8 +563,10 @@ mod tests {
             editor::AVAILABLE.then_some(true)
         );
         info.format = ow_plugin_host::Format::Vst3;
-        let vst3 = editor::AVAILABLE && !cfg!(target_os = "linux");
-        assert_eq!(descriptor_of(&info).editor, vst3.then_some(true));
+        assert_eq!(
+            descriptor_of(&info).editor,
+            editor::AVAILABLE.then_some(true)
+        );
     }
 
     #[test]

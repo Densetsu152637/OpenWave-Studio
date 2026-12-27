@@ -691,7 +691,7 @@ impl EditorView {
         } else if cfg!(target_os = "macos") {
             c"NSView"
         } else {
-            c"unsupported"
+            c"X11EmbedWindowID"
         }
     }
 }
@@ -699,7 +699,7 @@ impl EditorView {
 impl IPlugViewTrait for EditorView {
     unsafe fn isPlatformTypeSupported(&self, r#type: FIDString) -> tresult {
         // SAFETY: a NUL-terminated platform name.
-        if cfg!(any(windows, target_os = "macos"))
+        if cfg!(any(windows, target_os = "macos", target_os = "linux"))
             && !r#type.is_null()
             && unsafe { CStr::from_ptr(r#type) } == Self::platform_type()
         {
@@ -715,7 +715,12 @@ impl IPlugViewTrait for EditorView {
             return kResultFalse;
         }
         let (width, height) = self.size.get();
-        let Some(child) = ChildView::create(parent, width, height) else {
+        // On Linux the view waits for the host to embed it.
+        #[cfg(target_os = "linux")]
+        let child = ChildView::create_embedded(parent, width, height);
+        #[cfg(not(target_os = "linux"))]
+        let child = ChildView::create(parent, width, height);
+        let Some(child) = child else {
             return kResultFalse;
         };
         *self.child.borrow_mut() = Some(child);
@@ -1364,8 +1369,12 @@ pub unsafe extern "C" fn ow_fixture_editor_state(out: *mut EditorState) {
         Some(view) => match unsafe { &*view }.child.borrow().as_ref() {
             Some(child) => {
                 let (width, height) = child.size();
+                #[cfg(target_os = "linux")]
+                let attached = u32::from(child.shown());
+                #[cfg(not(target_os = "linux"))]
+                let attached = 1;
                 EditorState {
-                    attached: 1,
+                    attached,
                     width,
                     height,
                 }

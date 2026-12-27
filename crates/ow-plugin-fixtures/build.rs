@@ -20,6 +20,9 @@ use std::process::Command;
 /// folder the other fixtures are scanned from holds the same files on every platform.
 const RUNLOOP_FIXTURE: (&str, &str, &str) = ("runloop", "ow-fixture-runloop", "clap");
 
+/// The VST3 run-loop fixture (Linux only), next to the CLAP one.
+const RUNLOOP_VST3_FIXTURE: (&str, &str, &str) = ("runloop_vst3", "ow-fixture-runloop", "vst3");
+
 /// (Cargo feature, bundle name without the extension, extension) of every fixture library.
 const FIXTURES: &[(&str, &str, &str)] = &[
     ("gain", "ow-fixture-gain", "clap"),
@@ -53,11 +56,12 @@ fn main() {
         install(&library, &bundles, name, extension);
     }
     if cfg!(target_os = "linux") {
-        let (feature, name, extension) = RUNLOOP_FIXTURE;
         let folder = runloop_dir(&bundles);
         fs::create_dir_all(&folder).expect("create the run-loop fixture folder");
-        let library = build_cdylib(feature, release, &nested_target);
-        install(&library, &folder, name, extension);
+        for (feature, name, extension) in [RUNLOOP_FIXTURE, RUNLOOP_VST3_FIXTURE] {
+            let library = build_cdylib(feature, release, &nested_target);
+            install(&library, &folder, name, extension);
+        }
     }
 }
 
