@@ -2215,9 +2215,8 @@ mod tests {
         assert_eq!(live.expect("plugins are hosted").len(), 1);
     }
 
-    /// Linux shows CLAP editors only.
-    #[cfg(target_os = "linux")]
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "only Linux has no VST3 editors")]
     fn mcp_plugin_editor_answers_unavailable_for_a_vst3_device_on_linux() {
         let fixture = Fixture::start_with(ow_plugin_host::ScanCommand::new(
             crate::plugins::testing::ow_scan(),
