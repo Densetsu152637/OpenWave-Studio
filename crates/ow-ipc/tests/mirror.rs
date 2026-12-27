@@ -265,6 +265,17 @@ fn mirror_random_sequences_really_change_things() {
     assert_same(&session, &mirror);
 }
 
+/// `run` adds a session patch for some reserved ids (see `common::run`); it is not the action's.
+/// Six ids per run walk through every remainder of 7 in seven runs.
+#[test]
+fn mirror_a_refused_action_counts_no_patch_whatever_ids_are_reserved() {
+    let (mut session, _) = fresh();
+    for round in 0..7 {
+        let produced = run(&mut session, &Action::FailingBatch, |_, _| {});
+        assert_eq!(produced, 0, "round {round}");
+    }
+}
+
 /// Every command variant the random generator can produce is also driven directly: it must change
 /// the model (or be refused, for the one that must be), the mirror must equal the model after it,
 /// after undoing it and after redoing it.
@@ -356,9 +367,7 @@ fn mirror_every_command_variant_through_undo_and_redo() {
     ];
     let (mut session, mut mirror) = fresh();
     fn step(session: &mut Session, mirror: &mut Mirror, action: &Action) -> usize {
-        let mut produced = 0;
-        run(session, action, |_, patch| {
-            produced += 1;
+        let produced = run(session, action, |_, patch| {
             mirror.apply(&patch).unwrap();
         });
         assert_same(session, mirror);
@@ -366,9 +375,9 @@ fn mirror_every_command_variant_through_undo_and_redo() {
     }
     for (action, changes) in &script {
         let produced = step(&mut session, &mut mirror, action);
-        // One id reservation patch comes with every run; a real change adds at least one more.
+        // Only the action's own patches count: a real change has at least one.
         assert_eq!(
-            produced > 1,
+            produced > 0,
             *changes,
             "{action:?} produced {produced} patches"
         );

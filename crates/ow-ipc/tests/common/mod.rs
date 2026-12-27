@@ -807,15 +807,24 @@ fn media_of(id: u64, rate: u32) -> MediaItem {
 /// Runs `action` against `session`, handing every patch it produces (with the session as it is
 /// right after that patch) to `deliver` in order. Six fresh ids are reserved first, like the UI
 /// does (the reservation is a patch like any other).
-pub fn run(session: &mut Session, action: &Action, mut deliver: impl FnMut(&Session, ModelPatch)) {
+///
+/// Returns how many of those patches the action's own commands produced: neither the reservation
+/// nor the session patch added for some ids counts.
+pub fn run(
+    session: &mut Session,
+    action: &Action,
+    mut deliver: impl FnMut(&Session, ModelPatch),
+) -> usize {
     let reserve = session.handle(UiCommand::AllocIds { count: 6 });
     let mut ids = reserve.ids.clone().into_iter();
     if let Some(patch) = reserve.patch {
         deliver(session, patch);
     }
     let marker = ids.as_slice().first().copied();
+    let mut produced = 0;
     for command in build(session, action, &mut ids) {
         if let Some(patch) = session.handle(command).patch {
+            produced += 1;
             deliver(session, patch);
         }
     }
@@ -833,4 +842,5 @@ pub fn run(session: &mut Session, action: &Action, mut deliver: impl FnMut(&Sess
             deliver(session, patch);
         }
     }
+    produced
 }
