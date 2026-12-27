@@ -649,8 +649,14 @@ mod tests {
         );
         let summary = plugins.scan(&[dir.path().to_string_lossy().into_owned()], false);
         assert!(summary.plugins.is_empty());
-        assert_eq!(summary.failures.len(), 1);
-        assert_eq!(summary.failures[0].status, "failed");
+        // A scan also covers the system's plugin folders, so only this test's folder is counted.
+        let ours: Vec<_> = summary
+            .failures
+            .iter()
+            .filter(|failure| std::path::Path::new(&failure.path).starts_with(dir.path()))
+            .collect();
+        assert_eq!(ours.len(), 1, "{ours:#?}");
+        assert_eq!(ours[0].status, "failed");
         // A relative extra folder is ignored.
         let summary = plugins.scan(&["relative/dir".into()], false);
         assert!(!summary.folders.iter().any(|f| f.contains("relative")));
