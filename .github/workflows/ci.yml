@@ -246,6 +246,28 @@ jobs:
             exit 1
           fi
 
+  # The Audio Units, built and packaged by the scripts build.yml uses, then validated from the zip.
+  auval:
+    needs: detect
+    if: needs.detect.outputs.rust == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: auval
+      - name: Package plugins
+        run: bash scripts/ci/bundle-plugins.sh macos-universal 0.1.0
+      - name: Validate the Audio Units
+        run: bash plugins/au-wrapper/verify-zip.sh release-dist/OpenWave-Plugins-0.1.0-macos-universal.zip
+
   web:
     needs: detect
     if: needs.detect.outputs.web == 'true'
@@ -284,7 +306,7 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [detect, docs, workflows, rust, deny, plugins, web, source]
+    needs: [detect, docs, workflows, rust, deny, plugins, auval, web, source]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

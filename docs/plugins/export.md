@@ -1,9 +1,11 @@
-# OpenWave plugins (CLAP and VST3)
+# OpenWave plugins (CLAP, VST3 and Audio Unit)
 
-The built-in instruments and effects are also available as CLAP and VST3 plugins for other hosts.
+The built-in instruments and effects are also available as CLAP and VST3 plugins for other hosts,
+and on macOS as Audio Units (AUv2).
 Each release carries one `OpenWave-Plugins-<version>-<platform>.zip` per platform (linux-x64,
 linux-arm64, windows-x64, windows-arm64, macos-universal) with a `.clap` and a `.vst3` bundle of
-every plugin and the LICENSE. A plugin renders what the same device renders inside OpenWave Studio.
+every plugin and the LICENSE; the macOS zip also has a `.component` (AUv2) of every plugin. A plugin
+renders what the same device renders inside OpenWave Studio.
 
 ## Plugins
 
@@ -47,6 +49,45 @@ you remove the quarantine attribute that the download added:
 xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/OpenWave*.clap ~/Library/Audio/Plug-Ins/VST3/OpenWave*.vst3
 ```
 
+## Audio Units (macOS)
+
+Copy the `.component` bundles into `~/Library/Audio/Plug-Ins/Components` (or
+`/Library/Audio/Plug-Ins/Components` for every user). Each one carries its own copy of the plugin,
+so it works without the `.clap` being installed. They are signed ad hoc like the other bundles:
+
+```sh
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/OpenWave*.component
+```
+
+The components need macOS 10.15 or later. Hosts list them under the manufacturer "OpenWave Studio"
+(code `OpWv`); the instruments have type `aumu`, the effects `aufx`:
+
+| Component | Type and subtype |
+| --- | --- |
+| OpenWave Synth | `aumu synt` |
+| OpenWave FM Synth | `aumu fmsy` |
+| OpenWave Sampler | `aumu smpl` |
+| OpenWave Drum Machine | `aumu drum` |
+| OpenWave EQ | `aufx eqlz` |
+| OpenWave Compressor | `aufx comp` |
+| OpenWave Reverb | `aufx revb` |
+| OpenWave Limiter | `aufx limt` |
+| OpenWave Delay | `aufx dely` |
+| OpenWave Utility | `aufx util` |
+| OpenWave Gate | `aufx gate` |
+| OpenWave Chorus | `aufx chor` |
+| OpenWave Flanger | `aufx flng` |
+| OpenWave Phaser | `aufx phas` |
+| OpenWave Saturation | `aufx satr` |
+| OpenWave Filter | `aufx filt` |
+| OpenWave Bitcrusher | `aufx crsh` |
+
+The components are the CLAP plugins behind
+[clap-wrapper](https://github.com/free-audio/clap-wrapper) (MIT) and Apple's
+[AudioUnitSDK](https://github.com/apple/AudioUnitSDK) (Apache-2.0), built against the
+[CLAP SDK](https://github.com/free-audio/clap) (MIT). The license notices are in the zip's
+`licenses` folder.
+
 ## Editors
 
 Each editor has one control per parameter of the device. The text is drawn with a font of the
@@ -83,6 +124,10 @@ as it was.
 cargo xtask bundle-plugins                 # every plugin for this computer, in target/bundled/
 cargo xtask bundle-plugins --only synth    # one of them
 ```
+
+On a Mac with CMake, the zip that a release carries, Audio Units included, comes from
+`bash scripts/ci/bundle-plugins.sh macos-universal <version>`. CI builds it that way and validates
+every component out of it with `auval`.
 
 CI runs `clap-validator` and the VST3 SDK's `validator` on every bundle on Linux, Windows and macOS.
 

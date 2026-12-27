@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build the CLAP and VST3 bundles of every exported plugin and zip them with the LICENSE as
+# Build the CLAP and VST3 bundles of every exported plugin (on macOS also AUv2 components, with
+# bundle-au.sh) and zip them with the LICENSE as
 # release-dist/OpenWave-Plugins-<version>-<platform-id>.zip: bundle-plugins.sh <platform-id> <version>
 set -euo pipefail
 
@@ -33,6 +34,10 @@ for name in ${names[@]+"${names[@]}"}; do
   done
 done
 cp LICENSE "$stage/LICENSE"
+# macOS also gets an Audio Unit of every plugin, with the notices of what it is built with.
+if [ "$id" = macos-universal ]; then
+  bash scripts/ci/bundle-au.sh "$bundled" "$stage" "$version"
+fi
 
 mkdir -p release-dist
 zip="release-dist/OpenWave-Plugins-${version}-${id}.zip"
