@@ -18,7 +18,7 @@
 //! `plugin_editor` tool, which calls the same [`Plugins`] methods) show and hide a hosted
 //! plugin's own editor. A parameter changed in an editor reaches the project as
 //! `SetDeviceParam` edits, one undo step per gesture ([`start_background`] starts the thread
-//! that applies them): the plugin reports on the plugin main thread, which must not wait for
+//! that applies them). Linux shows CLAP editors only. The plugin reports on the plugin main thread, which must not wait for
 //! the control lock, so the reports are handed to that thread through a channel.
 
 use std::collections::HashSet;
@@ -39,6 +39,7 @@ use ow_ipc::{
     PluginScanSummary, UiCommand,
 };
 use ow_model::DeviceId;
+use ow_plugin_host::editor;
 use ow_plugin_host::scan::default_paths;
 use ow_plugin_host::{
     EditPhase, EditorEdit, FileRecord, MainThreadExecutor, PluginCache, PluginInfo, ScanCommand,
@@ -212,6 +213,17 @@ impl Plugins {
         Ok(plugin.editor_size().unwrap_or((0, 0)))
     }
 
+    /// False when this platform shows no editor for the plugin on `device`: none at all, or not
+    /// for its format (VST3 on Linux). A device that is not a loaded plugin is left to
+    /// [`open_editor`](Self::open_editor) to refuse.
+    pub fn editor_available(&self, device: u64) -> bool {
+        editor::AVAILABLE
+            && self
+                .cache
+                .get(device)
+                .is_none_or(|plugin| editor::available_for(plugin.info().format))
+    }
+
     /// Closes the editor window of the plugin on device `device`. Returns whether an editor was
     /// open. Fails when the device is not a loaded plugin.
     pub fn close_editor(&self, device: u64) -> Result<bool, String> {
@@ -289,7 +301,7 @@ pub fn descriptor_of(info: &PluginInfo) -> DeviceDescriptor {
             .collect(),
         format: Some(info.format.prefix().to_string()),
         vendor: Some(info.vendor.clone()),
-        editor: (info.editor && ow_plugin_host::editor::AVAILABLE).then_some(true),
+        editor: (info.editor && editor::available_for(info.format)).then_some(true),
         sidechain: None,
         readout: None,
     }
@@ -537,6 +549,22 @@ mod tests {
             .find(|p| p.id == ow_plugin_fixtures::PARAM_POLARITY)
             .unwrap();
         assert_eq!(polarity.choices, ["Normal", "Inverted"]);
+    }
+
+    #[test]
+    fn only_a_format_this_platform_can_show_gets_an_editor_button() {
+        let mut info = ow_plugin_host::scan::scan_in_process(&ow_plugin_fixtures::gain_path())
+            .expect("the gain fixture scans")
+            .remove(0);
+        info.editor = true;
+        info.format = ow_plugin_host::Format::Clap;
+        assert_eq!(
+            descriptor_of(&info).editor,
+            editor::AVAILABLE.then_some(true)
+        );
+        info.format = ow_plugin_host::Format::Vst3;
+        let vst3 = editor::AVAILABLE && !cfg!(target_os = "linux");
+        assert_eq!(descriptor_of(&info).editor, vst3.then_some(true));
     }
 
     #[test]

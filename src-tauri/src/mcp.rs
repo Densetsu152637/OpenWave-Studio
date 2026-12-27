@@ -20,8 +20,8 @@
 //! `scan_plugins` and `list_plugins` drive the plugin registry (`crate::plugins`);
 //! `get_device_types` lists the scanned plugins next to the built-in devices; a plugin's
 //! parameters are edited with the `edit` tool's `set_device_param` like any device's. The
-//! `plugin_editor` tool opens and closes a hosted plugin's own editor window (Windows and macOS;
-//! Linux answers "unavailable"); what the user does in that window reaches the project as
+//! `plugin_editor` tool opens and closes a hosted plugin's own editor window (on Linux CLAP
+//! editors only; a VST3 plugin answers "unavailable"); what the user does in that window reaches the project as
 //! `set_device_param` edits, so `undo`, `get_project` and this server see them.
 
 use std::path::Path;
@@ -166,11 +166,11 @@ impl ToolBackend for AppBackend {
     }
 }
 
-/// The answer of `plugin_editor` on a platform without editor windows.
+/// The answer of `plugin_editor` where the plugin's editor cannot be shown.
 fn plugin_editor_unavailable() -> ToolOutput {
     ToolOutput::new(
-        json!({"available": false, "tool": "plugin_editor", "reason": "plugin editor windows are not available on this platform (Linux); edit the plugin's parameters with the edit tool's set_device_param"}),
-        "plugin_editor is unavailable: plugin editor windows are not available on this platform. Set the plugin's parameters with the edit tool (set_device_param).",
+        json!({"available": false, "tool": "plugin_editor", "reason": "plugin editor windows are not available for this plugin on this platform (Linux shows CLAP editors only); edit the plugin's parameters with the edit tool's set_device_param"}),
+        "plugin_editor is unavailable: plugin editor windows are not available for this plugin on this platform. Set the plugin's parameters with the edit tool (set_device_param).",
     )
 }
 
@@ -340,10 +340,10 @@ impl AppBackend {
 
     /// Opens or closes the editor window of a hosted plugin.
     fn plugin_editor(&self, args: &PluginEditorArgs) -> Result<ToolOutput, String> {
-        if !ow_plugin_host::editor::AVAILABLE {
+        let device = args.device;
+        if !self.plugins().editor_available(device) {
             return Ok(plugin_editor_unavailable());
         }
-        let device = args.device;
         match args.action {
             EditorAction::Open => {
                 let (width, height) = self.plugins().open_editor(device)?;

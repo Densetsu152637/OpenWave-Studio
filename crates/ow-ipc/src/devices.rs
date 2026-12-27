@@ -112,8 +112,8 @@ pub struct DeviceDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub vendor: Option<String>,
-    /// True when the plugin has an editor window that this platform can show (Windows and
-    /// macOS); absent otherwise, and for every built-in device.
+    /// True when the plugin has an editor window that this platform can show (every format on
+    /// Windows and macOS, CLAP on Linux); absent otherwise, and for every built-in device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub editor: Option<bool>,
