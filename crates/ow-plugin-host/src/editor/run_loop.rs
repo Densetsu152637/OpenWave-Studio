@@ -10,6 +10,9 @@
 //! that thread only. On Linux the [`ThreadExecutor`](crate::executor::ThreadExecutor) runs it
 //! between its jobs ([`run_once`]); callbacks therefore run on the plugin main thread.
 
+// Only Linux turns the loop; elsewhere the registry is compiled for its tests.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
