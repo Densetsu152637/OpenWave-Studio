@@ -9,12 +9,6 @@
       "title": "Step sequencer, drum machine and patterns (stage 18)"
     },
     {
-      "id": "F-S22c",
-      "pinned": false,
-      "repo": "Densetsu152637/OpenWave-Studio",
-      "title": "Content packs (rest of stage 22)"
-    },
-    {
       "id": "F-S23",
       "pinned": false,
       "repo": "Densetsu152637/OpenWave-Studio",
@@ -257,6 +251,12 @@
       "note": "set branch of forest F-S18",
       "op": "forest-set",
       "rev": 27
+    },
+    {
+      "date": "2026-12-27",
+      "note": "removed forest F-S22c",
+      "op": "forest-rm",
+      "rev": 28
     }
   ],
   "schema": 3,

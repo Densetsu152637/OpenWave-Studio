@@ -11,7 +11,7 @@ digraph plan {
   "M8" [label="M8\ndone"];
   "M9" [label="M9\ndone"];
   "M10" [label="M10\ndone"];
-  "Q1" [label="Q1\npending"];
+  "Q1" [label="Q1\ndone"];
   "S1" [label="S1\ndone"];
   "S2" [label="S2\ndone"];
   "S3" [label="S3\ndone"];
@@ -34,7 +34,7 @@ digraph plan {
   "S20" [label="S20\ndone"];
   "S21" [label="S21\ndone"];
   "S22" [label="S22\ndone"];
-  "S22c" [label="S22c\npending"];
+  "S22c" [label="S22c\nowner-deferred"];
   "S23" [label="S23\npending"];
   "S24" [label="S24\npending"];
   "S25" [label="S25\npending"];

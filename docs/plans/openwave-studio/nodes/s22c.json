@@ -14,12 +14,11 @@
     "Q1",
     "S22"
   ],
-  "forest": "F-S22c",
   "group": "full-editor",
   "id": "S22c",
   "issues": [],
   "kind": "pr",
-  "notes": "- Objective (from stage 22): content-pack download and install. Stage 22 status in plan revision 6: \"done for the minimum accepted slice (stretch, tempo/key detection, local-folder browser); content-pack download waits for open question 1\". Stage 22 handoff notes: \"content-pack download may follow in a second session. Content source is open question 3.\" (the plan lists only one open question; it is open question 1).\n- Owned paths: as stage 22 (`crates/ow-media/src/library/`, `src/lib/browser/`).",
+  "notes": "- Objective (from stage 22): content-pack download and install. Stage 22 status in plan revision 6: \"done for the minimum accepted slice (stretch, tempo/key detection, local-folder browser); content-pack download waits for open question 1\". Stage 22 handoff notes: \"content-pack download may follow in a second session. Content source is open question 3.\" (the plan lists only one open question; it is open question 1).\n- Owned paths: as stage 22 (`crates/ow-media/src/library/`, `src/lib/browser/`).\nOwner decision 2026-12-27 (Q1): content packs are deferred past 1.0.",
   "paths": [
     "crates/ow-media/src/library/",
     "src/lib/browser/"
@@ -31,7 +30,6 @@
   "security": false,
   "securityReason": "",
   "size": "minor-set",
-  "status": "pending",
-  "title": "Content-pack download and install (rest of stage 22)",
-  "tree": "S22c"
+  "status": "owner-deferred",
+  "title": "Content-pack download and install (rest of stage 22)"
 }

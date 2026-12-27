@@ -5,16 +5,16 @@
 
 ## Overview
 
-Nodes: 42. Revision: 27.
+Nodes: 42. Revision: 28.
 
 | Status | Nodes |
 | ------ | ----- |
-| pending | 10 |
+| pending | 8 |
 | in progress | 1 |
 | in review | 0 |
 | blocked | 0 |
-| done | 31 |
-| owner-deferred | 0 |
+| done | 32 |
+| owner-deferred | 1 |
 
 Open gates: none.
 
@@ -66,7 +66,7 @@ Stages 12-23: the full editor; done when G4 holds (a song recorded, arranged, mi
 
 | ID | Title | Kind | Size | Status | Depends on | Security | PRs |
 | -- | ----- | ---- | ---- | ------ | ---------- | -------- | --- |
-| Q1 | Owner decision: source of loop and instrument content, and whether content packs are in scope for 1.0 | decision |  | pending | none |  |  |
+| Q1 | Owner decision: source of loop and instrument content, and whether content packs are in scope for 1.0 | decision |  | done | none |  |  |
 | S12 | Arrangement view and navigation | pr | few-medium | done | S9, S10 |  |  |
 | S13 | Audio clip editing and arrangement playback | pr | few-medium | done | S11, S12 |  |  |
 | S14 | Audio recording | pr | large | done | S13 |  |  |
@@ -78,7 +78,7 @@ Stages 12-23: the full editor; done when G4 holds (a song recorded, arranged, mi
 | S20 | Built-in effects suite | pr | few-medium | done | S19 |  |  |
 | S21 | Automation | pr | large | done | S19, S20 |  |  |
 | S22 | Smart tempo, time-stretch, loop browser and content packs | pr | few-medium | done | S11, S13 |  |  |
-| S22c | Content-pack download and install (rest of stage 22) | pr | minor-set | pending | Q1, S22 |  |  |
+| S22c | Content-pack download and install (rest of stage 22) | pr | minor-set | owner-deferred | Q1, S22 |  |  |
 | S23 | Templates, export, project management and demo song (G4) | pr | few-medium | pending | S14, S18, S21 |  |  |
 
 ## plugins
@@ -194,7 +194,7 @@ graph TD
   n36 --> n40
   n36 --> n41
   classDef done fill:#d4f4d4
-  class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n11,n12,n13,n14,n15,n16,n17,n18,n19,n20,n21,n22,n23,n24,n25,n26,n27,n29,n30,n31,n32 done
+  class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11,n12,n13,n14,n15,n16,n17,n18,n19,n20,n21,n22,n23,n24,n25,n26,n27,n29,n30,n31,n32 done
 ```
 
 ## Nodes
@@ -494,7 +494,7 @@ Acceptance:
 - Group: full-editor
 - Kind: decision
 - Size: unset
-- Status: pending
+- Status: done
 - Security: no
 - Depends on: none
 - Aliases: `Open-question-1`
@@ -505,6 +505,7 @@ Acceptance:
 
 > - Open question for the owner (plan revision 6): 1. Source of loop and instrument content, and whether content packs are in scope for 1.0 (affects stage 22; does not block it).
 > - Only the content-pack part of stage 22 (S22c) waits for it.
+> Owner decision 2026-12-27: content packs are out of scope for 1.0; S22c is owner-deferred.
 
 Acceptance:
 - [ ] The owner answers open question 1 (content source; content packs in or out of scope for 1.0), recorded in this node's notes with its date.
@@ -1112,7 +1113,7 @@ Acceptance:
 - Group: full-editor
 - Kind: pr
 - Size: minor-set
-- Status: pending
+- Status: owner-deferred
 - Security: no
 - Depends on: `Q1`, `S22`
 - Aliases: `Stage-22c`
@@ -1123,6 +1124,7 @@ Acceptance:
 
 > - Objective (from stage 22): content-pack download and install. Stage 22 status in plan revision 6: "done for the minimum accepted slice (stretch, tempo/key detection, local-folder browser); content-pack download waits for open question 1". Stage 22 handoff notes: "content-pack download may follow in a second session. Content source is open question 3." (the plan lists only one open question; it is open question 1).
 > - Owned paths: as stage 22 (`crates/ow-media/src/library/`, `src/lib/browser/`).
+> Owner decision 2026-12-27 (Q1): content packs are deferred past 1.0.
 
 Acceptance:
 - [ ] Content-pack download and install works for the content source the owner chooses in open question 1 (taken from the stage 22 objective; the source plan gives this part no separate check, so refine this item when open question 1 is answered).

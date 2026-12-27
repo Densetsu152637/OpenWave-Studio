@@ -15,7 +15,7 @@
   "id": "Q1",
   "issues": [],
   "kind": "decision",
-  "notes": "- Open question for the owner (plan revision 6): 1. Source of loop and instrument content, and whether content packs are in scope for 1.0 (affects stage 22; does not block it).\n- Only the content-pack part of stage 22 (S22c) waits for it.",
+  "notes": "- Open question for the owner (plan revision 6): 1. Source of loop and instrument content, and whether content packs are in scope for 1.0 (affects stage 22; does not block it).\n- Only the content-pack part of stage 22 (S22c) waits for it.\nOwner decision 2026-12-27: content packs are out of scope for 1.0; S22c is owner-deferred.",
   "paths": [],
   "prs": [],
   "repos": [
@@ -24,6 +24,6 @@
   "security": false,
   "securityReason": "",
   "size": null,
-  "status": "pending",
+  "status": "done",
   "title": "Owner decision: source of loop and instrument content, and whether content packs are in scope for 1.0"
 }

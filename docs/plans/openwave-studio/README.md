@@ -66,7 +66,7 @@ Related docs: [docs/architecture.md](../../architecture.md) wins on design decis
 
 Open questions for the owner:
 
-1. Source of loop and instrument content, and whether content packs are in scope for 1.0 (affects stage 22; does not block it).
+1. Resolved 2026-12-27: content packs are deferred past 1.0 (S22c owner-deferred); the source of loop and instrument content is decided when packs return to scope.
 
 Owner actions: generate the updater key pair and add both secrets (blocks stage 3).
 
