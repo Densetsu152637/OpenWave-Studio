@@ -31,10 +31,10 @@ pub(super) struct Window {
     size: Cell<(u32, u32)>,
     /// What `poll` still has to hand out.
     pending: RefCell<Vec<WindowEvent>>,
-    /// The XEmbed atoms and the children already embedded.
+    /// The XEmbed atoms and the children already embedded, each with whether it has been mapped.
     xembed: u32,
     xembed_info: u32,
-    embedded: RefCell<Vec<XWindow>>,
+    embedded: RefCell<Vec<(XWindow, bool)>>,
 }
 
 /// The text of an X error, with what was being done.
@@ -217,7 +217,7 @@ impl Window {
     }
 
     /// Tells every child that asks for XEmbed that it is embedded, and maps the ones that ask to
-    /// be shown.
+    /// be shown, also when they ask only on a later call.
     pub(super) fn embed_children(&self) {
         const EMBEDDED_NOTIFY: u32 = 0;
         const MAPPED: u32 = 1;
@@ -230,27 +230,34 @@ impl Window {
             return;
         };
         let mut embedded = self.embedded.borrow_mut();
-        embedded.retain(|child| tree.children.contains(child));
+        embedded.retain(|(child, _)| tree.children.contains(child));
         for child in tree.children {
-            if embedded.contains(&child) {
+            let known = embedded.iter().position(|(other, _)| *other == child);
+            if known.is_some_and(|index| embedded[index].1) {
                 continue;
             }
             let Some(flags) = self.xembed_flags(child) else {
                 continue;
             };
-            let message = ClientMessageEvent::new(
-                32,
-                child,
-                self.xembed,
-                [0, EMBEDDED_NOTIFY, 0, self.window, 0],
-            );
-            let _ = self
-                .connection
-                .send_event(false, child, EventMask::NO_EVENT, message);
-            if flags & MAPPED != 0 {
+            let map = flags & MAPPED != 0;
+            if known.is_none() {
+                let message = ClientMessageEvent::new(
+                    32,
+                    child,
+                    self.xembed,
+                    [0, EMBEDDED_NOTIFY, 0, self.window, 0],
+                );
+                let _ = self
+                    .connection
+                    .send_event(false, child, EventMask::NO_EVENT, message);
+            }
+            if map {
                 let _ = self.connection.map_window(child);
             }
-            embedded.push(child);
+            match known {
+                Some(index) => embedded[index].1 = map,
+                None => embedded.push((child, map)),
+            }
             self.sync();
         }
     }
