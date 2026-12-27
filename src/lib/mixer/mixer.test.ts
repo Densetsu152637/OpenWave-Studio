@@ -54,6 +54,7 @@ const strip = (change: Partial<StripSettings> = {}, sends: Strip["sends"] = [], 
   settings: settings(change),
   sends,
   inserts,
+  automation: "read",
 });
 
 const track = (id: number, s: Strip = strip()): Track => ({

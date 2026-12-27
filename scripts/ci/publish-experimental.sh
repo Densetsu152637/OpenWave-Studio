@@ -12,6 +12,14 @@ tag="v$version"
 . "$(dirname "$0")/release-lib.sh"
 skip_if_superseded experimental "$tag"
 
+# The plugin zips (scripts/ci/bundle-plugins.sh) are release assets like the rest.
+for id in linux-x64 linux-arm64 windows-x64 windows-arm64 macos-universal; do
+  if ! compgen -G "release-dist/OpenWave-Plugins-*-$id.zip" > /dev/null; then
+    echo "::error::release-dist/ has no plugin zip for $id."
+    exit 1
+  fi
+done
+
 # SHA256SUMS covers the files published with the release; the update feed (latest.json) lives
 # in the updater-<channel> release and is not part of it.
 (cd release-dist && sha256sum -- * > SHA256SUMS)

@@ -65,6 +65,26 @@ export async function loadSample(
   return path === null ? null : load(device, { kind: "sample", path, root_key: rootKey, one_shot: oneShot });
 }
 
+/** Asks for an audio file and loads it onto drum `pad` (0 to 15); `null` when cancelled. */
+export async function loadPad(
+  device: number,
+  pad: number,
+  dialogs: SamplerDialogs = nativeSamplerDialogs,
+  load: SamplerLoader = backend,
+): Promise<SamplerLoadReply | null> {
+  const path = await dialogs.pickSample();
+  return path === null ? null : load(device, { kind: "pad", pad, path, one_shot: true });
+}
+
+/** Empties drum `pad`; the other pads keep their samples. */
+export function clearPad(
+  device: number,
+  pad: number,
+  load: SamplerLoader = backend,
+): Promise<SamplerLoadReply> {
+  return load(device, { kind: "clear_pad", pad });
+}
+
 /** Removes the program of `device`. */
 export function clearProgram(device: number, load: SamplerLoader = backend): Promise<SamplerLoadReply> {
   return load(device, { kind: "clear" });

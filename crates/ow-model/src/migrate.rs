@@ -19,7 +19,7 @@ pub const FIRST_VERSION: u32 = 1;
 
 /// The steps from [`FIRST_VERSION`] up to [`FORMAT_VERSION`]: entry `i` migrates version
 /// `FIRST_VERSION + i`.
-pub const CHAIN: &[Migration] = &[v1_to_v2, v2_to_v3, v3_to_v4, v4_to_v5];
+pub const CHAIN: &[Migration] = &[v1_to_v2, v2_to_v3, v3_to_v4, v4_to_v5, v5_to_v6];
 
 /// Version 2 adds the recording fields: a track's `input` and `monitor`, a clip's `take` and
 /// the settings' `punch_range` and `punch_enabled`. All have serde defaults that mean what a
@@ -116,6 +116,32 @@ fn v4_to_v5(doc: &mut Value) -> Result<(), String> {
     object
         .entry("midi_mappings")
         .or_insert_with(|| Value::Array(Vec::new()));
+    Ok(())
+}
+
+/// Version 6 adds the step sequencer (stage 18): a pattern's step grid (`steps`,
+/// `step_length`, `swing`, `seed` and `channels`).
+///
+/// Up to version 5 a pattern held notes only, so the step writes what that meant: an empty
+/// grid (no channels, so nothing more plays) of 16 sixteenth-note steps, straight, seed 0. The
+/// serde defaults agree; writing the values keeps the step correct should a default change.
+/// Like the other steps it works on the JSON tree alone; a pattern that is not an object is
+/// left for deserialization to reject.
+fn v5_to_v6(doc: &mut Value) -> Result<(), String> {
+    let object = doc.as_object_mut().ok_or("not an object")?;
+    if let Some(patterns) = object.get_mut("patterns").and_then(Value::as_array_mut) {
+        for pattern in patterns.iter_mut().filter_map(Value::as_object_mut) {
+            pattern.entry("steps").or_insert_with(|| Value::from(16));
+            pattern
+                .entry("step_length")
+                .or_insert_with(|| Value::from(0.25));
+            pattern.entry("swing").or_insert_with(|| Value::from(0.0));
+            pattern.entry("seed").or_insert_with(|| Value::from(0));
+            pattern
+                .entry("channels")
+                .or_insert_with(|| Value::Array(Vec::new()));
+        }
+    }
     Ok(())
 }
 

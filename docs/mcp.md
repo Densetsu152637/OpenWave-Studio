@@ -45,7 +45,7 @@ Every tool returns structured content (JSON) and a short text summary. Argument 
 | `alloc_ids` | Reserves entity ids. New tracks, buses, clips, devices and markers need ids that no other entity has; reserve them first. |
 | `undo`, `redo` | Step through history. |
 | `transport` | `play`, `stop`, `locate` (to a beat), `status` (audio state, position in frames and beats, `moving`, true while playing or counting in; `counting_in` and `recording` tell them apart). |
-| `project` | `new`, `open`, `save`, `save_as` (a `.owave` bundle directory). |
+| `project` | `new`, `open`, `save`, `save_as` (a `.owave` bundle directory); `start_info` (recent projects and templates), `new_from_template` (`template`: an id), `save_as_template` (`template`: a new name, never replacing one) and `save_copy` (a self-contained copy at the new bundle `path`). |
 | `import_audio` | Decodes an audio file into the media pool and answers the media id, plus the `tempo` and `key` detected in it (nothing for a file without a clear beat or over ten minutes); a clip that references it is added with `edit`. |
 | `library_scan` | Scans the loop and sample library (the folders in the preferences, `audio_settings` `set` with `{"paths": {"libraryDirs": ["/absolute/folder"]}}`) for tempo, key and length. It starts the scan and answers at once (`scanning: true`); `action: "status"` reports progress and the end, `"cancel"` stops it, and `force: true` analyses unchanged files again. |
 | `library_search` | Searches the scanned library by words, tags, tempo range (`bpm_min`, `bpm_max`, `include_half_double`) and `key` (such as `Am`); answers path, tempo, key, length and tags. |
@@ -56,7 +56,7 @@ Every tool returns structured content (JSON) and a short text summary. Argument 
 | `import_midi` | Reads a `.mid` file (format 0 or 1) into MIDI clips, on new MIDI tracks with a synth or on one existing MIDI track. |
 | `export_midi` | Writes MIDI clips, the clips of tracks or every MIDI track to a `.mid` file. |
 | `analyze` | Renders the project (the master, or one strip after its fader; whole project or a beat range) and measures integrated, short-term and momentary loudness, true peak, sample peak, RMS, crest factor, stereo correlation and eight band energies. |
-| `export_wav` | Renders to a 32-bit float WAV, optionally normalised to a target integrated loudness with a true-peak ceiling. |
+| `export_wav` | Renders to a WAV (`format` `wav16`, `wav24` or `wav32f`, the default) or FLAC (`flac16`, `flac24`) file; the path's extension must match. `scope` is `mix` (default, with a one-second tail), `stems` (one file per track and bus feeding the master, without master processing; existing stem files are never replaced), `selection` (`start_beat` to `end_beat`) or `loop`; the last two have no tail. Optionally normalised to a target integrated loudness with a true-peak ceiling. |
 | `audio_settings` | List audio devices and MIDI inputs, get and set preferences, retry a failed device, toggle the test tone. |
 | `scan_plugins` | Scans for CLAP and VST3 plugins: the standard folders of the OS, `CLAP_PATH`, `VST3_PATH` and the extra folders in the preferences (`audio_settings` `set` with `{"paths": {"pluginDirs": ["/absolute/folder"]}}`). Each file is loaded in a child process, so a plugin that crashes or hangs is skipped and reported. `force: true` scans unchanged files again. |
 | `list_plugins` | The plugins the last scan found and the files it skipped, without scanning again. |
@@ -109,6 +109,12 @@ Adding a loop: `library_search`, then `import_audio` with the path, then an `edi
 `builtin.sampler` is a MIDI track's instrument like the synths (`insert_track` with a device of that kind, or `insert_device` into the track's instrument slot). It is silent until it has a program: `sampler` with `action: "load_sfz"` and the `.sfz` file's absolute `path`, or `action: "load_sample"` with an audio file, `root_key` (the key at which it plays at its recorded pitch; default the root key stored in a WAV file, else 60) and `one_shot` (play to the end, ignoring note-offs). The samples are imported into the project's media pool as `import_audio` does, so the project stays portable; relative sample paths (after `default_path`) are resolved from the folder the `.sfz` file is in, and backslashes work. A sample that is not found there, or cannot be decoded, is listed in `missing`, its zones are silent and are not counted in `zones`. While a program uses a media item, `remove_media` on it is refused. `clear` removes the program. Each call is one undo step.
 
 The SFZ subset (zones by key and velocity, `pitch_keycenter`, `tune`, `transpose`, `volume`, `pan`, loops, `seq_length`/`seq_position` round robin, `ampeg_*` envelopes, `group`/`off_by` choke groups, `<control>`/`<global>`/`<master>`/`<group>` inheritance, `default_path`, `#define`) is documented with the `ow_dsp::instruments::sampler::sfz` module; anything else is reported in `warnings`. An SFZ program carries its own envelopes, so the device's Attack, Decay, Sustain and Release parameters (`set_device_param`) shape single samples only; Tune, Fine and Gain apply to both. When a program's sample files go missing later, they are listed in `get_project`'s `missing_media`, and the rest of the program still plays.
+
+#### Drum machine and patterns
+
+A drum machine (`builtin.drum`) has 16 pads on keys 36 to 51. `sampler` with `load_pad` puts one audio file on a pad and `clear_pad` empties one; the other pads keep their samples. A pad's level, pan, tune and choke group are device parameters `100 + 4 * pad + 0..3`.
+
+Patterns are `edit` commands: `add_pattern`, `replace_pattern` (every instance follows), `make_unique` and `add_clip` with content `{"type": "pattern", "pattern": id}`. A pattern holds `steps` (1 to 64), `step_length` in beats, `swing` (0 to 1), `seed` (of the probability decisions) and `channels`, each with a `key`, `gate`, `muted` and one step per grid position (`on`, `velocity` 1 to 127, `probability` 0 to 1, `pitch` -48 to 48 semitones). On a drum machine track a channel's key is a pad and `pitch` is ignored; tune the pad instead.
 
 ### Third-party plugins
 

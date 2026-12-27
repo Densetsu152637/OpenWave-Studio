@@ -1071,16 +1071,18 @@ fn add_instrument(
     auto: &ProjectAutomation<'_>,
 ) -> Option<NodeId> {
     let device = project.devices.get(&instrument).filter(|d| d.enabled)?;
+    // Pattern instances play as the MIDI clips they expand to.
+    let clips = crate::clips::pattern::playable(project, track.id);
     let events = || {
         schedule(
-            project.clips.values().filter(|c| c.track == track.id),
+            clips.iter().map(|c| c.as_ref()),
             env.timeline,
             env.sample_rate,
         )
     };
     let controllers = || {
         schedule_controllers(
-            project.clips.values().filter(|c| c.track == track.id),
+            clips.iter().map(|c| c.as_ref()),
             env.timeline,
             env.sample_rate,
         )

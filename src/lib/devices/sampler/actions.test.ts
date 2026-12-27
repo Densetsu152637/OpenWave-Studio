@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clearProgram, loadSample, loadSfz } from "./actions";
+import { clearPad, clearProgram, loadPad, loadSample, loadSfz } from "./actions";
 import type { SamplerDialogs, SamplerLoader } from "./actions";
 import type { SamplerLoad, SamplerLoadReply } from "../../ipc/types";
 
@@ -41,6 +41,16 @@ describe("sampler actions", () => {
     await expect(loadSample(5, 128, false, f.dialogs, f.load)).rejects.toThrow("0 to 127");
     await expect(loadSample(5, 1.5, false, f.dialogs, f.load)).rejects.toThrow("0 to 127");
     expect(f.sent).toEqual([]);
+  });
+
+  it("loads and clears one drum pad", async () => {
+    const f = fakes("/kits/snare.wav");
+    await loadPad(5, 1, f.dialogs, f.load);
+    await clearPad(5, 15, f.load);
+    expect(f.sent).toEqual([
+      [5, { kind: "pad", pad: 1, path: "/kits/snare.wav", one_shot: true }],
+      [5, { kind: "clear_pad", pad: 15 }],
+    ]);
   });
 
   it("clears the program", async () => {

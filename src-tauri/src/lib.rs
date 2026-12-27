@@ -43,6 +43,10 @@ pub const COMMANDS: &[&str] = &[
     "project_new",
     "project_open",
     "project_save",
+    "project_consolidate",
+    "start_info",
+    "template_new",
+    "template_save",
     "media_import",
     "library_scan",
     "library_scan_status",
@@ -114,7 +118,9 @@ pub fn run() {
             let cache = ow_plugin_host::PluginCache::new(plugins::app_executor(app.handle()));
             let registry = plugins::Plugins::for_app(cache.clone(), &paths.plugin_cache_dir);
             registry.load_cached();
-            app.manage(ipc::IpcState::with_plugins(cache));
+            let state = ipc::IpcState::with_plugins(cache);
+            state.set_places(&paths.config_dir, &paths.data_dir);
+            app.manage(state);
             app.manage(registry);
             app.manage(paths);
             plugins::start_background(app.handle());
@@ -147,6 +153,10 @@ pub fn run() {
             ipc::project_new,
             ipc::project_open,
             ipc::project_save,
+            ipc::start::project_consolidate,
+            ipc::start::start_info,
+            ipc::start::template_new,
+            ipc::start::template_save,
             ipc::media_import,
             ipc::library_scan,
             ipc::library_scan_status,

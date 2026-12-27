@@ -78,6 +78,15 @@ pub enum ProjectAction {
     Save,
     /// Save to the bundle `path` (`.owave` is added when missing).
     SaveAs,
+    /// List the recent projects and the templates.
+    StartInfo,
+    /// Start an unsaved project from the template with the id `template`.
+    NewFromTemplate,
+    /// Save the open project as a new template named `template`.
+    SaveAsTemplate,
+    /// Write a self-contained copy of the project (with all its media) to the new bundle
+    /// `path`; the open project stays as it is.
+    SaveCopy,
 }
 
 /// Arguments of `project`.
@@ -86,9 +95,13 @@ pub enum ProjectAction {
 pub struct ProjectArgs {
     /// What to do.
     pub action: ProjectAction,
-    /// The bundle path for `open` and `save_as`.
+    /// The bundle path for `open`, `save_as` and `save_copy`.
     #[serde(default)]
     pub path: Option<String>,
+    /// For `new_from_template` the template's id from `start_info`, for `save_as_template`
+    /// the new template's name.
+    #[serde(default)]
+    pub template: Option<String>,
     /// Required (true) by `new` and `open` when the open project has unsaved changes, which
     /// they discard.
     #[serde(default)]
@@ -308,14 +321,18 @@ pub enum SamplerAction {
     LoadSample,
     /// Remove the program; the sampler is silent.
     Clear,
+    /// Load one audio file (`path`) onto drum machine pad `pad` (`builtin.drum` only).
+    LoadPad,
+    /// Empty drum machine pad `pad` (`builtin.drum` only).
+    ClearPad,
 }
 
 /// Arguments of `sampler`.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SamplerArgs {
-    /// The sampler device: a device of kind `builtin.sampler` (for example a MIDI track's
-    /// instrument).
+    /// The sampler device: a device of kind `builtin.sampler` or `builtin.drum` (for example a
+    /// MIDI track's instrument).
     pub device: u64,
     /// What to do.
     pub action: SamplerAction,
@@ -326,10 +343,15 @@ pub struct SamplerArgs {
     /// root key stored in the file (a WAV `smpl` chunk), else 60 (middle C).
     #[serde(default)]
     pub root_key: Option<u8>,
-    /// `load_sample`: play to the end whatever the key does (drum hits). Otherwise the
-    /// note-off releases the sample and a loop stored in the file sustains it.
+    /// `load_sample` and `load_pad`: play to the end whatever the key does (drum hits).
+    /// Otherwise the note-off releases the sample and a loop stored in the file sustains it.
+    /// Omitted: false for `load_sample`, true for `load_pad`.
     #[serde(default)]
-    pub one_shot: bool,
+    pub one_shot: Option<bool>,
+    /// `load_pad` and `clear_pad`: the drum machine pad, 0 to 15 (pad 0 plays key 36, the
+    /// kick in General MIDI; pad `p` plays key 36 + p).
+    #[serde(default)]
+    pub pad: Option<u8>,
 }
 
 /// Arguments of `export_midi`.
@@ -377,12 +399,55 @@ pub struct NormalizeArgs {
     pub true_peak_ceiling_db: f64,
 }
 
+/// The file format of an audio export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AudioFormat {
+    /// 16-bit integer WAV.
+    Wav16,
+    /// 24-bit integer WAV.
+    Wav24,
+    /// 32-bit float WAV.
+    Wav32f,
+    /// 16-bit FLAC.
+    Flac16,
+    /// 24-bit FLAC.
+    Flac24,
+}
+
+/// Which part of the project to export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AudioScope {
+    /// The whole mix.
+    Mix,
+    /// One file per track and bus feeding the master, without master processing.
+    Stems,
+    /// The beats `start_beat` to `end_beat`.
+    Selection,
+    /// The project's loop range.
+    Loop,
+}
+
 /// Arguments of `export_wav`.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExportWavArgs {
-    /// Absolute path of the WAV file to write (`.wav` is added when there is no extension).
+    /// Absolute path of the file to write, ending in `.wav` or `.flac` as `format` says. A stem
+    /// export writes its files beside it, named after it.
     pub path: String,
+    /// Sample format; omit for 32-bit float WAV.
+    #[serde(default)]
+    pub format: Option<AudioFormat>,
+    /// What to export; omit for the whole mix.
+    #[serde(default)]
+    pub scope: Option<AudioScope>,
+    /// First beat of a `selection` export.
+    #[serde(default)]
+    pub start_beat: Option<f64>,
+    /// Beat a `selection` export stops at (exclusive).
+    #[serde(default)]
+    pub end_beat: Option<f64>,
     /// Scale the mix to a loudness first; omit to export it as rendered.
     #[serde(default)]
     pub normalize: Option<NormalizeArgs>,
@@ -559,7 +624,7 @@ tools! {
     Transport(TransportArgs) = "transport",
         "Control playback: play, stop, locate to a position in beats, or status (engine and audio device state, position in frames and beats, `moving`, true while playing or counting in; `counting_in` and `recording` tell them apart). Playback is audible on the user's audio device.";
     Project(ProjectArgs) = "project",
-        "Project files: new, open and save, or save_as (a project is a `.owave` bundle directory). new and open discard unsaved changes, so they need discard_changes=true when the project is dirty (get_project shows dirty). save_as onto an existing path needs overwrite=true. This reads and writes the user's files with the user's own file access.";
+        "Project files: new, open and save, or save_as (a project is a `.owave` bundle directory); start_info lists recent projects and templates, new_from_template and save_as_template use templates, save_copy writes a self-contained copy to a new bundle. new and open discard unsaved changes, so they need discard_changes=true when the project is dirty (get_project shows dirty). save_as onto an existing path needs overwrite=true. This reads and writes the user's files with the user's own file access.";
     ImportAudio(ImportAudioArgs) = "import_audio",
         "Decode an audio file, convert it to the project's sample rate and add it to the media pool. Answers the media id; place it on the timeline by adding an audio clip that references the media id with the edit tool. The same content is not added twice.";
     LibraryScan(LibraryScanArgs) = "library_scan",
@@ -579,7 +644,7 @@ tools! {
     Analyze(AnalyzeArgs) = "analyze",
         "Render the project offline (the master, or one strip after its fader; the whole project or a beat range) and measure it: integrated, short-term maximum and momentary maximum loudness (LUFS, ITU-R BS.1770-4), true peak (dBTP), sample peak, RMS, crest factor, stereo correlation and eight frequency-band energies. Use it to check a mix and to find how far to move the levels.";
     ExportWav(ExportWavArgs) = "export_wav",
-        "Render the project to a 32-bit float stereo WAV file, optionally normalised to a target integrated loudness with a true-peak ceiling (a plain gain). Answers the file written, what normalisation did and the measurements of what was written. Writes a file with the user's own file access; an existing file needs overwrite=true.";
+        "Render the project (the mix, stems, a beat selection or the loop range) to a stereo WAV (16, 24 or 32-bit float) or FLAC file, optionally normalised to a target integrated loudness with a true-peak ceiling (a plain gain). Answers the file written, what normalisation did and the measurements of what was written. Writes a file with the user's own file access; an existing file needs overwrite=true.";
     AudioSettings(AudioSettingsArgs) = "audio_settings",
         "Audio and MIDI device settings: list the backends, devices and MIDI inputs; get or set the preferences (audio backend, output and input device, sample rate, buffer size, MIDI inputs); retry a failed audio device; toggle the test tone.";
     ScanPlugins(ScanPluginsArgs) = "scan_plugins",
@@ -591,7 +656,7 @@ tools! {
     ReadDeviceReadout(DeviceReadoutArgs) = "read_device_readout",
         "Read what a measuring device hears right now, as its panel shows it: a tuner (`builtin.tuner`: detected, frequency_hz, note, note_name such as A4, cents -50 to 50, clarity, level_db), a spectrum analyzer (`builtin.spectrum`) or the analyzer of the EQ (`builtin.eq`): `spectrum.band_hz` (64 band centres, 20 Hz to 20 kHz) and `spectrum.levels_db` (dBFS, a full-scale sine reads 0, floor -120). Values come from the live engine while audio runs (play the project, or monitor an input); `generation` grows with every update, so an unchanged value means the device is not running (bypassed, or audio stopped). A device analyses only while its readout is read; when nobody read it in the last second this tool switches it on and answers about 200 ms later, so one call returns current values. Without `device` every measuring device is read.";
     Sampler(SamplerArgs) = "sampler",
-        "Give a sampler device (kind `builtin.sampler`, a MIDI track's instrument added with the edit tool) something to play: `load_sfz` reads an SFZ instrument file (the SFZ subset the sampler supports: key and velocity zones, round robin, loops, envelopes, choke groups) and imports every sample it names into the media pool (relative sample paths, after the file's default_path, are resolved from the folder the .sfz file is in; backslashes work); `load_sample` maps one audio file across the keyboard from `root_key` (`one_shot` for drum hits); `clear` removes the program. One undo step; the program is saved with the project, and its media cannot be removed from the pool while it uses them. Answers the count of zones that play (regions whose sample is missing are left out), the sample count, the key range, the samples that could not be found (their zones are silent) and what the SFZ reader skipped. Reads files with the user's own file access. The sampler's Attack, Decay, Sustain and Release parameters shape single samples, not SFZ programs, which carry their own envelopes.";
+        "Give a sampler device (kind `builtin.sampler`, a MIDI track's instrument added with the edit tool) something to play: `load_sfz` reads an SFZ instrument file (the SFZ subset the sampler supports: key and velocity zones, round robin, loops, envelopes, choke groups) and imports every sample it names into the media pool (relative sample paths, after the file's default_path, are resolved from the folder the .sfz file is in; backslashes work); `load_sample` maps one audio file across the keyboard from `root_key` (`one_shot` for drum hits); `clear` removes the program. A drum machine (kind `builtin.drum`: 16 pads on keys 36 to 51, each pad's level, pan, tune and choke group are device parameters 100 + 4 * pad + 0..3) loads one pad at a time: `load_pad` puts one audio file on `pad` (one-shot unless `one_shot` is false) and keeps the other pads, `clear_pad` empties one. Patterns and their step grids, which a drum machine plays, are edit commands (add_pattern, replace_pattern, make_unique and pattern clips). One undo step; the program is saved with the project, and its media cannot be removed from the pool while it uses them. Answers the count of zones that play (regions whose sample is missing are left out), the sample count, the key range, the samples that could not be found (their zones are silent) and what the SFZ reader skipped. Reads files with the user's own file access. The sampler's Attack, Decay, Sustain and Release parameters shape single samples, not SFZ programs, which carry their own envelopes.";
     PluginEditor(PluginEditorArgs) = "plugin_editor",
         "Open or close a hosted plugin's own editor window (CLAP and VST3 on Windows and macOS, CLAP only on Linux). `device` is the id of a plugin device in the project. Changes made in the window arrive as set_device_param edits (one undo step per gesture). Where the editor is unavailable (VST3 on Linux) the answer says so; set the plugin's parameters with the edit tool instead.";
 }

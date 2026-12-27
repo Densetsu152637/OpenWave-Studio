@@ -162,7 +162,8 @@ pub fn schedule_controllers<'a>(
     all.into_iter().map(|(e, _)| e).collect()
 }
 
-/// The note events of `clips` (MIDI clips only; audio and pattern clips are ignored, muted clips
+/// The note events of `clips` (MIDI clips only; audio and pattern clips are ignored, the compiler
+/// expands pattern instances first with [`super::pattern::playable`]; muted clips
 /// are silent) at `sample_rate`, sorted by sample with note-offs before note-ons at the same
 /// sample (so a repeated key retriggers). A note is cut at its clip's end; a note that starts at
 /// or after the clip's end is dropped; every kept note lasts at least one sample.

@@ -1,0 +1,141 @@
+{
+  "format_version": 6,
+  "name": "Recording",
+  "settings": {
+    "sample_rate": 48000,
+    "loop_range": null,
+    "count_in_bars": 1,
+    "punch_range": null,
+    "punch_enabled": false,
+    "pan_law": "compromise_4_5db"
+  },
+  "tempo_map": [
+    {
+      "beat": 0,
+      "bpm": 120,
+      "ramp": false
+    }
+  ],
+  "time_signature_map": [
+    {
+      "bar": 0,
+      "numerator": 4,
+      "denominator": 4
+    }
+  ],
+  "tracks": [
+    {
+      "id": 1,
+      "name": "Vocals",
+      "color": 3368652,
+      "kind": "audio",
+      "strip": {
+        "settings": {
+          "gain_db": 0,
+          "pan": 0,
+          "mute": false,
+          "solo": false,
+          "solo_safe": false,
+          "invert_phase": false,
+          "output": "master"
+        },
+        "sends": [
+          {
+            "target": 3,
+            "level_db": -12,
+            "pre_fader": false
+          }
+        ],
+        "inserts": [],
+        "automation": "read"
+      },
+      "instrument": null,
+      "input": null,
+      "monitor": "off"
+    },
+    {
+      "id": 2,
+      "name": "Guitar",
+      "color": 4500104,
+      "kind": "audio",
+      "strip": {
+        "settings": {
+          "gain_db": 0,
+          "pan": 0,
+          "mute": false,
+          "solo": false,
+          "solo_safe": false,
+          "invert_phase": false,
+          "output": "master"
+        },
+        "sends": [
+          {
+            "target": 3,
+            "level_db": -18,
+            "pre_fader": false
+          }
+        ],
+        "inserts": [],
+        "automation": "read"
+      },
+      "instrument": null,
+      "input": null,
+      "monitor": "off"
+    }
+  ],
+  "buses": [
+    {
+      "id": 3,
+      "name": "Reverb",
+      "color": 8934860,
+      "strip": {
+        "settings": {
+          "gain_db": 0,
+          "pan": 0,
+          "mute": false,
+          "solo": false,
+          "solo_safe": false,
+          "invert_phase": false,
+          "output": "master"
+        },
+        "sends": [],
+        "inserts": [
+          4
+        ],
+        "automation": "read"
+      }
+    }
+  ],
+  "master": {
+    "settings": {
+      "gain_db": 0,
+      "pan": 0,
+      "mute": false,
+      "solo": false,
+      "solo_safe": false,
+      "invert_phase": false,
+      "output": "master"
+    },
+    "sends": [],
+    "inserts": [],
+    "automation": "read"
+  },
+  "clips": [],
+  "patterns": [],
+  "media_pool": [],
+  "devices": [
+    {
+      "id": 4,
+      "kind": "builtin.reverb",
+      "name": "Reverb",
+      "enabled": true,
+      "params": {},
+      "state": [],
+      "sidechain": null
+    }
+  ],
+  "automation": [],
+  "markers": [],
+  "midi_mappings": [],
+  "next_id": 5
+}

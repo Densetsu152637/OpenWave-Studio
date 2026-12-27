@@ -8,13 +8,14 @@ use crate::effects::{
     bitcrusher, chorus, compressor, delay, eq, filter, flanger, gate, limiter, phaser, reverb,
     saturation, spectrum, tuner, utility,
 };
-use crate::instruments::{fm, sampler, synth};
+use crate::instruments::{drum, fm, sampler, synth};
 
 /// Every built-in device kind, instruments first.
 pub static ALL: &[DeviceInfo] = &[
     synth::INFO,
     fm::INFO,
     sampler::INFO,
+    drum::INFO,
     eq::INFO,
     compressor::INFO,
     reverb::INFO,

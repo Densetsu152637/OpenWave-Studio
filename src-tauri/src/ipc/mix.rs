@@ -176,6 +176,9 @@ fn analysis_export_normalises_to_a_loudness_under_a_true_peak_ceiling() {
     let work = tempfile::tempdir().unwrap();
     let (state, _target, _) = project(work.path(), StripSettings::default());
     let options = |target_lufs, ceiling| ExportOptions {
+        format: Default::default(),
+        scope: Default::default(),
+        range: None,
         path: work.path().join("master").to_string_lossy().into_owned(),
         normalize: Some(NormalizeOptions {
             target_lufs,
@@ -208,6 +211,9 @@ fn analysis_export_normalises_to_a_loudness_under_a_true_peak_ceiling() {
     // Without options the mix is written as rendered; bad numbers are refused.
     let plain = state
         .export_mix(&ExportOptions {
+            format: Default::default(),
+            scope: Default::default(),
+            range: None,
             path: work.path().join("plain.wav").to_string_lossy().into_owned(),
             normalize: None,
         })

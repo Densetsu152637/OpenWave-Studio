@@ -18,7 +18,7 @@ use ow_ipc::{
     MidiImportReply, ModelPatch, PatchOp, PluginScanSummary, Project, SamplerLoad,
     SamplerLoadReply, Session, Snapshot, UiCommand,
 };
-use ow_ipc::{AutomationStatus, TouchReply};
+use ow_ipc::{AutomationStatus, StartInfo, TouchReply};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
@@ -60,6 +60,7 @@ fn export_bindings() {
     PluginScanSummary::export_all(&cfg).unwrap();
     AnalysisRequest::export_all(&cfg).unwrap();
     AnalysisReport::export_all(&cfg).unwrap();
+    StartInfo::export_all(&cfg).unwrap();
     ExportOptions::export_all(&cfg).unwrap();
     ExportResult::export_all(&cfg).unwrap();
     LibraryEntryInfo::export_all(&cfg).unwrap();

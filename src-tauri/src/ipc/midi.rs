@@ -12,7 +12,8 @@
 //!   `start_beat`. The file's tempo changes replace the project's tempo map only on request.
 //! * `midi_export` writes MIDI clips as a format 1 file: a conductor track with the project's
 //!   tempo points and first time signature, then one track per MIDI track, at the clips'
-//!   positions, with each note cut at its clip's end as it would play.
+//!   positions, with each note cut at its clip's end as it would play; a pattern instance is
+//!   written as the notes it plays.
 //!
 //! Files are `.mid` or `.midi` only, at most [`MAX_FILE_BYTES`] when read, and an existing file is
 //! replaced only on request.
@@ -281,7 +282,9 @@ impl IpcState {
                 if clip.muted && !clips.contains(&clip.id.0) {
                     continue;
                 }
-                let (n, c) = played(clip);
+                // A pattern instance is written as the notes it sounds like.
+                let expanded = ow_engine::clips::pattern::expand(&project, clip);
+                let (n, c) = played(expanded.as_ref().unwrap_or(clip));
                 notes.extend(n);
                 controllers.extend(c);
             }

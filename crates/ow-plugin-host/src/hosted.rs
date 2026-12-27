@@ -135,9 +135,10 @@ pub trait HostedPlugin: Send + Sync {
     fn processor(&self) -> Box<dyn PluginProcessor>;
 
     /// Like [`processor`](Self::processor), for a node whose automation sets the parameters
-    /// `automated`; `lanes` are those of them that a playing lane drives. A parameter that an
-    /// earlier node automated and no lane drives any more goes back to the value in `params` (the
-    /// model's), or to its default when the model holds none. The new processor sends that
+    /// `automated`; `lanes` are those of them that a playing lane drives. A parameter whose lane
+    /// the node before played, or that it automated and this one does not, goes back once, if no
+    /// lane drives it, to the value in `params` (the model's), or to its default when the model
+    /// holds none. The new processor sends that
     /// with its first block, after the node it replaces has stopped. Call it on a control
     /// thread.
     fn automation_processor(
@@ -248,6 +249,8 @@ struct Released {
     generation: u64,
     /// The parameters the newest node automates.
     automated: Vec<u32>,
+    /// Those of `automated` that a playing lane drives.
+    lanes: Vec<u32>,
     /// Values (as the format's processor takes them) still to be sent back to the plugin.
     waiting: Vec<(u32, f64)>,
 }
@@ -287,8 +290,9 @@ impl Releases {
     }
 
     /// Notes what a new node automates (`automated`, of which lanes drive `lanes`) and returns
-    /// its generation. `wanted` gives the value to send back for a parameter that was
-    /// automated and has no lane now.
+    /// its generation. `wanted` gives the value to send back for a parameter that has no lane
+    /// now and, in the node before, either had one or was automated and is not any more. A
+    /// live slot that stays without a lane releases nothing.
     pub(crate) fn begin(
         &self,
         automated: &[u32],
@@ -299,10 +303,14 @@ impl Releases {
         let Released {
             generation,
             automated: before,
+            lanes: driven,
             waiting,
         } = &mut *state;
         waiting.retain(|(id, _)| !lanes.contains(id));
-        for &id in before.iter().filter(|id| !lanes.contains(id)) {
+        let let_go = before
+            .iter()
+            .filter(|id| !lanes.contains(id) && (driven.contains(id) || !automated.contains(id)));
+        for &id in let_go {
             if let Some(value) = wanted(id) {
                 waiting.retain(|(known, _)| *known != id);
                 waiting.push((id, value));
@@ -310,6 +318,8 @@ impl Releases {
         }
         before.clear();
         before.extend_from_slice(automated);
+        driven.clear();
+        driven.extend_from_slice(lanes);
         *generation += 1;
         self.waiting.store(!waiting.is_empty(), Ordering::Release);
         *generation
@@ -331,5 +341,35 @@ impl Releases {
             send(id, value);
         }
         self.waiting.store(false, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Releases;
+
+    fn taken(releases: &Releases, generation: u64) -> Vec<(u32, f64)> {
+        let mut sent = Vec::new();
+        releases.take(generation, |id, value| sent.push((id, value)));
+        sent
+    }
+
+    #[test]
+    fn a_parameter_is_released_once_when_its_lane_goes_and_its_slot_stays() {
+        let releases = Releases::new();
+        releases.begin(&[7], &[7], |_| Some(0.5));
+
+        let released = releases.begin(&[7], &[], |_| Some(0.5));
+        assert_eq!(taken(&releases, released), [(7, 0.5)]);
+
+        // The slot outlives the lane: a recompile must not send the value again.
+        let recompiled = releases.begin(&[7], &[], |_| Some(0.5));
+        assert_eq!(taken(&releases, recompiled), []);
+
+        // The slot goes too: the parameter is no longer automated, so it returns once more.
+        let gone = releases.begin(&[], &[], |_| Some(0.25));
+        assert_eq!(taken(&releases, gone), [(7, 0.25)]);
+        let after = releases.begin(&[], &[], |_| Some(0.25));
+        assert_eq!(taken(&releases, after), []);
     }
 }

@@ -1,51 +1,110 @@
-//! Mixing the project down to a WAV file (`export_wav`).
+//! Mixing the project down to audio files (`export_wav`, `export_mix`): the mix, the stems, a
+//! selection or the loop range, as WAV or FLAC.
 
-use std::fs;
-use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
-use ow_engine::export::{export_frames, render_project};
-use ow_ipc::{ExportOptions, ExportResult, MixerRef, NormalizeOptions};
+use ow_engine::export::{
+    TAIL_SECONDS, beat_to_frame, export_frames, render_project, render_range, render_strip,
+    stem_strips, without_master_processing,
+};
+use ow_ipc::{
+    ExportFormat, ExportOptions, ExportResult, ExportScope, MixerRef, NormalizeOptions, Project,
+};
 use ow_media::analysis::{Normalization, analyze, normalize};
+use ow_media::export::{SampleFormat, write_flac, write_wav};
 
 use super::IpcState;
 
-/// `path` with `.wav` added when it has no extension.
-pub(crate) fn wav_path(path: &Path) -> PathBuf {
+/// `path` with the extension of `format`: added when there is none, and in place of the other
+/// audio format's.
+pub(crate) fn export_path(path: &Path, format: ExportFormat) -> PathBuf {
+    let wanted = match format {
+        ExportFormat::Flac16 | ExportFormat::Flac24 => "flac",
+        ExportFormat::Wav16 | ExportFormat::Wav24 | ExportFormat::Wav32f => "wav",
+    };
     let mut path = path.to_path_buf();
-    if path.extension().is_none() {
-        path.set_extension("wav");
+    match path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+    {
+        Some(extension) if extension == wanted => {}
+        Some(extension) if extension == "wav" || extension == "flac" => {
+            path.set_extension(wanted);
+        }
+        Some(_) => {
+            let mut name = path.into_os_string();
+            name.push(".");
+            name.push(wanted);
+            path = PathBuf::from(name);
+        }
+        None => {
+            path.set_extension(wanted);
+        }
     }
     path
 }
 
-/// Writes interleaved stereo `mix` as a 32-bit float WAV through a temporary file that replaces
-/// `path` only once complete.
-fn write_wav(path: &Path, rate: u32, mix: &[f32]) -> Result<(), String> {
-    let spec = hound::WavSpec {
-        channels: 2,
-        sample_rate: rate,
-        bits_per_sample: 32,
-        sample_format: hound::SampleFormat::Float,
+fn write_audio(path: &Path, rate: u32, mix: &[f32], format: ExportFormat) -> Result<(), String> {
+    match format {
+        ExportFormat::Wav16 => write_wav(path, rate, 2, mix, SampleFormat::Int16),
+        ExportFormat::Wav24 => write_wav(path, rate, 2, mix, SampleFormat::Int24),
+        ExportFormat::Wav32f => write_wav(path, rate, 2, mix, SampleFormat::Float32),
+        ExportFormat::Flac16 => write_flac(path, rate, 2, mix, SampleFormat::Int16),
+        ExportFormat::Flac24 => write_flac(path, rate, 2, mix, SampleFormat::Int24),
+    }
+    .map_err(|error| format!("could not write {}: {error}", path.display()))
+}
+
+/// The file of stem number `index` (from 1) of the strip named `name`, beside `base`.
+fn stem_path(base: &Path, index: usize, name: &str) -> PathBuf {
+    let name: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*."#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .take(60)
+        .collect();
+    let stem = base.file_stem().unwrap_or_default().to_string_lossy();
+    let extension = base.extension().unwrap_or_default().to_string_lossy();
+    base.with_file_name(format!("{stem} - {index:02} {name}.{extension}"))
+}
+
+fn strip_name(project: &Project, strip: MixerRef) -> String {
+    match strip {
+        MixerRef::Track(id) => project.tracks.iter().find(|t| t.id == id).map(|t| &t.name),
+        MixerRef::Bus(id) => project.buses.iter().find(|b| b.id == id).map(|b| &b.name),
+        MixerRef::Master => None,
+    }
+    .cloned()
+    .unwrap_or_default()
+}
+
+/// The frames a selection or loop export covers; `None` for the whole project.
+fn chosen_range(
+    project: &Project,
+    options: &ExportOptions,
+) -> Result<Option<(usize, usize)>, String> {
+    let range = match options.scope {
+        ExportScope::Mix | ExportScope::Stems => return Ok(None),
+        ExportScope::Selection => options.range.ok_or("select a range to export")?,
+        ExportScope::Loop => project
+            .settings
+            .loop_range
+            .ok_or("the project has no loop range")?,
     };
-    let mut temp = path.as_os_str().to_owned();
-    temp.push(".writing");
-    let temp = PathBuf::from(temp);
-    let write = || -> Result<(), String> {
-        let file = fs::File::create(&temp).map_err(|error| error.to_string())?;
-        let mut writer =
-            hound::WavWriter::new(BufWriter::new(file), spec).map_err(|error| error.to_string())?;
-        for sample in mix {
-            writer
-                .write_sample(*sample)
-                .map_err(|error| error.to_string())?;
-        }
-        writer.finalize().map_err(|error| error.to_string())?;
-        fs::rename(&temp, path).map_err(|error| error.to_string())
-    };
-    write().inspect_err(|_| {
-        let _ = fs::remove_file(&temp);
-    })
+    if !(range.start.is_finite() && range.end.is_finite() && range.start >= 0.0) {
+        return Err("the range must be two beats from the start of the project".into());
+    }
+    let frame = |beat| usize::try_from(beat_to_frame(project, beat)).unwrap_or(usize::MAX);
+    let (start, end) = (frame(range.start), frame(range.end));
+    if end <= start {
+        return Err("the range is empty".into());
+    }
+    Ok(Some((start, end)))
 }
 
 impl IpcState {
@@ -57,36 +116,87 @@ impl IpcState {
         let options = ExportOptions {
             path: path.to_string_lossy().into_owned(),
             normalize: None,
+            format: ExportFormat::Wav32f,
+            scope: ExportScope::Mix,
+            range: None,
         };
         self.export_mix(&options).map(|result| result.path)
     }
 
-    /// Like [`export_wav`](Self::export_wav) with options: with `normalize` the rendered mix is
-    /// scaled to `target_lufs` integrated loudness, or by less when that would put its true peak
-    /// over `true_peak_ceiling_db` (a plain gain: nothing is limited or clipped). Answers where
-    /// the file went, what normalisation did and the measurements of what was written. A
-    /// lookahead limiter's latency is compensated, so the file starts at the timeline's start.
+    /// Like [`export_wav`](Self::export_wav) with options: the scope and the format of
+    /// [`ExportOptions`], and with `normalize` the mix is scaled to `target_lufs` integrated
+    /// loudness, or by less when that would put its true peak over `true_peak_ceiling_db` (a
+    /// plain gain: nothing is limited). Stems all get the gain computed for their sum, so they
+    /// still add up to it, and existing stem files are never replaced. Answers where the files
+    /// went, what normalisation did and the measurements of the mix. A lookahead limiter's
+    /// latency is compensated, so the file starts where the chosen material does.
     pub fn export_mix(&self, options: &ExportOptions) -> Result<ExportResult, String> {
         if let Some(normalize) = &options.normalize
             && !(normalize.target_lufs.is_finite() && normalize.true_peak_ceiling_db.is_finite())
         {
             return Err("the loudness target and the ceiling must be numbers".into());
         }
-        let (project, ctx) = super::lock(&self.control).offline_snapshot();
+        let (mut project, ctx) = super::lock(&self.control).offline_snapshot();
         let rate = project.settings.sample_rate;
+        let range = chosen_range(&project, options)?;
+        if options.scope == ExportScope::Stems {
+            project = without_master_processing(&project);
+        }
         let frames = usize::try_from(export_frames(&project)).unwrap_or(usize::MAX);
-        let mut mix = render_project(&project, &ctx, frames).map_err(|error| error.to_string())?;
-        let normalization = options.normalize.map(|normalize| {
-            super::analysis::normalization_report(scale(&mut mix, rate, normalize))
-        });
-        let path = wav_path(Path::new(&options.path));
-        write_wav(&path, rate, &mix)
-            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        let mut mix = match range {
+            Some((start, end)) => render_range(&project, &ctx, MixerRef::Master, start, end),
+            None => render_project(&project, &ctx, frames),
+        }
+        .map_err(|error| error.to_string())?;
+        let normalization = options
+            .normalize
+            .map(|normalize| scale(&mut mix, rate, normalize));
+        let path = export_path(Path::new(&options.path), options.format);
+        let mut files = Vec::new();
+        if options.scope == ExportScope::Stems {
+            let gain = normalization
+                .as_ref()
+                .map_or(1.0, |n| 10_f64.powf(n.gain_db / 20.0) as f32);
+            let stems: Vec<(MixerRef, PathBuf)> = stem_strips(&project)
+                .into_iter()
+                .enumerate()
+                .map(|(i, strip)| {
+                    let name = strip_name(&project, strip);
+                    (strip, stem_path(&path, i + 1, &name))
+                })
+                .collect();
+            if stems.is_empty() {
+                return Err("there are no tracks or buses to export as stems".into());
+            }
+            if let Some((_, taken)) = stems.iter().find(|(_, file)| file.exists()) {
+                return Err(format!(
+                    "{} already exists; choose another name",
+                    taken.display()
+                ));
+            }
+            // One stem at a time: only its samples are held beside the mix.
+            for (strip, file) in stems {
+                let mut stem = render_strip(&project, &ctx, strip, frames)
+                    .map_err(|error| error.to_string())?;
+                stem.iter_mut().for_each(|sample| *sample *= gain);
+                write_audio(&file, rate, &stem, options.format)?;
+                files.push(file.to_string_lossy().into_owned());
+            }
+        } else {
+            write_audio(&path, rate, &mix, options.format)?;
+            files.push(path.to_string_lossy().into_owned());
+        }
         Ok(ExportResult {
-            path: path.to_string_lossy().into_owned(),
+            path: files[0].clone(),
+            files,
+            tail_frames: if range.is_some() {
+                0
+            } else {
+                u64::from(TAIL_SECONDS) * u64::from(rate)
+            },
             sample_rate: rate,
             frames: (mix.len() / 2) as u64,
-            normalization,
+            normalization: normalization.map(super::analysis::normalization_report),
             analysis: super::analysis::report(MixerRef::Master, 0, &analyze(&mix, rate)),
         })
     }
