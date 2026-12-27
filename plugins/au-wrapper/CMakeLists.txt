@@ -21,6 +21,11 @@ set(CMAKE_OBJC_VISIBILITY_PRESET hidden)
 set(CMAKE_OBJCXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
+# clap-wrapper makes its warnings errors, and the pinned fmt it bundles uses what newer SDKs
+# deprecate. Deprecations stay warnings; this comes before the targets it applies to.
+add_compile_options(-Wno-error=deprecated -Wno-error=deprecated-declarations
+    -Wno-error=deprecated-literal-operator)
+
 # The three dependencies, each pinned to a commit. SOURCE_SUBDIR names a folder that does not
 # exist, so CMake only fetches the CLAP SDK and AudioUnitSDK; clap-wrapper adds them itself.
 include(FetchContent)
