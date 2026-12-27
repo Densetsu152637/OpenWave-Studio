@@ -255,7 +255,7 @@ mod tests {
             parse_kind("au:aufx:lpas:appl"),
             Some((Format::Au, "aufx:lpas:appl"))
         );
-        assert_eq!(parse_kind("lv2:x"), None);
+        assert_eq!(parse_kind("vst2:x"), None);
         assert!(is_plugin_kind("clap:a"));
         assert!(!is_plugin_kind("builtin.eq"));
     }
