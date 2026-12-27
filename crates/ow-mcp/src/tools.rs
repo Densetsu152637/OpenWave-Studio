@@ -721,6 +721,17 @@ mod tests {
     }
 
     #[test]
+    fn the_scan_plugins_row_of_the_docs_names_lv2() {
+        let row = include_str!("../../../docs/mcp.md")
+            .lines()
+            .find(|line| line.starts_with("| `scan_plugins` |"))
+            .expect("docs/mcp.md has no scan_plugins row");
+        for text in ["LV2", "`*.lv2` bundle", "`LV2_PATH`"] {
+            assert!(row.contains(text), "the scan_plugins row lacks {text}");
+        }
+    }
+
+    #[test]
     fn the_edit_schema_lists_every_edit_command() {
         use strum::VariantNames as _;
         let edit = catalog()
