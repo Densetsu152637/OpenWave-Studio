@@ -2082,11 +2082,13 @@ mod tests {
         .unwrap()
     }
 
-    /// Linux shows VST3 editors too: the tool opens and closes the window of a hosted VST3
-    /// device (needs an X server, as the other editor tests do).
-    #[cfg(target_os = "linux")]
+    /// A hosted VST3 device has an editor wherever editor windows exist, Linux included: the
+    /// tool opens it instead of answering unavailable. Ignored on macOS, where the test host's
+    /// plugin main thread is not the process's main thread, which AppKit insists on. On Linux it
+    /// needs an X server.
     #[test]
-    fn mcp_the_plugin_editor_opens_for_a_vst3_device_on_linux() {
+    #[cfg_attr(target_os = "macos", ignore = "AppKit needs the process's main thread")]
+    fn mcp_the_plugin_editor_opens_for_a_vst3_device() {
         let fixture = Fixture::start_with(ow_plugin_host::ScanCommand::new(
             crate::plugins::testing::ow_scan(),
         ));
@@ -2112,17 +2114,20 @@ mod tests {
                     json!({"commands": [plugin_track(track, device, &kind)]}),
                 )
                 .await;
-            assert!(
-                fixture.host.plugins().cache().get(device).is_some(),
-                "the VST3 device is hosted"
-            );
+            let plugin = fixture
+                .host
+                .plugins()
+                .cache()
+                .get(device)
+                .expect("the VST3 device is hosted");
             let editor = client
                 .call("plugin_editor", json!({"action": "open", "device": device}))
                 .await;
-            assert_eq!(editor["available"], true, "{editor}");
-            assert_eq!(editor["open"], true, "{editor}");
+            assert_eq!(editor["available"], true);
+            assert_eq!(editor["open"], true);
             assert!(editor["width"].as_u64().unwrap() > 0);
             assert!(editor["height"].as_u64().unwrap() > 0);
+            assert!(plugin.editor_open());
             let closed = client
                 .call(
                     "plugin_editor",
@@ -2131,6 +2136,7 @@ mod tests {
                 .await;
             assert_eq!(closed["open"], false, "{closed}");
             assert_eq!(closed["was_open"], true, "{closed}");
+            assert!(!plugin.editor_open());
         });
     }
 
@@ -2239,8 +2245,8 @@ mod tests {
 
             // The plugin's editor opens and closes through the same tool (the test host's plugin
             // main thread is not the process's main thread, which AppKit insists on, so the
-            // window itself is only created here on Windows). Linux opening a VST3 editor has
-            // its own test above.
+            // window itself is only created here on Windows). The VST3 editor has its own tests,
+            // which also run on Linux.
             if cfg!(windows) {
                 let opened = client
                     .call("plugin_editor", json!({"action": "open", "device": device}))
@@ -2281,9 +2287,11 @@ mod tests {
         assert_eq!(live.expect("plugins are hosted").len(), 1);
     }
 
+    /// The other half of the VST3 editor: the device list says it has one, and closing it
+    /// through the tool reports whether it was open.
     #[test]
-    #[cfg_attr(not(target_os = "linux"), ignore = "covers VST3 editors on Linux")]
-    fn mcp_plugin_editor_answers_close_for_a_vst3_device_on_linux() {
+    #[cfg_attr(target_os = "macos", ignore = "AppKit needs the process's main thread")]
+    fn mcp_plugin_editor_closes_the_editor_of_a_vst3_device() {
         let fixture = Fixture::start_with(ow_plugin_host::ScanCommand::new(
             crate::plugins::testing::ow_scan(),
         ));
@@ -2297,26 +2305,64 @@ mod tests {
                 )
                 .await;
             client.call("scan_plugins", json!({})).await;
+            let types = client.call("get_device_types", json!({})).await;
+            let kind = format!("vst3:{}", ow_plugin_fixtures::VST3_GAIN_ID);
+            let gain = types["plugins"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|plugin| plugin["kind"] == kind.as_str())
+                .expect("the VST3 gain plugin is listed");
+            assert_eq!(gain["editor"], true);
             let ids = client.call("alloc_ids", json!({"count": 2})).await;
             let (track, device) = (
                 ids["ids"][0].as_u64().unwrap(),
                 ids["ids"][1].as_u64().unwrap(),
             );
             let mut insert = gain_track(track, device);
-            insert["bundle"]["devices"][0]["kind"] =
-                json!(format!("vst3:{}", ow_plugin_fixtures::VST3_GAIN_ID));
+            insert["bundle"]["devices"][0]["kind"] = json!(kind);
             client.call("edit", json!({"commands": [insert]})).await;
-            // The device is a hosted plugin, so the answer is about its format.
-            assert!(fixture.host.plugins().cache().get(device).is_some());
-            let editor = client
+            let plugin = fixture
+                .host
+                .plugins()
+                .cache()
+                .get(device)
+                .expect("the VST3 device is hosted");
+            // Closing an editor that is not open is answered as available, not refused.
+            let idle = client
                 .call(
                     "plugin_editor",
                     json!({"action": "close", "device": device}),
                 )
                 .await;
-            assert_eq!(editor["available"], true, "{editor}");
-            assert_eq!(editor["open"], false, "{editor}");
-            assert_eq!(editor["was_open"], false, "{editor}");
+            assert_eq!(idle["available"], true, "{idle}");
+            assert_eq!(idle["open"], false, "{idle}");
+            assert_eq!(idle["was_open"], false, "{idle}");
+            let opened = client
+                .call("plugin_editor", json!({"action": "open", "device": device}))
+                .await;
+            assert_eq!(opened["available"], true, "{opened}");
+            assert_eq!(opened["open"], true, "{opened}");
+            assert!(plugin.editor_open());
+            let closed = client
+                .call(
+                    "plugin_editor",
+                    json!({"action": "close", "device": device}),
+                )
+                .await;
+            assert_eq!(closed["available"], true);
+            assert_eq!(
+                (closed["open"].clone(), closed["was_open"].clone()),
+                (json!(false), json!(true))
+            );
+            assert!(!plugin.editor_open());
+            let again = client
+                .call(
+                    "plugin_editor",
+                    json!({"action": "close", "device": device}),
+                )
+                .await;
+            assert_eq!(again["was_open"], false);
         });
     }
 
