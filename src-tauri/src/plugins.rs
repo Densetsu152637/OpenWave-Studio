@@ -608,6 +608,35 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_that_two_files_provide_is_described_once_as_the_first_has_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = PluginCache::new(Arc::new(ThreadExecutor::new()));
+        let plugins = Plugins::new(
+            cache,
+            ScanCommand::new("this-scanner-does-not-exist"),
+            dir.path().join(CACHE_FILE),
+        );
+        let scanned = ow_plugin_host::scan::scan_in_process(&ow_plugin_fixtures::gain_path())
+            .expect("the gain fixture scans");
+        let mut all = scanned.clone();
+        all.extend(scanned.iter().cloned().map(|mut info| {
+            info.name.push_str(" (backup copy)");
+            info
+        }));
+        plugins.cache().directory().set(all);
+        let described: Vec<(String, String)> = plugins
+            .descriptors()
+            .into_iter()
+            .map(|d| (d.kind, d.name))
+            .collect();
+        let first: Vec<(String, String)> = scanned
+            .iter()
+            .map(|info| (info.kind.clone(), info.name.clone()))
+            .collect();
+        assert_eq!(described, first);
+    }
+
+    #[test]
     fn a_registry_without_a_working_scanner_reports_every_file_as_failed() {
         let dir = tempfile::tempdir().unwrap();
         let fake = dir.path().join("x.clap");

@@ -65,6 +65,12 @@ describe("plugin browser", () => {
     ]);
   });
 
+  it("shows a plugin that two scanned files provide once, as its first file has it", () => {
+    const copy = { ...GAIN, name: "Fixture Gain (backup copy)" };
+    const rows = pluginRows({ plugins: [GAIN, PAD, copy] });
+    expect(rows.map((r) => r.descriptor)).toEqual([GAIN, PAD]);
+  });
+
   it("filters by name and vendor, ignoring case, and excludes the others", () => {
     const rows = pluginRows(summary);
     const names = (text: string) => filterRows(rows, text).map((r) => r.name);

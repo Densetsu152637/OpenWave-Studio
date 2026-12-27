@@ -2272,6 +2272,41 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "only Linux has no VST3 editors")]
+    fn mcp_plugin_editor_answers_unavailable_for_a_vst3_device_on_linux() {
+        let fixture = Fixture::start_with(ow_plugin_host::ScanCommand::new(
+            crate::plugins::testing::ow_scan(),
+        ));
+        let bundles = ow_plugin_fixtures::bundle_dir();
+        block_on(async {
+            let mut client = fixture.client().await;
+            client
+                .call(
+                    "audio_settings",
+                    json!({"action": "set", "preferences": {"paths": {"pluginDirs": [bundles]}}}),
+                )
+                .await;
+            client.call("scan_plugins", json!({})).await;
+            let ids = client.call("alloc_ids", json!({"count": 2})).await;
+            let (track, device) = (
+                ids["ids"][0].as_u64().unwrap(),
+                ids["ids"][1].as_u64().unwrap(),
+            );
+            let mut insert = gain_track(track, device);
+            insert["bundle"]["devices"][0]["kind"] =
+                json!(format!("vst3:{}", ow_plugin_fixtures::VST3_GAIN_ID));
+            client.call("edit", json!({"commands": [insert]})).await;
+            // The device is a hosted plugin, so the answer is about its format.
+            assert!(fixture.host.plugins().cache().get(device).is_some());
+            let editor = client
+                .call("plugin_editor", json!({"action": "open", "device": device}))
+                .await;
+            assert_eq!(editor["available"], false);
+            assert!(editor["reason"].as_str().unwrap().contains("Linux"));
+        });
+    }
+
+    #[test]
     fn mcp_refuses_connections_without_the_session_token() {
         let fixture = Fixture::start();
         block_on(async {
