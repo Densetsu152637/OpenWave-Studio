@@ -376,7 +376,8 @@ fn sdk_note_expression_synth() {
         .find(|p| p.name == "Master Volume")
         .expect("the synth has a master volume")
         .id;
-    sdk_state_round_trip(&example, param, 0.25);
+    // Percent.
+    sdk_state_round_trip(&example, param, 25.0);
 }
 
 /// The case with a latency the host has to compensate.

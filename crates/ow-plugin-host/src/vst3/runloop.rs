@@ -174,7 +174,7 @@ impl RunLoop {
         let handler = handler.to_com_ptr();
         let id = run_loop::add_timer(
             self.owner.key(),
-            Duration::from_millis(u64::from(milliseconds)),
+            Duration::from_millis(milliseconds),
             // SAFETY: the closure holds a reference to the handler.
             Rc::new(move |_| unsafe { handler.onTimer() }),
         );
