@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use nice_plug::params::InternalParamMut;
-use nice_plug::prelude::{Param, ParamPtr, Params};
+use nice_plug::prelude::{ParamPtr, Params};
 use ow_plugins::params::{SAMPLES_FIELD, SIDECHAIN_ID, host_id};
 use ow_plugins::samples::{MAX_SPEC_BYTES, SampleSpec, SpecError};
 use ow_plugins::state::{MAX_STATE_BYTES, RestoreError, restore, save};
