@@ -14,6 +14,14 @@ export interface SamplerSampleRef {
   loop_points?: [number, number];
 }
 
+/** One loaded pad of a drum machine. */
+export interface DrumPadRef {
+  pad: number;
+  path: string;
+  name: string;
+  one_shot: boolean;
+}
+
 /**
  * A sampler's saved program, as the backend writes it into the device's `builtin.sampler` state
  * chunk (`ow_media::sampler::SamplerState`, JSON in base64). Read only: the backend owns it and
@@ -22,7 +30,10 @@ export interface SamplerSampleRef {
 export interface SamplerState {
   version: number;
   name: string;
-  source: { kind: "sfz"; path: string } | { kind: "sample"; root_key: number; one_shot: boolean };
+  source:
+    | { kind: "sfz"; path: string }
+    | { kind: "sample"; root_key: number; one_shot: boolean }
+    | { kind: "drum"; pads: DrumPadRef[] };
   sfz: string;
   samples: SamplerSampleRef[];
   missing: string[];
@@ -115,7 +126,9 @@ export function summarize(state: SamplerState, missingMedia: ReadonlySet<number>
   const source =
     state.source.kind === "sfz"
       ? "SFZ"
-      : `sample on ${noteName(state.source.root_key)}${state.source.one_shot ? ", one-shot" : ""}`;
+      : state.source.kind === "drum"
+        ? "drum pads"
+        : `sample on ${noteName(state.source.root_key)}${state.source.one_shot ? ", one-shot" : ""}`;
   return {
     title: `${state.name} (${source})`,
     zones: `${count} ${count === 1 ? "zone" : "zones"}${range}`,

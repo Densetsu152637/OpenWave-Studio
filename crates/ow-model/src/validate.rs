@@ -11,6 +11,7 @@ use crate::model::{
     Marker, MediaItem, MidiMapping, Note, Output, Pattern, Project, ProjectSettings, Strip, Track,
     TrackKind, Warp, WarpMarker,
 };
+use crate::pattern;
 use crate::routing;
 
 /// Longest name, in characters.
@@ -204,6 +205,58 @@ pub(crate) fn check_pattern(pattern: &Pattern) -> Result {
     length("pattern.length", pattern.length)?;
     for (index, note) in pattern.notes.iter().enumerate() {
         check_note(&format!("pattern.notes[{index}]"), note)?;
+    }
+    if !(1..=pattern::MAX_STEPS).contains(&pattern.steps) {
+        return bad(
+            "pattern.steps",
+            format!("must be 1 to {}", pattern::MAX_STEPS),
+        );
+    }
+    ranged(
+        "pattern.step_length",
+        pattern.step_length,
+        pattern::MIN_STEP_LENGTH,
+        pattern::MAX_STEP_LENGTH,
+    )?;
+    ranged("pattern.swing", pattern.swing, 0.0, 1.0)?;
+    if pattern.channels.len() > pattern::MAX_CHANNELS {
+        return bad(
+            "pattern.channels",
+            format!("at most {} channels", pattern::MAX_CHANNELS),
+        );
+    }
+    for (index, channel) in pattern.channels.iter().enumerate() {
+        let path = format!("pattern.channels[{index}]");
+        check_name(&format!("{path}.name"), &channel.name)?;
+        if channel.key > 127 {
+            return bad(format!("{path}.key"), "must be 0 to 127");
+        }
+        if !channel.gate.is_finite() || channel.gate <= 0.0 || channel.gate > 1.0 {
+            return bad(format!("{path}.gate"), "must be above 0 and at most 1");
+        }
+        if channel.steps.len() != usize::from(pattern.steps) {
+            return bad(
+                format!("{path}.steps"),
+                format!("must have {} steps, one per grid step", pattern.steps),
+            );
+        }
+        for (at, step) in channel.steps.iter().enumerate() {
+            if !(1..=127).contains(&step.velocity) {
+                return bad(format!("{path}.steps[{at}].velocity"), "must be 1 to 127");
+            }
+            ranged(
+                &format!("{path}.steps[{at}].probability"),
+                step.probability,
+                0.0,
+                1.0,
+            )?;
+            if step.pitch.unsigned_abs() > pattern::MAX_STEP_PITCH.unsigned_abs() {
+                return bad(
+                    format!("{path}.steps[{at}].pitch"),
+                    format!("must be -{0} to {0} semitones", pattern::MAX_STEP_PITCH),
+                );
+            }
+        }
     }
     Ok(())
 }

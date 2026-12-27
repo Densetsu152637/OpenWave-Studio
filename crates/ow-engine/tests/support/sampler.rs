@@ -157,3 +157,128 @@ pub fn setup(root: &Path, notes: &[(f64, u8)]) -> Setup {
         media,
     }
 }
+
+/// The `builtin.sampler` chunk of a drum machine whose pads `pads` (pad, media id) each play
+/// that media one-shot.
+pub fn drum_chunk(pads: &[(u8, u64)]) -> StateChunk {
+    let mut state: Option<SamplerState> = None;
+    for (pad, media) in pads {
+        let path = ow_media::sampler::pad_sample_path(*pad, "hit.wav");
+        let sample = SampleRef {
+            path: path.clone(),
+            media: *media,
+            name: path,
+            loop_points: None,
+            source_rate: None,
+        };
+        state = Some(ow_media::sampler::set_pad(
+            state.as_ref(),
+            *pad,
+            sample,
+            true,
+        ));
+    }
+    StateChunk {
+        format: STATE_FORMAT.into(),
+        data: encode_state(&state.expect("at least one pad").to_bytes()),
+    }
+}
+
+pub struct DrumSetup {
+    pub project: Project,
+    pub track: ow_model::TrackId,
+    pub device: DeviceId,
+    pub pattern: ow_model::PatternId,
+    pub clips: [ow_model::ClipId; 2],
+}
+
+/// A MIDI track with a drum machine (pad 1: the 440 Hz sine, pad 3: the 330 Hz sine) playing
+/// two instances of `pattern` (its id is replaced): beats 0 to 4 and 8 to 12.
+pub fn drum_setup(root: &Path, pattern: ow_model::Pattern) -> DrumSetup {
+    let mut editor = Editor::new(Project::new("drums"));
+    let track = editor.alloc_id::<ow_model::TrackId>().unwrap();
+    let device = editor.alloc_id::<DeviceId>().unwrap();
+    let pattern_id = editor.alloc_id::<ow_model::PatternId>().unwrap();
+    let clips = [
+        editor.alloc_id::<ow_model::ClipId>().unwrap(),
+        editor.alloc_id::<ow_model::ClipId>().unwrap(),
+    ];
+    let media = [
+        editor.alloc_id::<MediaId>().unwrap(),
+        editor.alloc_id::<MediaId>().unwrap(),
+    ];
+    for (id, (hash, hz)) in media.iter().zip([("ddd1", 440.0), ("eee2", 330.0)]) {
+        let path = format!("audio/{hash}.wav");
+        write_sine(&root.join(&path), hz);
+        editor
+            .apply(EditCommand::AddMedia {
+                item: MediaItem {
+                    id: *id,
+                    name: hash.into(),
+                    path,
+                    hash: hash.into(),
+                    sample_rate: RATE,
+                    channels: 1,
+                    frames: u64::from(RATE),
+                    tempo: None,
+                    key: None,
+                },
+            })
+            .unwrap();
+    }
+    editor
+        .apply(EditCommand::AddPattern {
+            pattern: ow_model::Pattern {
+                id: pattern_id,
+                ..pattern
+            },
+        })
+        .unwrap();
+    let instance = |id, start| Clip {
+        id,
+        track,
+        name: "Beat".into(),
+        start,
+        length: 4.0,
+        muted: false,
+        content: ClipContent::Pattern {
+            pattern: pattern_id,
+        },
+        take: None,
+    };
+    editor
+        .apply(EditCommand::InsertTrack {
+            index: 0,
+            bundle: Box::new(Owned {
+                item: Track {
+                    id: track,
+                    name: "Drums".into(),
+                    color: 0,
+                    kind: TrackKind::Midi,
+                    strip: Strip::default(),
+                    instrument: Some(device),
+                    input: None,
+                    monitor: Default::default(),
+                },
+                clips: vec![instance(clips[0], 0.0), instance(clips[1], 8.0)],
+                devices: vec![Device {
+                    id: device,
+                    kind: "builtin.drum".into(),
+                    name: "Drums".into(),
+                    enabled: true,
+                    params: Default::default(),
+                    state: vec![drum_chunk(&[(0, media[0].0), (2, media[1].0)])],
+                    sidechain: None,
+                }],
+                lanes: vec![],
+            }),
+        })
+        .unwrap();
+    DrumSetup {
+        project: editor.project().clone(),
+        track,
+        device,
+        pattern: pattern_id,
+        clips,
+    }
+}

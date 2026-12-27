@@ -727,13 +727,14 @@ fn sampler_process_and_program_install_are_allocation_free() {
 fn sampler_is_a_registered_instrument() {
     let info = find(sampler::KIND).unwrap();
     assert!(info.instrument && !info.sidechain && info.programs);
-    // Only the sampler takes programs; the flag tells a host before it builds one.
+    // Only the sampler and the drum machine take programs; the flag tells a host before it
+    // builds one.
     let takers: Vec<&str> = ow_dsp::all()
         .iter()
         .filter(|i| i.programs)
         .map(|i| i.kind)
         .collect();
-    assert_eq!(takers, [sampler::KIND]);
+    assert_eq!(takers, [sampler::KIND, ow_dsp::instruments::drum::KIND]);
     let mut ids: Vec<u32> = info.params.iter().map(|p| p.id).collect();
     ids.sort_unstable();
     ids.dedup();

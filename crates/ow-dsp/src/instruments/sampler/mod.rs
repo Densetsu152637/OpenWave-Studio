@@ -75,8 +75,9 @@
 //! Voices playing when a program is swapped stop (declicked as above), because their zones
 //! belong to the old program; round robin starts over.
 //!
-//! A drum machine reuses all of this: one program whose pads are one-shot zones on one key each,
-//! with `group`/`off_by` for choke groups.
+//! The drum machine ([`drum`](super::drum)) reuses all of this: one program whose pads are
+//! one-shot zones on one key each, with per-key level, pan, tune and choke groups from its pad
+//! parameters on top.
 //!
 //! # SFZ
 //!
@@ -87,6 +88,7 @@
 pub mod sfz;
 mod voice;
 
+pub(crate) use self::voice::Trim;
 use self::voice::{Frame, Voice};
 use super::common::{CONTROL, EnvCoefs, Slot, db_to_gain, pick_voice};
 use crate::device::{
@@ -122,7 +124,7 @@ pub const PARAM_FINE: u32 = 5;
 /// Parameter id: output gain in decibels.
 pub const PARAM_GAIN: u32 = 6;
 
-const PARAMS: &[ParamDescriptor] = &[
+pub(crate) const PARAMS: &[ParamDescriptor] = &[
     ParamDescriptor::log(PARAM_ATTACK, "Attack", 0.001, 5.0, 0.001, Unit::Seconds)
         .group("Amp Envelope"),
     ParamDescriptor::log(PARAM_DECAY, "Decay", 0.001, 10.0, 1.0, Unit::Seconds)
@@ -150,6 +152,12 @@ pub const INFO: DeviceInfo =
 /// it a program with [`Device::swap_program`].
 #[derive(Debug)]
 pub struct Sampler {
+    /// Per-key pad settings follow the drum machine's pad parameters.
+    pads: bool,
+    /// Per-key level, pan and tune (identity unless `pads`).
+    trims: [Trim; 128],
+    /// Per-key choke group, 0 for none (all 0 unless `pads`).
+    chokes: [u8; 128],
     sample_rate: f32,
     bank: ParamBank,
     frame: Frame,
@@ -177,8 +185,17 @@ impl Sampler {
     /// A sampler with default parameters and no program at 48 kHz; call [`Device::prepare`] for
     /// the real rate.
     pub fn new() -> Self {
-        let bank = ParamBank::new(PARAMS);
+        Self::with_params(PARAMS, false)
+    }
+
+    /// A sampler over `params` (which must include [`PARAMS`]' ids); with `pads` the drum
+    /// machine's pad parameters set per-key level, pan, tune and choke groups.
+    pub(crate) fn with_params(params: &'static [ParamDescriptor], pads: bool) -> Self {
+        let bank = ParamBank::new(params);
         let mut sampler = Self {
+            pads,
+            trims: [Trim::IDENTITY; 128],
+            chokes: [0; 128],
             sample_rate: 48_000.0,
             frame: compute_frame(&bank, 48_000.0),
             bank,
@@ -218,7 +235,20 @@ impl Sampler {
 
     fn refresh_frame(&mut self) {
         self.frame = compute_frame(&self.bank, f64::from(self.sample_rate));
+        if self.pads {
+            for pad in 0..super::drum::PADS {
+                let key = usize::from(super::drum::pad_key(pad));
+                let (trim, choke) = super::drum::pad_trim(&self.bank, pad);
+                self.trims[key] = trim;
+                self.chokes[key] = choke;
+            }
+        }
         self.dirty = false;
+    }
+
+    /// The choke group of `key`'s pad (0 for none; always 0 outside a drum machine).
+    pub(crate) fn choke_group(&self, key: u8) -> u8 {
+        self.chokes[usize::from(key.min(127))]
     }
 
     /// Hands voice `index`'s last output to the declick tail and frees it.
@@ -240,6 +270,21 @@ impl Sampler {
         }
         self.counter += 1;
         let age = self.counter;
+        let group = self.choke_group(key);
+        if group != 0
+            && let Some(loaded) = self.program.as_ref()
+            && loaded.program().zones_at(key, velocity).next().is_some()
+        {
+            // A pad in a choke group stops every older voice of its group, its own included
+            // (an open hi-hat cut by the closed one, a retriggered hat cutting itself).
+            let program = loaded.program();
+            for voice in &mut self.voices {
+                if voice.active && voice.age != age && self.chokes[usize::from(voice.key)] == group
+                {
+                    voice.choke(&program.zones()[voice.zone], &self.frame);
+                }
+            }
+        }
         let zones = self
             .program
             .as_ref()
@@ -299,6 +344,7 @@ impl Sampler {
                 velocity,
                 age,
                 &self.frame,
+                self.trims[usize::from(key.min(127))],
             );
         }
     }
@@ -349,6 +395,7 @@ impl Sampler {
                 if let Some(loaded) = &self.program {
                     let zones = loaded.program().zones();
                     for voice in self.voices.iter_mut().filter(|v| v.active) {
+                        voice.trim = self.trims[usize::from(voice.key)];
                         voice.update_control(&zones[voice.zone], &self.frame);
                     }
                 }

@@ -11,6 +11,7 @@
 //!   [`Editor`] keeps undo and redo and groups gestures into transactions.
 //! * [`automation`]: breakpoint curves, automation modes, recording with thinning and MIDI learn
 //!   mappings.
+//! * [`pattern`]: patterns (shared MIDI phrases and step grids) and their instances.
 //! * [`routing`]: the pan law, signal-flow cycles and solo.
 //! * [`format`](mod@format), [`migrate`], [`bundle`] and [`owz`]: the versioned `project.json`, forward
 //!   migration, the `.owave` bundle with atomic save and rotating autosave, and `.owz` archives.
@@ -34,6 +35,7 @@ pub mod midi;
 pub mod migrate;
 pub mod model;
 pub mod owz;
+pub mod pattern;
 pub mod routing;
 pub mod time;
 mod time_serde;

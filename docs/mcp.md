@@ -110,6 +110,12 @@ Adding a loop: `library_search`, then `import_audio` with the path, then an `edi
 
 The SFZ subset (zones by key and velocity, `pitch_keycenter`, `tune`, `transpose`, `volume`, `pan`, loops, `seq_length`/`seq_position` round robin, `ampeg_*` envelopes, `group`/`off_by` choke groups, `<control>`/`<global>`/`<master>`/`<group>` inheritance, `default_path`, `#define`) is documented with the `ow_dsp::instruments::sampler::sfz` module; anything else is reported in `warnings`. An SFZ program carries its own envelopes, so the device's Attack, Decay, Sustain and Release parameters (`set_device_param`) shape single samples only; Tune, Fine and Gain apply to both. When a program's sample files go missing later, they are listed in `get_project`'s `missing_media`, and the rest of the program still plays.
 
+#### Drum machine and patterns
+
+A drum machine (`builtin.drum`) has 16 pads on keys 36 to 51. `sampler` with `load_pad` puts one audio file on a pad and `clear_pad` empties one; the other pads keep their samples. A pad's level, pan, tune and choke group are device parameters `100 + 4 * pad + 0..3`.
+
+Patterns are `edit` commands: `add_pattern`, `replace_pattern` (every instance follows), `make_unique` and `add_clip` with content `{"type": "pattern", "pattern": id}`. A pattern holds `steps` (1 to 64), `step_length` in beats, `swing` (0 to 1), `seed` (of the probability decisions) and `channels`, each with a `key`, `gate`, `muted` and one step per grid position (`on`, `velocity` 1 to 127, `probability` 0 to 1, `pitch` -48 to 48 semitones). On a drum machine track a channel's key is a pad and `pitch` is ignored; tune the pad instead.
+
 ### Third-party plugins
 
 A scanned plugin is a device like any other (see [plugins.md](plugins.md)): `insert_device` with `kind` set to the plugin's `kind` (`clap:com.vendor.plugin`, or `vst3:` and the class id for VST3) adds it as an insert, or as a MIDI track's instrument when the plugin is an instrument; `set_device_param` sets a parameter by the plugin's own parameter id (the ids and ranges come with `get_device_types`). A parameter edit reaches the running plugin without rebuilding the audio graph. The plugin's state is saved in the project file with `project` `save` and restored when it is opened.

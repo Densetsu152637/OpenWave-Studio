@@ -353,6 +353,7 @@ fn build(
                         key: 64,
                         velocity: 90,
                     }],
+                    ..Pattern::new(id.into(), "", 0, 4.0)
                 },
             })
         }
