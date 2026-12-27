@@ -28,7 +28,7 @@ The Markdown plan stopped at revision 6 (2026-11-29). Statuses were re-checked a
 - S19 done: merged at `7f8c3c9`.
 - S20 done: 20a merged at `fe1ad2c`; 20b (`7b85b92`, `120095a`, `95985d0`, `99c52d4`) via `bf33556` and `f51226d`. Both checks open.
 - S21 done: `498ca4f`, `472b5b7`, `c088921`, critic fixes `93ddb68`, `34c46a3`, `14e7697`, then `f51226d`. Both checks open.
-- S18 in progress: branch `worktree-agent-aa05b7f0396b72e83` (`6a0e28c`, `7e20565`, `5258483`, wip `c37b916`), not merged.
+- S18 pending; starting material on local branch `worktree-agent-aa05b7f0396b72e83` (`6a0e28c`, `7e20565`, `5258483`, wip `c37b916`), not merged.
 - No branch holds work for stages 22c or 23 to 30.
 - Remote: origin/experimental stops at `fe1ad2c` plus PR #5 (relicense, `0eeb2af`, whose CI run failed); local experimental is 23 commits ahead and lacks PR #5, so 17b, 20b and 21 have no CI run yet. PR #3 is merged on main (`1883e66`); origin still has no stable tag after `v0.1.0` and no `updater-main` tag.
 
@@ -91,12 +91,11 @@ cargo deny check licenses
 
 Then run the bindings check and the link check above. CI also runs what this does not: Linux and macOS, the Windows ASIO build, the release-mode telemetry and recording tests, the benchmark, actionlint and markdownlint.
 
-**Build folders.** Owner rule 2026-12-28: build files stay on `F:`; prune when needed (build output no longer used, oldest first; never source, never a folder another session uses). A zerg train lends the pool `F:/Build-Targets/openwave-1` and `F:/Build-Targets/openwave-2` (minimum 60 GB free, at most 10 worktrees), one builder per folder at a time, as `CARGO_TARGET_DIR`. Outside a train, set `CARGO_TARGET_DIR=F:/Build-Targets/openwave-<worktree name>` for a worktree on `D:`; the main checkout on `F:` may keep its own `target/`. **Do not share a target dir between parallel builders**: they block on Cargo's build lock and overwrite each other's artifacts. `sccache` (`F:/sccache`) already shares compile results.
+**Build folders.** Owner rule 2026-12-28: build files stay on `F:`; prune when needed (build output no longer used, oldest first; never source, never a folder another session uses). A swarm run lends a pool of build folders, one builder per folder at a time, as `CARGO_TARGET_DIR`. Outside a run, a worktree on another drive sets its own `CARGO_TARGET_DIR` on `F:`. **Do not share a target dir between parallel builders**: they block on Cargo's build lock and overwrite each other's artifacts.
 
-Free space on 2026-12-28: `D:` (HDD, so expect slow builds) 3239 GiB, `F:` (SSD) 317 GiB, `C:` 67 GiB. The size of a debug target dir is **not measured** (no checkout has one yet). With size S GiB, `floor(0.8 × free / S)` dirs fit with a 20% margin; for example, at an assumed S = 20: `D:` 129, `F:` 12. Measure the first build with `du -sh target` and redo this. The 4-core limit and the lock bound parallel builders long before `D:` space does.
+The size of a debug target dir is **not measured** yet; measure the first build with `du -sh`. The 4-core limit and the lock bound parallel builders long before disk space does.
 
 ## Plan text (revision 6, verbatim)
-
 
 Revision: 2026-11-29, revision 6 (stages 15 and 16 done, deferred 22b improvements adopted; earlier: stage 12 started after the MVP and editor tracks; earlier: MVP track added at the owner's request; earlier: critic rounds 1–3, owner answers 1, 2 and 4)
 
