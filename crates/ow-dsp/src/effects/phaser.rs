@@ -62,6 +62,16 @@ pub const INFO: DeviceInfo =
 const SWEEP_OCTAVES: f64 = 2.0;
 const MAX_STAGES: usize = 12;
 
+/// Zero for what is not finite or too small to hear: a tail that decays in the filters would
+/// otherwise reach the output as subnormal samples.
+fn audible(x: f64) -> f64 {
+    if x.is_finite() && x.abs() >= 1.0e-20 {
+        x
+    } else {
+        0.0
+    }
+}
+
 /// The phaser. Build it through [`INFO`] (or [`Phaser::new`] and [`Device::prepare`]).
 #[derive(Debug, Clone)]
 pub struct Phaser {
@@ -177,14 +187,10 @@ impl Device for Phaser {
                 let mut x = input + feedback * self.last[c];
                 for s in &mut self.state[c][..self.stages] {
                     let y = a * x + *s;
-                    *s = x - a * y;
+                    *s = audible(x - a * y);
                     x = y;
                 }
-                self.last[c] = if x.is_finite() && x.abs() >= 1.0e-20 {
-                    x
-                } else {
-                    0.0
-                };
+                self.last[c] = audible(x);
                 *out = (input * dry + x * wet) as f32;
             }
             *l = outputs[0];
