@@ -14,7 +14,7 @@ A device's kind is `au:<type>:<subtype>:<manufacturer>`, the three four-characte
 
 ## Parameters and editors
 
-Parameters are those of the unit's parameter tree. Changes made in the unit's own view reach the project as edits, and one gesture is one undo step where the view reports its start and end. **Open editor** shows the unit's view; a unit without one gets the system's generic parameter view. The window has a fixed size unless the unit's view changes it.
+Parameters are those of the unit's parameter tree. Changes made in the unit's own view reach the project as edits, and one gesture is one undo step where the view reports its start and end. **Open editor** shows the unit's view; a unit without one gets the system's generic parameter view. The window keeps the size the view had when it opened.
 
 ## AUv3 limits
 
