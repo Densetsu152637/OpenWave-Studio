@@ -202,8 +202,11 @@ mod platform {
         u16::try_from(size).unwrap_or(u16::MAX).max(1)
     }
 
-    // The run-loop fixtures only create the view.
-    #[cfg_attr(any(feature = "runloop", feature = "runloop_vst3"), allow(dead_code))]
+    // Each fixture library uses its own part of the view.
+    #[cfg_attr(
+        any(feature = "runloop", feature = "runloop_vst3", feature = "vst3"),
+        allow(dead_code)
+    )]
     impl ChildView {
         /// `parent` carries the host's X11 window id.
         pub fn create(parent: *mut c_void, width: u32, height: u32) -> Option<Self> {
