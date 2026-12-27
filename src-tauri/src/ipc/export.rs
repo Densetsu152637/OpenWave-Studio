@@ -143,11 +143,15 @@ impl IpcState {
             project = without_master_processing(&project);
         }
         let frames = usize::try_from(export_frames(&project)).unwrap_or(usize::MAX);
+        // The mix has a context of its own, so its plugin instances are gone before the stems
+        // make theirs.
+        let mix_ctx = ctx.for_offline();
         let mut mix = match range {
-            Some((start, end)) => render_range(&project, &ctx, MixerRef::Master, start, end),
-            None => render_project(&project, &ctx, frames),
+            Some((start, end)) => render_range(&project, &mix_ctx, MixerRef::Master, start, end),
+            None => render_project(&project, &mix_ctx, frames),
         }
         .map_err(|error| error.to_string())?;
+        drop(mix_ctx);
         let normalization = options
             .normalize
             .map(|normalize| scale(&mut mix, rate, normalize));

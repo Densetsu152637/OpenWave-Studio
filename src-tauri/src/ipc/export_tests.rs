@@ -204,7 +204,6 @@ fn export_stems_writes_one_file_per_strip_and_replaces_none() {
     assert_eq!(std::fs::read(&result.files[1]).unwrap(), before);
 }
 
-/// The notes of each track of the file, the tempo changes and the time signature.
 // A plugin keeps its tail (a reverb, a delay) from one render to the next, so the mix and every
 // stem need instances of their own.
 #[test]
@@ -216,49 +215,52 @@ fn export_stems_renders_each_file_with_its_own_plugin_instances() {
     let dir = tempfile::tempdir().unwrap();
     let state = IpcState::with_plugins(cache.clone());
     let target = CompilingTarget::default();
-    let ids = command(&state, &target, UiCommand::AllocIds { count: 2 });
-    let (track, device) = (TrackId(ids[0]), ow_model::DeviceId(ids[1]));
     let kind = format!("clap:{}", ow_plugin_fixtures::GAIN_ID);
-    edit(
-        &state,
-        &target,
-        EditCommand::InsertTrack {
-            index: 0,
-            bundle: Box::new(Owned {
-                item: Track {
-                    id: track,
-                    name: "Vocals".into(),
-                    color: 0,
-                    kind: TrackKind::Audio,
-                    strip: Strip {
-                        inserts: vec![device],
-                        ..Strip::default()
+    for (index, name) in ["Vocals", "Keys"].into_iter().enumerate() {
+        let ids = command(&state, &target, UiCommand::AllocIds { count: 2 });
+        let (track, device) = (TrackId(ids[0]), ow_model::DeviceId(ids[1]));
+        edit(
+            &state,
+            &target,
+            EditCommand::InsertTrack {
+                index,
+                bundle: Box::new(Owned {
+                    item: Track {
+                        id: track,
+                        name: name.into(),
+                        color: 0,
+                        kind: TrackKind::Audio,
+                        strip: Strip {
+                            inserts: vec![device],
+                            ..Strip::default()
+                        },
+                        instrument: None,
+                        input: None,
+                        monitor: Default::default(),
                     },
-                    instrument: None,
-                    input: None,
-                    monitor: Default::default(),
-                },
-                clips: vec![],
-                devices: vec![ow_model::Device {
-                    id: device,
-                    kind: kind.clone(),
-                    name: kind,
-                    enabled: true,
-                    params: Default::default(),
-                    state: vec![],
-                    sidechain: None,
-                }],
-                lanes: vec![],
-            }),
-        },
-    );
+                    clips: vec![],
+                    devices: vec![ow_model::Device {
+                        id: device,
+                        kind: kind.clone(),
+                        name: kind.clone(),
+                        enabled: true,
+                        params: Default::default(),
+                        state: vec![],
+                        sidechain: None,
+                    }],
+                    lanes: vec![],
+                }),
+            },
+        );
+    }
     let before = cache.instances_created();
     let request = options(&dir.path().join("song.wav"), ExportScope::Stems, None);
-    assert_eq!(state.export_mix(&request).unwrap().files.len(), 1);
-    // One for the mix and one for the only stem.
-    assert_eq!(cache.instances_created() - before, 2);
+    assert_eq!(state.export_mix(&request).unwrap().files.len(), 2);
+    // Two plugins, each made anew for the mix and for both stems.
+    assert_eq!(cache.instances_created() - before, 6);
 }
 
+/// The notes of each track of the file, the tempo changes and the time signature.
 fn reimport(path: &Path) -> midi::ImportedMidi {
     midi::import(&std::fs::read(path).unwrap()).unwrap()
 }
