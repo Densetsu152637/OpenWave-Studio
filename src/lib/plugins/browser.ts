@@ -21,13 +21,18 @@ export interface EffectTarget {
   strip: Pick<Strip, "inserts">;
 }
 
-export const pluginRows = (summary: Pick<PluginScanSummary, "plugins">): PluginRow[] =>
-  summary.plugins.map((descriptor) => ({
-    descriptor,
-    name: descriptor.name,
-    vendor: descriptor.vendor ?? "",
-    format: (descriptor.format ?? "").toUpperCase(),
-  }));
+export function pluginRows(summary: Pick<PluginScanSummary, "plugins">): PluginRow[] {
+  // Two files may provide one plugin: the first is the one the backend hosts.
+  const seen = new Set<string>();
+  return summary.plugins
+    .filter(({ kind }) => !seen.has(kind) && seen.add(kind))
+    .map((descriptor) => ({
+      descriptor,
+      name: descriptor.name,
+      vendor: descriptor.vendor ?? "",
+      format: (descriptor.format ?? "").toUpperCase(),
+    }));
+}
 
 /** The rows whose name or vendor contains `text`, ignoring case. */
 export function filterRows(rows: readonly PluginRow[], text: string): PluginRow[] {

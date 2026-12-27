@@ -236,12 +236,15 @@ impl Plugins {
         Ok(was_open)
     }
 
-    /// The usable plugins as device descriptors.
+    /// The usable plugins as device descriptors, one per kind: of two files that provide the same
+    /// plugin, the first, which is the one the cache instantiates.
     pub fn descriptors(&self) -> Vec<DeviceDescriptor> {
+        let mut seen = HashSet::new();
         self.cache
             .directory()
             .all()
             .iter()
+            .filter(|info| seen.insert(info.kind.clone()))
             .map(descriptor_of)
             .collect()
     }
@@ -565,6 +568,30 @@ mod tests {
         info.format = ow_plugin_host::Format::Vst3;
         let vst3 = editor::AVAILABLE && !cfg!(target_os = "linux");
         assert_eq!(descriptor_of(&info).editor, vst3.then_some(true));
+    }
+
+    #[test]
+    fn a_plugin_that_two_files_provide_is_described_once() {
+        let first = ow_plugin_host::scan::scan_in_process(&ow_plugin_fixtures::gain_path())
+            .expect("the gain fixture scans")
+            .remove(0);
+        let mut second = first.clone();
+        second.name = "Copy".into();
+        let cache = PluginCache::new(Arc::new(ThreadExecutor::new()));
+        cache.directory().set(vec![first.clone(), second]);
+        let dir = tempfile::tempdir().unwrap();
+        let plugins = Plugins::new(
+            cache,
+            ScanCommand::new("unused"),
+            dir.path().join(CACHE_FILE),
+        );
+        let named: Vec<(String, String)> = plugins
+            .descriptors()
+            .into_iter()
+            .map(|d| (d.kind, d.name))
+            .collect();
+        // The first one, which is the one the cache instantiates.
+        assert_eq!(named, [(first.kind, first.name)]);
     }
 
     #[test]
