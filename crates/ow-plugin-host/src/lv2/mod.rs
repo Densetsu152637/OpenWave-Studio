@@ -144,6 +144,13 @@ impl Audio {
         clamp_latency(frames.round().max(0.0) as u32, self.sample_rate)
     }
 
+    /// The latency after one block of what is in the input buffers: the port only holds a value
+    /// once the plugin has run. `None` when the plugin could not run.
+    fn probe(&mut self) -> Option<u32> {
+        let frames = self.max_block.min(512);
+        self.run(frames).then(|| self.latency())
+    }
+
     /// Runs `frames` (at most `max_block`) with what is in the input buffers.
     fn run(&mut self, frames: usize) -> bool {
         let Self {
@@ -389,12 +396,14 @@ pub struct Lv2Plugin {
 }
 
 /// A world, plugin and ports for the bundle and URI the scanner recorded.
-fn find(info: &PluginInfo, sample_rate: u32) -> Result<(World, Plugin, Ports), PluginError> {
+fn find(info: &PluginInfo) -> Result<(World, Plugin, Ports), PluginError> {
     let world = load(std::path::Path::new(&info.path)).map_err(failed)?;
     let plugin = world
         .plugin_by_uri(&info.id)
         .ok_or_else(|| failed(format!("{} is no longer in {}", info.id, info.path)))?;
-    let (ports, _) = guarded(|| ports(&world, &plugin, sample_rate)).map_err(failed)?;
+    let (ports, _) = guarded(|| ports(&world, &plugin))
+        .and_then(|described| described)
+        .map_err(failed)?;
     Ok((world, plugin, ports))
 }
 
@@ -406,7 +415,7 @@ impl Lv2Plugin {
         max_block: usize,
         state: Option<Vec<u8>>,
     ) -> Result<Arc<dyn HostedPlugin>, PluginError> {
-        let (world, plugin, found) = find(&info, sample_rate)?;
+        let (world, plugin, found) = find(&info)?;
         // A state the plugin refuses must not take the device away: it starts from its
         // defaults, and the model's values still apply.
         let audio =
@@ -422,11 +431,7 @@ impl Lv2Plugin {
             if let Some(state) = state.as_deref() {
                 let _ = audio.restore(state);
             }
-            // The port only holds a value once the plugin has run.
-            let frames = audio.max_block.min(512);
-            if audio.run(frames) {
-                latency = audio.latency();
-            }
+            latency = audio.probe().unwrap_or(latency);
         }
         Ok(Arc::new(Self {
             info,
@@ -564,10 +569,17 @@ impl HostedPlugin for Lv2Plugin {
             self.save_state()?
         };
         // The rate and the block bounds are fixed for the life of an LV2 instance.
-        let (world, plugin, found) = find(&self.info, sample_rate)?;
-        let audio = Audio::new(world, plugin, &found, sample_rate, max_block, Some(&state))
+        let (world, plugin, found) = find(&self.info)?;
+        let mut audio = Audio::new(world, plugin, &found, sample_rate, max_block, Some(&state))
             .map_err(failed)?;
-        let old = lock(&self.slot).audio.replace(audio);
+        let latency = audio.probe();
+        let mut slot = lock(&self.slot);
+        let old = slot.audio.replace(audio);
+        // Under the lock, so a processor still running the old instance cannot write after it.
+        if let Some(latency) = latency {
+            self.latency.store(latency, Ordering::Release);
+        }
+        drop(slot);
         drop(old);
         Ok(())
     }

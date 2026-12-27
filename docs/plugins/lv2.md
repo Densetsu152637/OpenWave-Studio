@@ -24,7 +24,7 @@ Each bundle is read, and each plugin in it instantiated and run once, in the sep
 - **MIDI** (notes and controllers) goes to the first atom input that accepts MIDI events.
 - **Audio**: the first two audio ports carry the stereo signal; a mono input gets the sum of both sides and a mono output is doubled. Further audio ports and CV ports are silent.
 - **Latency** reported on a latency port is compensated; a change recompiles the audio graph.
-- **Features**: URID map and unmap, options, bounded block length, worker and default state. A plugin that requires anything else is not listed. Worker replies can take up to about 100 ms, also in an export.
+- **Features**: URID map and unmap, options, bounded block length, worker and default state. A plugin that requires anything else is not listed, nor is one with a control port whose bounds are multiples of the sample rate (`lv2:sampleRate`, used by some LADSPA-derived bundles). Worker replies can take up to about 100 ms, also in an export.
 - **Stopping**: LV2 has no reset call, so the host sends "all sound off" and "all notes off"; an effect's tail rings out.
 - **Plugin windows**: native LV2 user interfaces (X11 and others) are not shown.
 

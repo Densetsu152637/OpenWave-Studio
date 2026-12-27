@@ -92,8 +92,9 @@ fn number(node: Option<&lilv::node::Node>) -> Option<f64> {
         .filter(|value| value.is_finite())
 }
 
-/// The plugin's ports, and its parameters in port order.
-pub(crate) fn ports(world: &World, plugin: &Plugin, sample_rate: u32) -> (Ports, Vec<ParamInfo>) {
+/// The plugin's ports, and its parameters in port order. An error says why OpenWave cannot host
+/// them.
+pub(crate) fn ports(world: &World, plugin: &Plugin) -> Result<(Ports, Vec<ParamInfo>), String> {
     let lilv = world.raw();
     let uri = |text: &str| lilv.new_uri(text);
     let core = |name: &str| lilv.new_uri(&format!("{LV2_CORE}{name}"));
@@ -132,18 +133,20 @@ pub(crate) fn ports(world: &World, plugin: &Plugin, sample_rate: u32) -> (Ports,
         }
         let name = port.name();
         let name = name.as_ref().and_then(|node| node.as_str());
+        // `livi` clamps a value to the bounds as written, so it cannot hold one of a port whose
+        // bounds are multiples of the sample rate.
+        if port.has_property(&per_rate) {
+            return Err(format!(
+                "control port \"{symbol}\" has lv2:sampleRate bounds, which OpenWave does not \
+                 support"
+            ));
+        }
         let range = port.range();
-        let scale = if port.has_property(&per_rate) {
-            f64::from(sample_rate)
-        } else {
-            1.0
-        };
         let is_toggle = port.has_property(&toggled);
-        let min = number(range.minimum.as_ref()).map_or(0.0, |value| value * scale);
-        let max = number(range.maximum.as_ref()).map_or(1.0, |value| value * scale);
-        let max = max.max(min);
+        let min = number(range.minimum.as_ref()).unwrap_or(0.0);
+        let max = number(range.maximum.as_ref()).unwrap_or(1.0).max(min);
         let default = number(range.default.as_ref())
-            .map_or(min, |value| value * scale)
+            .unwrap_or(min)
             .clamp(min, max);
         let mut choices = Vec::new();
         if port.has_property(&enumeration) {
@@ -176,7 +179,7 @@ pub(crate) fn ports(world: &World, plugin: &Plugin, sample_rate: u32) -> (Ports,
             read_only: false,
         });
     }
-    (ports, params)
+    Ok((ports, params))
 }
 
 /// The plugins of the bundle at `path`. Each one is instantiated and run once, so a library that
@@ -213,7 +216,7 @@ pub fn describe_bundle(path: &Path) -> Result<Vec<PluginInfo>, String> {
 fn describe(world: &World, plugin: &Plugin, path: &Path) -> Result<PluginInfo, String> {
     let lilv = world.raw();
     let raw = plugin.raw();
-    let (ports, params) = ports(world, plugin, SCAN_RATE);
+    let (ports, params) = ports(world, plugin)?;
     let latency = super::probe_latency(world, plugin, &ports, SCAN_RATE, SCAN_BLOCK)?;
     let counts = plugin.port_counts();
     let classes = raw.value(&lilv.new_uri(RDF_TYPE));
