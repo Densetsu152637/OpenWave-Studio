@@ -192,7 +192,12 @@ jobs:
           test "$(git rev-parse HEAD)" = "$VST3_SDK_COMMIT"
           git submodule update -q --init --depth 1 base cmake pluginterfaces public.sdk vstgui4
           generator=()
-          if [ "$RUNNER_OS" = macOS ]; then generator=(-G Xcode); fi
+          if [ "$RUNNER_OS" = macOS ]; then
+            # VSTGUI makes its warnings errors and uses what the newer Xcode deprecates
+            # (wstring_convert). Deprecations stay warnings in this SDK build.
+            quiet="-Wno-error=deprecated -Wno-error=deprecated-declarations"
+            generator=(-G Xcode "-DCMAKE_CXX_FLAGS=$quiet" "-DCMAKE_OBJCXX_FLAGS=$quiet")
+          fi
           cmake -S . -B build "${generator[@]}" -DCMAKE_BUILD_TYPE=Release \
             -DSMTG_CREATE_PLUGIN_LINK=OFF -DSMTG_RUN_VST_VALIDATOR=OFF \
             -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=OFF
