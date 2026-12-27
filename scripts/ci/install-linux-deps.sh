@@ -9,4 +9,6 @@ sudo apt-get install -y --no-install-recommends \
   build-essential curl file patchelf pkg-config libssl-dev libxdo-dev \
   libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
   libasound2-dev libjack-jackd2-dev \
-  libfuse2 rpm xdg-utils
+  libfuse2 rpm xdg-utils \
+  libgl-dev libx11-dev libx11-xcb-dev libxcb1-dev libxcb-icccm4-dev libxcb-dri2-0-dev \
+  libxcursor-dev libxrandr-dev libxkbcommon-dev

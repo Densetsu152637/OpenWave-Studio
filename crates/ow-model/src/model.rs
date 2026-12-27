@@ -18,6 +18,7 @@ pub use crate::automation::{
 };
 use crate::ids::{BusId, ClipId, DeviceId, LaneId, MarkerId, MediaId, PatternId, TrackId};
 use crate::keyed;
+pub use crate::pattern::{Pattern, Step, StepChannel};
 use crate::routing::PanLaw;
 use crate::time::{TempoMap, TimeSignatureMap};
 use crate::validate::MAX_ID;
@@ -320,24 +321,6 @@ pub struct TakeInfo {
     pub index: u32,
     /// Whether this take plays.
     pub active: bool,
-}
-
-/// A pattern shared by its instances: editing it changes every instance.
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Pattern {
-    /// Id.
-    pub id: PatternId,
-    /// Display name.
-    pub name: String,
-    /// Color as `0xRRGGBB`.
-    pub color: u32,
-    /// Length in beats (the instance loops it).
-    pub length: f64,
-    /// Notes, relative to the pattern start.
-    #[serde(default)]
-    pub notes: Vec<Note>,
 }
 
 /// An imported or recorded audio file inside the bundle.

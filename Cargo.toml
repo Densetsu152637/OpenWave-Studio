@@ -1,8 +1,7 @@
 [workspace]
 resolver = "3"
-# Cargo errors on explicit member paths that do not exist, so list only what exists. The stages
-# that create `plugins/ow-plugins` or `xtask` append them here explicitly.
-members = ["src-tauri", "crates/*"]
+# Cargo errors on explicit member paths that do not exist, so list only what exists.
+members = ["src-tauri", "crates/*", "plugins/ow-plugins", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -20,3 +19,9 @@ all = { level = "warn", priority = -1 }
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# The plugin bundles (`cargo xtask bundle-plugins`): one link per plugin, so no LTO.
+[profile.plugin]
+inherits = "release"
+lto = false
+codegen-units = 16
