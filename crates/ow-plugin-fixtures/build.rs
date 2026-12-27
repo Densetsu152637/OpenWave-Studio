@@ -52,6 +52,11 @@ fn main() {
         let library = build_cdylib(feature, release, &nested_target);
         install(&library, &bundles, name, extension);
     }
+    if cfg!(target_os = "macos") {
+        let folder = suffixed(&bundles, "-au");
+        let library = build_cdylib("au-bad", release, &nested_target);
+        install_component(&library, &folder.join("ow-fixture-bad.component"));
+    }
     if cfg!(target_os = "linux") {
         let (feature, name, extension) = RUNLOOP_FIXTURE;
         let folder = runloop_dir(&bundles);
@@ -62,9 +67,49 @@ fn main() {
 }
 
 fn runloop_dir(bundles: &Path) -> PathBuf {
+    suffixed(bundles, "-runloop")
+}
+
+fn suffixed(bundles: &Path, suffix: &str) -> PathBuf {
     let mut name = bundles.as_os_str().to_os_string();
-    name.push("-runloop");
+    name.push(suffix);
     PathBuf::from(name)
+}
+
+/// An Audio Unit component bundle: the registry reads the units it offers from its
+/// `Info.plist`.
+fn install_component(library: &Path, bundle: &Path) {
+    let bytes = fs::read(library).expect("read the built fixture");
+    let contents = bundle.join("Contents");
+    fs::create_dir_all(contents.join("MacOS")).expect("create the bundle");
+    write_if_changed(&contents.join("MacOS").join("ow-fixture-bad"), &bytes);
+    let unit = |subtype: &str, name: &str, factory: &str| {
+        format!(
+            "<dict>\n\
+             <key>type</key><string>aufx</string>\n\
+             <key>subtype</key><string>{subtype}</string>\n\
+             <key>manufacturer</key><string>OwFx</string>\n\
+             <key>name</key><string>OpenWave: {name}</string>\n\
+             <key>version</key><integer>65536</integer>\n\
+             <key>factoryFunction</key><string>{factory}</string>\n\
+             </dict>\n"
+        )
+    };
+    let info = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n<dict>\n\
+         <key>CFBundleExecutable</key><string>ow-fixture-bad</string>\n\
+         <key>CFBundleIdentifier</key><string>com.openwave.fixture.bad.component</string>\n\
+         <key>CFBundleName</key><string>ow-fixture-bad</string>\n\
+         <key>CFBundlePackageType</key><string>BNDL</string>\n\
+         <key>CFBundleVersion</key><string>1.0.0</string>\n\
+         <key>AudioComponents</key>\n<array>\n{}{}</array>\n\
+         </dict>\n</plist>\n",
+        unit("owcr", "Fixture Crash", "OwFixtureAuCrashFactory"),
+        unit("owhg", "Fixture Hang", "OwFixtureAuHangFactory"),
+    );
+    write_if_changed(&contents.join("Info.plist"), info.as_bytes());
 }
 
 /// The Cargo target folder this build writes under (`<target>` or `<target>/<triple>`).

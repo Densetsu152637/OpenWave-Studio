@@ -6,7 +6,7 @@ import type { ParamDescriptorDto } from "./ParamDescriptorDto";
  */
 export type DeviceDescriptor = { 
 /**
- * The `Device::kind` string, for example `builtin.synth` or `clap:com.vendor.plugin` or `vst3:<class id>`.
+ * The `Device::kind` string, for example `builtin.synth` or `clap:com.vendor.plugin`, `vst3:<class id>` or `au:aufx:lpas:appl`.
  */
 kind: string, 
 /**

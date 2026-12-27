@@ -96,7 +96,7 @@ pub struct ParamDescriptorDto {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct DeviceDescriptor {
-    /// The `Device::kind` string, for example `builtin.synth` or `clap:com.vendor.plugin` or `vst3:<class id>`.
+    /// The `Device::kind` string, for example `builtin.synth` or `clap:com.vendor.plugin`, `vst3:<class id>` or `au:aufx:lpas:appl`.
     pub kind: String,
     /// Name shown in menus and panels.
     pub name: String,
