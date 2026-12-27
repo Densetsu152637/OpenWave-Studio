@@ -97,7 +97,6 @@ The size of a debug target dir is **not measured** yet; measure the first build 
 
 ## Plan text (revision 6, verbatim)
 
-
 Revision: 2026-11-29, revision 6 (stages 15 and 16 done, deferred 22b improvements adopted; earlier: stage 12 started after the MVP and editor tracks; earlier: MVP track added at the owner's request; earlier: critic rounds 1–3, owner answers 1, 2 and 4)
 
 Resumed 2026-11-23: the owner asked to continue on `experimental` until a minimum viable product exists with only the minimum features; see the [MVP track](#mvp-track-owner-request-2026-11-23), which runs before stage 12. (Previously paused after stage 11 at `661350c`. Owner checks still open: PR #3 merge and a stable `v*` tag for the `updater-main` feed; manual update procedures for stages 3–4; stage 9 device checks on macOS/Linux, real unplug, real MIDI hardware; open question 1.)
