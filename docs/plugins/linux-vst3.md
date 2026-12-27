@@ -23,7 +23,7 @@ Earlier versions recorded that a VST3 plugin has no editor on Linux. The scan ca
 
 ## Testing with the SDK examples
 
-CI builds the VST3 SDK examples AGain, ADelay, Note Expression Synth and HostChecker from a pinned commit and hosts them on Linux, Windows and macOS (the `vst3-sdk` job in `.github/workflows/ci.yml`). HostChecker reports a latency of 256 samples; the other three report none.
+CI builds the VST3 SDK examples AGain, ADelay, Note Expression Synth and HostChecker from a pinned commit and hosts them on Linux, Windows and macOS (the `vst3-sdk` job in `.github/workflows/ci.yml`). All four report no latency when they are created. HostChecker takes one from its "Latency" parameter: the test sets 0.625 s, sets the plugin up again and expects 30 000 samples at 48 kHz.
 
 To run the same tests locally you need CMake and a C++ toolchain, and on Linux the packages the CI job installs. Build the four examples from the commit the workflow names (`VST3_SDK_COMMIT`):
 

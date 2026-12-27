@@ -380,10 +380,11 @@ fn sdk_note_expression_synth() {
     sdk_state_round_trip(&example, param, 25.0);
 }
 
-/// The case with a latency the host has to compensate.
+/// The case with a latency the host has to compensate. HostChecker takes the latency from its
+/// `Latency` parameter (in seconds) and reports it once it is set up again.
 #[test]
 fn sdk_host_checker() {
-    let Some(example) = sdk_example("host-checker.vst3", "VST3 Host Checker", 256) else {
+    let Some(example) = sdk_example("host-checker.vst3", "VST3 Host Checker", 0) else {
         return;
     };
     let mut processor = example.plugin.processor();
@@ -399,4 +400,22 @@ fn sdk_host_checker() {
         .expect("the checker has a bypass")
         .id;
     sdk_state_round_trip(&example, param, 1.0);
+
+    let latency = example
+        .plugin
+        .info()
+        .params
+        .iter()
+        .find(|p| p.name == "Latency")
+        .expect("the checker has a latency parameter")
+        .id;
+    // 0.625 s is 30 000 frames at 48 kHz.
+    example
+        .plugin
+        .set_params(&BTreeMap::from([(latency, 0.625)]));
+    run(processor.as_mut(), &impulse(), &impulse(), &[]);
+    // A new block size sets the plugin up again, as a change of the audio device does.
+    example.plugin.configure(RATE, BLOCK * 2).unwrap();
+    assert_eq!(example.plugin.latency_frames(), 30_000);
+    println!("VST3 Host Checker: latency 30000 after it was set");
 }
