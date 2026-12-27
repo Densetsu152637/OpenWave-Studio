@@ -779,6 +779,62 @@ mod tests {
     }
 
     #[test]
+    fn sampler_load_pad_all_sixteen_survive_save_and_reopen_and_bad_files_are_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = IpcState::new();
+        let target = CompilingTarget::default();
+        let drum = add_track(&state, &target, "builtin.drum");
+        let file = fixture().with_file_name("samples").join("tone_low.wav");
+        let pad = |pad: u8, path: &std::path::Path| SamplerLoad::Pad {
+            pad,
+            path: path.to_string_lossy().into_owned(),
+            one_shot: true,
+        };
+        let loaded = |state: &IpcState| -> Vec<u8> {
+            let Some(saved) = saved_state(state, drum) else {
+                return Vec::new();
+            };
+            let SamplerSource::Drum { pads } = saved.source else {
+                panic!("a drum state");
+            };
+            pads.iter().map(|p| p.pad).collect()
+        };
+        for p in 0..16 {
+            state.sampler_load(drum, &pad(p, &file), &target).unwrap();
+            assert_eq!(loaded(&state), (0..=p).collect::<Vec<_>>());
+        }
+
+        // A file that is missing or is not audio is an error and changes nothing.
+        let text = dir.path().join("not_audio.wav");
+        std::fs::write(&text, b"not audio").unwrap();
+        let before = saved_state(&state, drum).unwrap();
+        for bad in [dir.path().join("absent.wav"), text] {
+            assert!(state.sampler_load(drum, &pad(3, &bad), &target).is_err());
+        }
+        assert!(
+            state
+                .sampler_load(drum, &SamplerLoad::ClearPad { pad: 16 }, &target)
+                .is_err()
+        );
+        assert_eq!(saved_state(&state, drum).unwrap(), before);
+
+        let bundle = dir.path().join("kit.owave");
+        state.project_save(Some(&bundle), &target).unwrap();
+        let reopened = IpcState::new();
+        let target = CompilingTarget::default();
+        reopened.project_open(&bundle, &target).unwrap();
+        assert_eq!(saved_state(&reopened, drum).unwrap(), before);
+
+        // Each pad clears without disturbing the others.
+        for p in 0..16 {
+            reopened
+                .sampler_load(drum, &SamplerLoad::ClearPad { pad: p }, &target)
+                .unwrap();
+            assert_eq!(loaded(&reopened), (p + 1..16).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
     fn sampler_load_pad_fills_drum_pads_one_at_a_time() {
         let state = IpcState::new();
         let target = CompilingTarget::default();
