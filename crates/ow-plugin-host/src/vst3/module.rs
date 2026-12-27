@@ -3,8 +3,10 @@
 //! The layout follows the VST3 module format: on Windows a `.vst3` is a DLL (or a bundle folder
 //! with the DLL in `Contents/<arch>-win`), on macOS a bundle with the binary in
 //! `Contents/MacOS`, on Linux a bundle with the library in `Contents/<arch>-linux`. The module
-//! entry point (`InitDll`, `BundleEntry`, `ModuleEntry`) runs once per load and the exit point
-//! never does: plugin libraries stay loaded for the life of the process, like CLAP's.
+//! entry point (`InitDll`, `BundleEntry`, `ModuleEntry`) runs once per load. Plugin libraries
+//! stay loaded for the life of the process, like CLAP's; on Windows their exit point (`ExitDll`)
+//! runs when the plugin main thread is done with them ([`super::exit_modules`]), so a module
+//! does not take its toolkit down from a static destructor while the process ends.
 
 #![allow(unsafe_code)]
 
@@ -114,6 +116,22 @@ pub(super) fn load(path: &Path) -> Result<Rc<Module>, String> {
             .insert(path.to_path_buf(), Rc::clone(&module));
     });
     Ok(module)
+}
+
+/// Runs `ExitDll` of every module this thread loaded and forgets them (Windows).
+pub(super) fn exit_all() {
+    #[cfg(windows)]
+    for (_, module) in MODULES.with(|modules| std::mem::take(&mut *modules.borrow_mut())) {
+        // SAFETY: `ExitDll` is the optional VST3 module exit point, paired with the `InitDll`
+        // that ran when this thread loaded the module; the caller saw no instance left.
+        if let Ok(exit) = unsafe {
+            module
+                ._library
+                .get::<unsafe extern "system" fn() -> bool>(b"ExitDll\0")
+        } {
+            unsafe { exit() };
+        }
+    }
 }
 
 fn open(path: &Path) -> Result<Module, String> {

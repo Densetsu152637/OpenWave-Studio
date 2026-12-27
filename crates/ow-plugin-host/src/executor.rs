@@ -134,6 +134,8 @@ fn run_jobs(receiver: &mpsc::Receiver<Job>, _sleeper: Sleeper) {
     while let Ok(job) = receiver.recv() {
         job();
     }
+    // The thread's plugin modules are done with it.
+    crate::vst3::exit_modules();
 }
 
 /// On Linux the thread sleeps in the run loop's `poll`, so a job is announced by a byte on a

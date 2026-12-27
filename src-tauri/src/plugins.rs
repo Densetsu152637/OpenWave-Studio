@@ -500,6 +500,8 @@ pub fn start_background(app: &AppHandle) {
 pub fn shutdown(app: &AppHandle) {
     app.state::<Plugins>().stop.store(true, Ordering::Release);
     app.state::<IpcState>().release_plugins();
+    // The app exits on the thread the plugins ran on (Windows), with their instances released.
+    ow_plugin_host::vst3::exit_modules();
 }
 
 /// Helpers for tests that need the scanner child.

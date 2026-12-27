@@ -1279,16 +1279,29 @@ impl IPluginFactory3Trait for Factory {
 // ---------------------------------------------------------------------------------------------
 // Module entry points
 
+/// How many `InitDll` calls have no `ExitDll` yet.
+#[cfg(target_os = "windows")]
+static ENTRIES: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
 #[cfg(target_os = "windows")]
 #[unsafe(no_mangle)]
 extern "system" fn InitDll() -> bool {
+    ENTRIES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     true
 }
 
 #[cfg(target_os = "windows")]
 #[unsafe(no_mangle)]
 extern "system" fn ExitDll() -> bool {
+    ENTRIES.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     true
+}
+
+/// Test hook: the module entry calls not yet matched by an exit call.
+#[cfg(target_os = "windows")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ow_fixture_open_entries() -> i32 {
+    ENTRIES.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 #[cfg(target_os = "macos")]
