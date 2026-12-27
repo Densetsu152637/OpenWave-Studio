@@ -160,6 +160,99 @@ jobs:
         with:
           command: check licenses
 
+  # Every exported plugin, as built for release, against both plugin validators
+  # (docs/plugins/export.md).
+  plugins:
+    needs: detect
+    if: needs.detect.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            clap_validator: ubuntu-22.04
+            clap_validator_sha256: 49edadcfb407ea0dd946ce418300e853fbd2660fa4b0d00e4f19ff8eef24ad90
+          - os: windows-latest
+            clap_validator: windows
+            clap_validator_sha256: d935c3af0a45c3911ea2e900f4aa5d6709dac82bb485f0c4ce28648ab2cd0c10
+          - os: macos-latest
+            clap_validator: macos-universal
+            clap_validator_sha256: bbec8cd7d18274e549d5d8c12ece3cec54be966129388dd2e742b9957f2ba9f1
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      # free-audio/clap-validator release 0.4.1 (commit 152b9823e992d782c5c1fd33bca0295478b919aa).
+      CLAP_VALIDATOR: clap-validator-0.4.1-127-g152b982-${{ matrix.clap_validator }}
+      # steinbergmedia/vst3sdk 3.8.1.
+      VST3_SDK_SHA: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - if: runner.os == 'Linux'
+        run: bash scripts/ci/install-linux-deps.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: plugins
+      - name: Bundle every plugin
+        run: cargo xtask bundle-plugins
+      - name: Fetch clap-validator
+        env:
+          SHA256: ${{ matrix.clap_validator_sha256 }}
+        run: |
+          zip="$RUNNER_TEMP/clap-validator.zip"
+          curl -fsSL --retry 5 -o "$zip" \
+            "https://github.com/free-audio/clap-validator/releases/download/0.4.1/$CLAP_VALIDATOR.zip"
+          echo "$SHA256  $zip" | if command -v sha256sum > /dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi
+          mkdir "$RUNNER_TEMP/clap-validator"
+          if [ "$RUNNER_OS" = Windows ]; then
+            "$SYSTEMROOT/System32/tar.exe" -xf "$zip" -C "$RUNNER_TEMP/clap-validator"
+          else
+            unzip -q "$zip" -d "$RUNNER_TEMP/clap-validator"
+          fi
+      - name: Build the VST3 SDK validator
+        run: |
+          sdk="$RUNNER_TEMP/vst3sdk"
+          git init -q "$sdk"
+          git -C "$sdk" fetch -q --depth 1 https://github.com/steinbergmedia/vst3sdk.git "$VST3_SDK_SHA"
+          git -C "$sdk" checkout -q FETCH_HEAD
+          git -C "$sdk" remote add origin https://github.com/steinbergmedia/vst3sdk.git
+          git -C "$sdk" submodule update -q --init --depth 1 base cmake pluginterfaces public.sdk
+          cmake -S "$sdk" -B "$sdk/build" -DCMAKE_BUILD_TYPE=Release \
+            -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF \
+            -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=ON -DSMTG_RUN_VST_VALIDATOR=OFF
+          cmake --build "$sdk/build" --config Release --target validator --parallel
+      - name: Validate every plugin
+        run: |
+          clap="$(find "$RUNNER_TEMP/clap-validator" -type f \( -name clap-validator -o -name clap-validator.exe \) | head -n 1)"
+          vst3="$(find "$RUNNER_TEMP/vst3sdk/build" -type f \( -name validator -o -name validator.exe \) | head -n 1)"
+          chmod +x "$clap" "$vst3"
+          failed=()
+          count=0
+          while IFS= read -r name; do
+            count=$((count + 1))
+            echo "::group::$name"
+            if [ "$RUNNER_OS" = macOS ]; then
+              for format in clap vst3; do
+                codesign --verify --deep --strict --verbose=2 "target/bundled/$name.$format" || failed+=("$name.$format signature")
+              done
+            fi
+            "$clap" validate "target/bundled/$name.clap" || failed+=("$name.clap")
+            "$vst3" "target/bundled/$name.vst3" || failed+=("$name.vst3")
+            echo "::endgroup::"
+            echo "validated $name"
+          done < <(cargo xtask plugin-names | tr -d '\r')
+          if [ "$count" -eq 0 ] || [ "${#failed[@]}" -gt 0 ]; then
+            printf '::error::failed: %s\n' "${failed[@]:-no plugins found}"
+            exit 1
+          fi
+
   web:
     needs: detect
     if: needs.detect.outputs.web == 'true'
@@ -198,7 +291,7 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [detect, docs, workflows, rust, deny, web, source]
+    needs: [detect, docs, workflows, rust, deny, plugins, web, source]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
