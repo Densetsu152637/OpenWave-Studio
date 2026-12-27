@@ -5,6 +5,7 @@ import type { Clip } from "./Clip";
 import type { Device } from "./Device";
 import type { Marker } from "./Marker";
 import type { MediaItem } from "./MediaItem";
+import type { MidiMapping } from "./MidiMapping";
 import type { Pattern } from "./Pattern";
 import type { ProjectSettings } from "./ProjectSettings";
 import type { SignatureChangeJson } from "./SignatureChangeJson";
@@ -68,6 +69,11 @@ automation: Array<AutomationLane>,
  * Markers.
  */
 markers: Array<Marker>, 
+/**
+ * MIDI learn mappings, in the order they were made (format version 5). A control change
+ * drives every mapping it matches.
+ */
+midi_mappings: Array<MidiMapping>, 
 /**
  * Next id [`alloc_id`](Self::alloc_id) hands out; above every id in use.
  */

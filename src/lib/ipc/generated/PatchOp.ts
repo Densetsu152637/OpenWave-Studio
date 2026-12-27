@@ -11,6 +11,7 @@ import type { Marker } from "./Marker";
 import type { MarkerId } from "./MarkerId";
 import type { MediaId } from "./MediaId";
 import type { MediaItem } from "./MediaItem";
+import type { MidiMapping } from "./MidiMapping";
 import type { Pattern } from "./Pattern";
 import type { PatternId } from "./PatternId";
 import type { Project } from "./Project";
@@ -133,4 +134,8 @@ marker: Marker, } | { "op": "remove_marker",
 /**
  * The marker.
  */
-id: MarkerId, };
+id: MarkerId, } | { "op": "set_midi_mappings", 
+/**
+ * Every mapping, in order.
+ */
+mappings: Array<MidiMapping>, };
