@@ -19,8 +19,8 @@
 //! on the control thread at compile; it is bounded ([`MAX_NOTES`]) so a hostile project (a
 //! tiny pattern under a very long clip) cannot exhaust memory.
 
-use ow_dsp::instruments::drum::sequencer::{self, Channel, Grid, Hit, StepSpec};
 use ow_dsp::instruments::drum;
+use ow_dsp::instruments::drum::sequencer::{self, Channel, Grid, Hit, StepSpec};
 use ow_model::{Clip, ClipContent, Note, Pattern, Project, TrackId};
 
 /// Most notes one instance expands to; later loops are dropped.
