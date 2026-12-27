@@ -60,9 +60,8 @@ impl<const K: usize> ProcessContext<OwPlugin<K>> for Context {
     }
     fn try_send_event(
         &mut self,
-        event: NoteEvent<()>,
+        _event: NoteEvent<()>,
     ) -> Result<(), (NoteEvent<()>, SendEventError)> {
-        drop(event);
         Ok(())
     }
     fn set_latency_samples(&self, _samples: u32) {}
