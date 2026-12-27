@@ -138,6 +138,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: bash scripts/ci/collect-dist.sh "$ID" "$TAURI_TARGET" "$VERSION"
       # The built-in devices as CLAP and VST3 plugins, one zip per platform (docs/plugins/export.md).
+      # On macOS the script also builds the AUv2 components (scripts/ci/bundle-au.sh, needs CMake).
       - name: Package plugins
         env:
           ID: ${{ matrix.id }}
