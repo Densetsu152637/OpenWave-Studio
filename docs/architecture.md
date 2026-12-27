@@ -6,7 +6,7 @@ Implementation plan: [docs/plans/openwave-studio.md](plans/openwave-studio.md). 
 
 ## 1. Problem and requirements
 
-OpenWave Studio is a free, open source (MIT) and portable digital audio workstation for Windows, macOS and Linux, built with Tauri v2: a Rust core and a web UI in the system webview.
+OpenWave Studio is a free, source-available (AGPL + No AI License) and portable digital audio workstation for Windows, macOS and Linux, built with Tauri v2: a Rust core and a web UI in the system webview.
 
 Functional requirements:
 
@@ -18,7 +18,7 @@ Functional requirements:
 
 Non-goals for the first major version: VST2 (hosting or export), AAX, mobile platforms, collaboration or cloud sync, video tracks, notation editing, MP3 export (see section 11), and bundling the WebView2 runtime.
 
-Constraints: the application is under the MIT + No AI License (MIT terms plus an AI-vendor exclusion), so every linked dependency in official binaries must be MIT-compatible (permissive, or file-level copyleft such as MPL-2.0). Official binaries are built by GitHub Actions on hosted runners.
+Constraints: the application is under the AGPL + No AI License, whose extra terms conflict with GPL-family code, so every linked dependency in official binaries must be permissive or file-level copyleft such as MPL-2.0. Official binaries are built by GitHub Actions on hosted runners.
 
 ## 2. Repository layout
 
@@ -180,7 +180,7 @@ Implemented (slice M9, VST3 and editors): the `vst3` crate gives bindings only, 
 
 ## 9. Plugin export (OpenWave devices in other DAWs)
 
-Decision: **export built-in instruments and effects as CLAP and VST3 on all platforms, plus AUv2 on macOS, all under MIT.**
+Decision: **export built-in instruments and effects as CLAP and VST3 on all platforms, plus AUv2 on macOS, all under the AGPL + No AI License.**
 
 - Framework: **nice-plug** ([codeberg.org/RustAudio/nice-plug](https://codeberg.org/RustAudio/nice-plug), ISC, crates.io 0.4.x), the community-maintained successor to nih-plug, which its author has put in maintenance mode ([nih-plug README](https://github.com/robbert-vdh/nih-plug)). Upstream nih-plug's VST3 export uses `vst3-sys`, which is GPLv3, so its VST3 binaries must comply with GPLv3. nice-plug's `vst3` feature instead depends on `vst3 = "0.3.0"` (verified in `crates/nice-plug/Cargo.toml` on 2026-11-22), the MIT/Apache-2.0 coupler-rs bindings.
 - Steinberg moved the VST 3 SDK to the MIT license with version 3.8 (October 2025) and no longer offers the GPLv3/proprietary options ([VST 3 license page](https://steinbergmedia.github.io/vst3_dev_portal/pages/VST+3+Licensing/VST3+License); [3.8.0 change log](https://steinbergmedia.github.io/vst3_dev_portal/pages/Versions/Version+3.8.0.html); [Sound On Sound](https://www.soundonsound.com/news/steinberg-adopt-mit-license-vst3)). The "VST" name and logo remain Steinberg trademarks: OpenWave uses "VST3" only as a descriptive format name, does not use the logo, and checks Steinberg's usage guidelines before the first plugin release.
@@ -240,7 +240,7 @@ macOS App Translocation (more important without notarization, since every browse
 
 ## 11. Media, time-stretch and export
 
-- Decoding: `symphonia` (MPL-2.0, file-level copyleft, compatible with MIT distribution): WAV, AIFF, FLAC, MP3, Ogg Vorbis, AAC/ALAC where supported.
+- Decoding: `symphonia` (MPL-2.0, file-level copyleft, compatible with this project's distribution): WAV, AIFF, FLAC, MP3, Ogg Vorbis, AAC/ALAC where supported.
 - Sample-rate conversion: `rubato` (MIT OR Apache-2.0).
 - Implemented (stage 11): `symphonia` 0.6 with only the wav, aiff, flac, mp3, ogg, vorbis, pcm and id3 features (no AAC/ALAC yet). Import resamples to the project rate and stores `audio/<hash>.wav` as 32-bit float WAV, where the hash covers the source bytes and the project rate (so re-importing the same file at the same rate deduplicates); the whole decoded file is held in memory during import, bounded by `ImportLimits` (default 2^27 samples, 2 GiB file, 8 channels). Peak files `cache/<hash>.owpk` carry a versioned header and three min/max levels (64, 512, 4096 frames per entry, min/max over all channels). Clips up to 30 s (configurable) play from memory; longer ones stream through a prefetch thread and two `rtrb` block rings, the stream has two lanes (each its own pair of rings and read position); `seek_hint(frame)` aims the spare lane while playback continues undisturbed, and a read at exactly that frame switches lanes with no underrun (a gapless loop wrap), while any other discontinuity re-aims the active lane and is silent until the disk thread catches up. Resampling aligns the output to the input time grid (checked against an analytic sine), refuses results over the sample limit before allocating, and bundle WAV headers are clamped to the file; writes into the bundle use unique temp files, sync and rename.
 - Time-stretch and pitch-shift: `signalsmith-stretch` (MIT) for warp, smart tempo and real-time key changes; rendered stretch results are cached under `cache/`. Rubber Band was rejected (GPL).

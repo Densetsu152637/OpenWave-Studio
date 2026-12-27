@@ -58,7 +58,7 @@ Expand-Archive $zip -DestinationPath "$HOME\asio-sdk-2.3.4"
 $env:CPAL_ASIO_DIR = "$HOME\asio-sdk-2.3.4\ASIOSDK"
 ```
 
-A binary built this way is yours to use under GPLv3; do not redistribute it under the MIT license. CI builds `ow-io` with the feature on the Windows runner (build only, nothing is published) so the feature keeps compiling; the default build contains no ASIO code, and `cargo tree -p ow-io -e features` shows no `asio`.
+A binary built this way is for your own use; do not redistribute it, because the GPLv3 conflicts with the No AI terms of this project's license. CI builds `ow-io` with the feature on the Windows runner (build only, nothing is published) so the feature keeps compiling; the default build contains no ASIO code, and `cargo tree -p ow-io -e features` shows no `asio`.
 
 ## Notices
 
