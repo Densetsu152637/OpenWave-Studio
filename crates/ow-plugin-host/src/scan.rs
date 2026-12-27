@@ -1,5 +1,5 @@
-//! Finding plugins (CLAP and VST3 files, Audio Units in the component registry) and scanning
-//! them out of process.
+//! Finding plugins (CLAP, VST3 and, on Linux, LV2 files, Audio Units in the component
+//! registry) and scanning them out of process.
 //!
 //! A scan loads each candidate in a child process (`ow-scan <file>`, or the app's own
 //! `openwave-studio --scan-plugin <file>`): loading a plugin and instantiating it to read its
@@ -69,7 +69,7 @@ pub fn run_child(path: &Path) -> i32 {
 }
 
 /// Scans `path` in this process and returns the plugins (what `run_child` prints). The format
-/// follows the file's extension (`.clap` or `.vst3`), or the `au:` prefix. A crashing plugin crashes the caller:
+/// follows the file's extension (`.clap`, `.vst3` or `.lv2`), or the `au:` prefix. A crashing plugin crashes the caller:
 /// tests and tools that need isolation use [`Scanner`].
 pub fn scan_in_process(path: &Path) -> Result<Vec<PluginInfo>, String> {
     let executor: Arc<dyn MainThreadExecutor> = Arc::new(InlineExecutor::new());
@@ -77,7 +77,9 @@ pub fn scan_in_process(path: &Path) -> Result<Vec<PluginInfo>, String> {
         Some(Format::Vst3) => vst3::describe_file(&executor, path),
         Some(Format::Clap) => clap::describe_file(&executor, path),
         Some(Format::Au) => au::describe(&path.to_string_lossy()),
-        None => Err("not a CLAP or VST3 plugin file (expected .clap or .vst3)".into()),
+        #[cfg(target_os = "linux")]
+        Some(Format::Lv2) => crate::lv2::describe_bundle(path),
+        _ => Err("not a plugin file (expected .clap, .vst3 or, on Linux, .lv2)".into()),
     }
 }
 
@@ -95,6 +97,8 @@ pub fn format_of(path: &Path) -> Option<Format> {
         Some(Format::Clap)
     } else if extension.eq_ignore_ascii_case("vst3") {
         Some(Format::Vst3)
+    } else if cfg!(target_os = "linux") && extension.eq_ignore_ascii_case("lv2") {
+        Some(Format::Lv2)
     } else {
         None
     }
@@ -379,14 +383,28 @@ impl Scanner {
 }
 
 /// Size and modification time (milliseconds since the epoch) of a plugin file; for a macOS
-/// bundle, of its executable.
+/// bundle, of its executable; for an LV2 bundle folder, of all the files directly in it (their
+/// total size and newest time), so a repaired Turtle file or library is scanned again.
 pub fn fingerprint(path: &Path) -> Option<(u64, u64)> {
     if format_of(path) == Some(Format::Au) {
         let id = au::ComponentId::parse_path(path.to_str()?)?;
         return Some((0, u64::from(au::version_of(id)?)));
     }
+    if path.is_dir() && format_of(path) == Some(Format::Lv2) {
+        let mut total = (0_u64, 0_u64);
+        for entry in fs::read_dir(path).ok()?.flatten() {
+            if let Some((size, modified)) = file_print(&entry.path()) {
+                total = (total.0.saturating_add(size), total.1.max(modified));
+            }
+        }
+        return Some(total);
+    }
     let file = executable_of(path);
-    let meta = fs::metadata(file.as_deref().unwrap_or(path)).ok()?;
+    file_print(file.as_deref().unwrap_or(path))
+}
+
+fn file_print(path: &Path) -> Option<(u64, u64)> {
+    let meta = fs::metadata(path).ok()?;
     let modified = meta
         .modified()
         .ok()?
@@ -439,7 +457,7 @@ fn is_plugin_name(path: &Path) -> bool {
     format_of(path).is_some()
 }
 
-/// The plugin files under `roots`: files or bundle folders named `*.clap` or `*.vst3`, found up to
+/// The plugin files under `roots`: files or bundle folders named `*.clap`, `*.vst3` or (Linux) `*.lv2`, found up to
 /// [`MAX_DEPTH`] folders down, in path order. A root that is itself a plugin file counts. The
 /// root [`au::REGISTRY`] stands for every installed Audio Unit.
 pub fn candidates(roots: &[PathBuf]) -> Vec<PathBuf> {
@@ -484,8 +502,8 @@ pub fn candidates(roots: &[PathBuf]) -> Vec<PathBuf> {
     found
 }
 
-/// The folders CLAP and VST3 plugins are installed in on this OS, plus those of `CLAP_PATH` and
-/// `VST3_PATH`.
+/// The folders plugins are installed in on this OS, plus those of `CLAP_PATH`, `VST3_PATH` and,
+/// on Linux, `LV2_PATH`.
 pub fn default_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
     #[cfg(windows)]
@@ -519,9 +537,20 @@ pub fn default_paths() -> Vec<PathBuf> {
             let home = PathBuf::from(home);
             paths.push(home.join(".clap"));
             paths.push(home.join(".vst3"));
+            paths.push(home.join(".lv2"));
+        }
+        for system in [
+            "/usr/lib/lv2",
+            "/usr/lib64/lv2",
+            "/usr/lib/x86_64-linux-gnu/lv2",
+            "/usr/lib/aarch64-linux-gnu/lv2",
+            "/usr/local/lib/lv2",
+        ] {
+            paths.push(PathBuf::from(system));
         }
     }
-    for variable in ["CLAP_PATH", "VST3_PATH"] {
+    let lv2_path = cfg!(target_os = "linux").then_some("LV2_PATH");
+    for variable in ["CLAP_PATH", "VST3_PATH"].into_iter().chain(lv2_path) {
         if let Some(extra) = std::env::var_os(variable) {
             paths.extend(std::env::split_paths(&extra));
         }

@@ -1,12 +1,12 @@
 //! What the scanner learns about a plugin file, and the scan cache's record format.
 //!
-//! Everything here is plain serialisable data with no format-specific types, so CLAP, VST3 and
-//! Audio Units fill the same records: [`PluginInfo`] is one plugin, [`FileRecord`] is one scanned
+//! Everything here is plain serialisable data with no format-specific types, so CLAP, VST3,
+//! Audio Units and LV2 fill the same records: [`PluginInfo`] is one plugin, [`FileRecord`] is one scanned
 //! file with its outcome, [`ScanCache`] is the `plugin-cache.json` file.
 //!
 //! A plugin's `kind` is what projects store in `Device::kind`: `clap:<plugin id>`,
-//! `vst3:<class id>` (the class id as 32 hexadecimal digits) or `au:<type>:<subtype>:<maker>`
-//! (see [`crate::au`]).
+//! `vst3:<class id>` (the class id as 32 hexadecimal digits), `au:<type>:<subtype>:<maker>`
+//! (see [`crate::au`]) or `lv2:<plugin URI>`.
 
 use serde::{Deserialize, Serialize};
 
@@ -24,15 +24,18 @@ pub enum Format {
     Vst3,
     /// Audio Unit (v2 or v3).
     Au,
+    /// LV2 (hosted on Linux only).
+    Lv2,
 }
 
 impl Format {
-    /// The prefix of `Device::kind` values (`clap`, `vst3`, `au`).
+    /// The prefix of `Device::kind` values (`clap`, `vst3`, `au`, `lv2`).
     pub const fn prefix(self) -> &'static str {
         match self {
             Self::Clap => "clap",
             Self::Vst3 => "vst3",
             Self::Au => "au",
+            Self::Lv2 => "lv2",
         }
     }
 
@@ -55,6 +58,7 @@ pub fn parse_kind(kind: &str) -> Option<(Format, &str)> {
         "clap" => Format::Clap,
         "vst3" => Format::Vst3,
         "au" => Format::Au,
+        "lv2" => Format::Lv2,
         _ => return None,
     };
     (!id.is_empty()).then_some((format, id))
@@ -107,7 +111,7 @@ impl ParamInfo {
 pub struct PluginInfo {
     /// The format.
     pub format: Format,
-    /// `Device::kind`: `clap:<id>`, `vst3:<class id>` or `au:<type>:<subtype>:<maker>`.
+    /// `Device::kind`: `clap:<id>`, `vst3:<class id>`, `au:<type>:<subtype>:<maker>` or `lv2:<uri>`.
     pub kind: String,
     /// The plugin's own identifier.
     pub id: String,
@@ -244,6 +248,7 @@ mod tests {
         assert_eq!(kind_of(Format::Clap, "com.x.y"), "clap:com.x.y");
         assert_eq!(parse_kind("clap:com.x.y"), Some((Format::Clap, "com.x.y")));
         assert_eq!(parse_kind("vst3:AB"), Some((Format::Vst3, "AB")));
+        assert_eq!(parse_kind("lv2:urn:x:y"), Some((Format::Lv2, "urn:x:y")));
         assert_eq!(parse_kind("builtin.synth"), None);
         assert_eq!(parse_kind("clap:"), None);
         assert_eq!(

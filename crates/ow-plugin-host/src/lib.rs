@@ -9,11 +9,12 @@
 //!   thread" ([`executor`]).
 //! * [`HostedPlugin`] / [`PluginProcessor`]: one instance, split into the control-side object
 //!   and the audio-thread half ([`hosted`]). [`clap`] implements them on `clack-host`,
-//!   [`vst3`] on the `vst3` crate's bindings and [`au`] on `AUAudioUnit` (macOS).
+//!   [`vst3`] on the `vst3` crate's bindings, [`au`] on `AUAudioUnit` (macOS) and, on Linux, `lv2` on
+//!   `livi` over `lilv`.
 //! * [`editor`]: the native windows plugin editors are shown in, and the Linux
 //!   editor run loop.
 //! * [`PluginCache`]: instances by device id, surviving recompiles ([`cache`]).
-//! * [`Scanner`] and `ow-scan`: finding plugins (CLAP and VST3 files, Audio Units in the
+//! * [`Scanner`] and `ow-scan`: finding plugins (CLAP, VST3 and LV2 files, Audio Units in the
 //!   component registry) and reading them in a child process, with a timeout and a cache keyed
 //!   by path, size and modification time or unit version ([`scan`], [`info`]).
 //!
@@ -28,6 +29,8 @@ mod edits;
 pub mod executor;
 pub mod hosted;
 pub mod info;
+#[cfg(target_os = "linux")]
+pub mod lv2;
 pub mod scan;
 pub mod vst3;
 

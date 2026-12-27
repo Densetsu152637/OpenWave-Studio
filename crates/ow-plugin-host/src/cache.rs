@@ -2,7 +2,7 @@
 //!
 //! This is to plugins what `SourceCache` is to loaded audio: shared by every compile, so a
 //! recompile finds the plugin it built last time instead of making another. An instance is
-//! created the first time a device of kind `clap:<id>`, `vst3:<id>` or `au:<id>` is compiled and lives until its device
+//! created the first time a device of kind `clap:<id>`, `vst3:<id>`, `au:<id>` or `lv2:<uri>` is compiled and lives until its device
 //! leaves the project or changes kind; parameter edits and recompiles never re-instantiate it.
 //! Cloning a cache shares it.
 //!
@@ -213,6 +213,12 @@ impl PluginCache {
                 return Err(PluginError::Plugin(
                     "Audio Units are only hosted on macOS".into(),
                 ));
+            }
+            #[cfg(target_os = "linux")]
+            Format::Lv2 => crate::lv2::Lv2Plugin::create(info, sample_rate, max_block, state)?,
+            #[cfg(not(target_os = "linux"))]
+            Format::Lv2 => {
+                return Err(PluginError::Plugin("LV2 plugins run on Linux only".into()));
             }
         };
         self.inner.created.fetch_add(1, Ordering::SeqCst);

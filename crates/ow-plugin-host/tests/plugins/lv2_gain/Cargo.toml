@@ -1,0 +1,13 @@
+# The LV2 fixture plugins of tests/lv2.rs, which builds them. Its own workspace, so nothing else
+# in the repository builds this library.
+[package]
+name = "lv2_gain"
+version = "0.1.0"
+edition = "2024"
+license = "LicenseRef-AGPL-3.0-No-AI"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[workspace]

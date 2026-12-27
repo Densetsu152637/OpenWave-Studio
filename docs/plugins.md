@@ -7,7 +7,7 @@ Format support:
 - CLAP: hosted on Windows, macOS and Linux, with editor windows on all three.
 - VST3: hosted on Windows, macOS and Linux, with editor windows on Windows and macOS only.
 - AU: hosted on macOS (AUv2 and AUv3), with editor windows; see [Audio Units](plugins/au.md).
-- LV2: not supported.
+- LV2: supported on Linux, see [LV2 plugins](plugins/lv2.md).
 
 VST2 plugins are not supported either. Plugins that need more than a stereo pair on their main bus use only the first two channels; a mono bus is summed or doubled.
 
