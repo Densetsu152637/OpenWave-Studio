@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Third-party plugin hosting for OpenWave Studio: CLAP and VST3, the out-of-process scanner, parameters, state and editor windows"
+description = "Third-party plugin hosting for OpenWave Studio: CLAP, VST3 and (on Linux) LV2, the out-of-process scanner, parameters, state and editor windows"
 
 [dependencies]
 assert_no_alloc = { version = "1.1.2", features = ["disable_release"] }
@@ -25,6 +25,9 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 # X11 is spoken in Rust: no system library to link.
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+# LV2 (docs/plugins/lv2.md): `livi` over the system's `lilv` library.
+lilv = "0.3.1"
+livi = "0.9"
 x11rb = "0.13"
 
 [target.'cfg(target_os = "macos")'.dependencies]

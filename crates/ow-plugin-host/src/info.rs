@@ -1,11 +1,11 @@
 //! What the scanner learns about a plugin file, and the scan cache's record format.
 //!
-//! Everything here is plain serialisable data with no format-specific types, so CLAP and VST3
-//! fill the same records: [`PluginInfo`] is one plugin, [`FileRecord`] is one scanned
+//! Everything here is plain serialisable data with no format-specific types, so CLAP, VST3 and
+//! LV2 fill the same records: [`PluginInfo`] is one plugin, [`FileRecord`] is one scanned
 //! file with its outcome, [`ScanCache`] is the `plugin-cache.json` file.
 //!
 //! A plugin's `kind` is what projects store in `Device::kind`: `clap:<plugin id>` or
-//! `vst3:<class id>` (the class id as 32 hexadecimal digits).
+//! `vst3:<class id>` (the class id as 32 hexadecimal digits), or `lv2:<plugin URI>`.
 
 use serde::{Deserialize, Serialize};
 
@@ -21,14 +21,17 @@ pub enum Format {
     Clap,
     /// VST3.
     Vst3,
+    /// LV2 (hosted on Linux only).
+    Lv2,
 }
 
 impl Format {
-    /// The prefix of `Device::kind` values (`clap`, `vst3`).
+    /// The prefix of `Device::kind` values (`clap`, `vst3`, `lv2`).
     pub const fn prefix(self) -> &'static str {
         match self {
             Self::Clap => "clap",
             Self::Vst3 => "vst3",
+            Self::Lv2 => "lv2",
         }
     }
 
@@ -50,6 +53,7 @@ pub fn parse_kind(kind: &str) -> Option<(Format, &str)> {
     let format = match prefix {
         "clap" => Format::Clap,
         "vst3" => Format::Vst3,
+        "lv2" => Format::Lv2,
         _ => return None,
     };
     (!id.is_empty()).then_some((format, id))
@@ -102,7 +106,7 @@ impl ParamInfo {
 pub struct PluginInfo {
     /// The format.
     pub format: Format,
-    /// `Device::kind`: `clap:<id>` or `vst3:<class id>`.
+    /// `Device::kind`: `clap:<id>`, `vst3:<class id>` or `lv2:<uri>`.
     pub kind: String,
     /// The plugin's own identifier.
     pub id: String,
@@ -239,6 +243,7 @@ mod tests {
         assert_eq!(kind_of(Format::Clap, "com.x.y"), "clap:com.x.y");
         assert_eq!(parse_kind("clap:com.x.y"), Some((Format::Clap, "com.x.y")));
         assert_eq!(parse_kind("vst3:AB"), Some((Format::Vst3, "AB")));
+        assert_eq!(parse_kind("lv2:urn:x:y"), Some((Format::Lv2, "urn:x:y")));
         assert_eq!(parse_kind("builtin.synth"), None);
         assert_eq!(parse_kind("clap:"), None);
         assert_eq!(parse_kind("au:x"), None);

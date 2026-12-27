@@ -11,7 +11,7 @@
 //!   candidate, 10 s timeout) and the `plugin-cache.json` scan cache in the app data folder;
 //! * the conversion of scanned plugins to the [`DeviceDescriptor`]s the UI and MCP show.
 //!
-//! Scan folders are the OS defaults, `CLAP_PATH` and `VST3_PATH`, and the user's extra folders
+//! Scan folders are the OS defaults, `CLAP_PATH`, `VST3_PATH` and (Linux) `LV2_PATH`, and the user's extra folders
 //! from the preferences (`paths.pluginDirs`).
 //!
 //! Editor windows (slice M9): `plugin_editor_open` and `plugin_editor_close` (and the MCP
@@ -162,7 +162,7 @@ impl Plugins {
         self.cache.directory().set(plugins);
     }
 
-    /// Scans the default folders, `CLAP_PATH` and `extra` (absolute folders from the
+    /// Scans the default folders (with the format path variables) and `extra` (absolute folders from the
     /// preferences), reusing the cache for files that did not change unless `force`. Updates
     /// the directory and answers what is usable and what had to be given up on.
     pub fn scan(&self, extra: &[String], force: bool) -> PluginScanSummary {
