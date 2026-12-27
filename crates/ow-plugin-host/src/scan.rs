@@ -16,10 +16,10 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::executor::{InlineExecutor, MainThreadExecutor};
@@ -36,6 +36,9 @@ const PIPE_GRACE: Duration = Duration::from_secs(2);
 
 /// Most output of a scan child that is read looking for its result line.
 const MAX_OUTPUT: usize = 4 << 20;
+
+/// How much of the end of a crashed child's error output goes into its record.
+const MAX_ERROR_TEXT: usize = 2048;
 
 /// What precedes the JSON result on the child's standard output.
 pub const RESULT_MARKER: &str = "OW-SCAN-RESULT ";
@@ -221,7 +224,7 @@ impl Scanner {
             .arg(path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         for (key, value) in &self.env {
             command.env(key, value);
         }
@@ -248,6 +251,7 @@ impl Scanner {
         // is never joined: a helper process the plugin started may inherit the pipe and keep it
         // open long after the child itself is gone, and waiting for its end would hang the scan.
         let stdout = child.stdout.take();
+        let errors = child.stderr.take().map(ErrorTail::read);
         let (answer, arrives) = std::sync::mpsc::channel::<Option<ScanOutput>>();
         std::thread::spawn(move || {
             // The result is sent as soon as its line is complete: the scan does not depend on the
@@ -321,12 +325,17 @@ impl Scanner {
             Some(ScanOutput::Error { error }) => {
                 (ScanStatus::Failed { message: error }, Vec::new())
             }
-            None => (
-                ScanStatus::Crashed {
-                    detail: format!("the scanner ended without a result ({exit})"),
-                },
-                Vec::new(),
-            ),
+            None => {
+                let mut detail = format!("the scanner ended without a result ({exit})");
+                // What a panic or the plugin wrote last says why.
+                if let Some(said) = errors
+                    .map(ErrorTail::finish)
+                    .filter(|said| !said.is_empty())
+                {
+                    detail = format!("{detail}: {said}");
+                }
+                (ScanStatus::Crashed { detail }, Vec::new())
+            }
         }
     }
 
@@ -383,6 +392,42 @@ impl Scanner {
         if fs::write(&temp, bytes).is_ok() && fs::rename(&temp, path).is_err() {
             let _ = fs::remove_file(&temp);
         }
+    }
+}
+
+/// The end of what a scan child writes to its error output, kept while it runs so the pipe never
+/// fills. Like the result pipe, the thread is never joined: a helper process may hold it open.
+struct ErrorTail {
+    text: Arc<Mutex<Vec<u8>>>,
+    ended: std::sync::mpsc::Receiver<()>,
+}
+
+impl ErrorTail {
+    fn read(mut pipe: std::process::ChildStderr) -> Self {
+        let text = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&text);
+        let (end, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut chunk = [0_u8; 4096];
+            while let Ok(read @ 1..) = pipe.read(&mut chunk) {
+                let mut kept = kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                kept.extend_from_slice(&chunk[..read]);
+                let excess = kept.len().saturating_sub(MAX_ERROR_TEXT);
+                kept.drain(..excess);
+            }
+            let _ = end.send(());
+        });
+        Self { text, ended }
+    }
+
+    /// The last of it, once the child is gone.
+    fn finish(self) -> String {
+        let _ = self.ended.recv_timeout(PIPE_GRACE);
+        let text = self
+            .text
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        String::from_utf8_lossy(&text).trim().to_string()
     }
 }
 
@@ -607,6 +652,17 @@ mod tests {
         let record = scanner.scan_file(Path::new("nothing.clap"));
         assert!(
             matches!(record.status, ScanStatus::Failed { .. }),
+            "{record:?}"
+        );
+    }
+
+    #[test]
+    fn a_crashed_child_leaves_what_it_wrote_in_the_record() {
+        // rustc refuses the flag: a child that writes to its error output and gives no result.
+        let command = ScanCommand::with_args("rustc", &["--no-such-flag"]);
+        let record = Scanner::new(command).scan_file(Path::new("nothing.clap"));
+        assert!(
+            matches!(&record.status, ScanStatus::Crashed { detail } if detail.contains("no-such-flag")),
             "{record:?}"
         );
     }
