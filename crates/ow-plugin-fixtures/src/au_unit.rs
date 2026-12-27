@@ -382,11 +382,24 @@ define_class!(
                     .map(|value| value.as_f64())
             };
             let kernel = &self.ivars().kernel;
-            if let Some(value) = read(ns_string!("owGain")) {
-                kernel.set(u64::from(AU_PARAM_GAIN), value as f32);
-            }
-            if let Some(value) = read(ns_string!("owPolarity")) {
-                kernel.set(u64::from(AU_PARAM_POLARITY), value as f32);
+            // SAFETY: a plain property of this unit.
+            let tree = unsafe { self.parameterTree() };
+            for (key, address) in [
+                (ns_string!("owGain"), AU_PARAM_GAIN),
+                (ns_string!("owPolarity"), AU_PARAM_POLARITY),
+            ] {
+                let Some(value) = read(key) else {
+                    continue;
+                };
+                kernel.set(u64::from(address), value as f32);
+                // The host reads the tree's parameters: a value written behind their back leaves
+                // them at what was last set on them.
+                if let Some(tree) = &tree
+                    // SAFETY: a plain query and a plain setter of the unit's own tree.
+                    && let Some(parameter) = unsafe { tree.parameterWithAddress(u64::from(address)) }
+                {
+                    unsafe { parameter.setValue(value as f32) };
+                }
             }
             if let Some(value) = read(ns_string!("owMarker")) {
                 kernel.marker.store(value.to_bits(), Ordering::Release);
