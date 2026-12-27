@@ -447,9 +447,11 @@ fn effects_spectrum_peaks_in_the_band_of_a_sine_and_passes_audio() {
                     out[peak]
                 );
                 // Far from the tone the bands are far below it.
-                assert!(
-                    out[band_of(hz * 4.0).min(spectrum::BANDS - 1)] < -40.0 || hz * 4.0 > 20_000.0
-                );
+                let far = hz * 4.0;
+                if far < spectrum::HIGH_HZ {
+                    let level = out[band_of(far)];
+                    assert!(level < -40.0, "{label}: {far} Hz band {level}");
+                }
             }
         }
     }
