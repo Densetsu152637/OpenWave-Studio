@@ -65,6 +65,10 @@ fn every_requested_task_runs_once_before_the_call_returns_without_allocating() {
 
     let mut left = silence.clone();
     let mut right = silence.clone();
+    // One uncounted request first, so the workers have started.
+    // SAFETY: as above.
+    unsafe { request(MAX_TASKS as u32) };
+    processor.process(&mut [&mut left, &mut right], &[]);
     for tasks in [MAX_TASKS, 1, 3] {
         // SAFETY: as above.
         unsafe { request(tasks as u32) };
