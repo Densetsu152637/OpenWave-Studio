@@ -2,12 +2,14 @@
 //! (selection and loop range), stems, and `export_midi`.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use ow_ipc::{EditCommand, ExportFormat, ExportOptions, ExportScope, UiCommand};
 use ow_model::time::{TempoMap, TempoPoint, TimeSignature, TimeSignatureMap};
 use ow_model::{
     BeatRange, Clip, ClipContent, ClipId, Note, Owned, Strip, Track, TrackId, TrackKind, midi,
 };
+use ow_plugin_host::{PluginCache, ThreadExecutor, scan};
 
 use super::IpcState;
 use super::mvp::{CompilingTarget, command, edit};
@@ -203,6 +205,60 @@ fn export_stems_writes_one_file_per_strip_and_replaces_none() {
 }
 
 /// The notes of each track of the file, the tempo changes and the time signature.
+// A plugin keeps its tail (a reverb, a delay) from one render to the next, so the mix and every
+// stem need instances of their own.
+#[test]
+fn export_stems_renders_each_file_with_its_own_plugin_instances() {
+    let cache = PluginCache::new(Arc::new(ThreadExecutor::new()));
+    cache
+        .directory()
+        .set(scan::scan_in_process(&ow_plugin_fixtures::gain_path()).expect("scan the fixture"));
+    let dir = tempfile::tempdir().unwrap();
+    let state = IpcState::with_plugins(cache.clone());
+    let target = CompilingTarget::default();
+    let ids = command(&state, &target, UiCommand::AllocIds { count: 2 });
+    let (track, device) = (TrackId(ids[0]), ow_model::DeviceId(ids[1]));
+    let kind = format!("clap:{}", ow_plugin_fixtures::GAIN_ID);
+    edit(
+        &state,
+        &target,
+        EditCommand::InsertTrack {
+            index: 0,
+            bundle: Box::new(Owned {
+                item: Track {
+                    id: track,
+                    name: "Vocals".into(),
+                    color: 0,
+                    kind: TrackKind::Audio,
+                    strip: Strip {
+                        inserts: vec![device],
+                        ..Strip::default()
+                    },
+                    instrument: None,
+                    input: None,
+                    monitor: Default::default(),
+                },
+                clips: vec![],
+                devices: vec![ow_model::Device {
+                    id: device,
+                    kind: kind.clone(),
+                    name: kind,
+                    enabled: true,
+                    params: Default::default(),
+                    state: vec![],
+                    sidechain: None,
+                }],
+                lanes: vec![],
+            }),
+        },
+    );
+    let before = cache.instances_created();
+    let request = options(&dir.path().join("song.wav"), ExportScope::Stems, None);
+    assert_eq!(state.export_mix(&request).unwrap().files.len(), 1);
+    // One for the mix and one for the only stem.
+    assert_eq!(cache.instances_created() - before, 2);
+}
+
 fn reimport(path: &Path) -> midi::ImportedMidi {
     midi::import(&std::fs::read(path).unwrap()).unwrap()
 }
