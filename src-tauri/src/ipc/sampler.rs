@@ -381,6 +381,14 @@ impl IpcState {
                     ow_dsp::instruments::drum::KIND
                 ));
             }
+            if let SamplerLoad::ClearPad { pad } = load
+                && usize::from(*pad) >= ow_dsp::instruments::drum::PADS
+            {
+                return Err(format!(
+                    "pad must be 0 to {}",
+                    ow_dsp::instruments::drum::PADS - 1
+                ));
+            }
             (
                 control.media_root_for_import()?,
                 control.session().project().settings.sample_rate,

@@ -76,6 +76,8 @@ export type { ParamScale } from "./generated/ParamScale";
 export type { ParamUnit } from "./generated/ParamUnit";
 export type { Pattern } from "./generated/Pattern";
 export type { PatternId } from "./generated/PatternId";
+export type { Step } from "./generated/Step";
+export type { StepChannel } from "./generated/StepChannel";
 export type { Project } from "./generated/Project";
 export type { ProjectSettings } from "./generated/ProjectSettings";
 export type { SignatureChangeJson } from "./generated/SignatureChangeJson";
