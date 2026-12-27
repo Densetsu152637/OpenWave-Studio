@@ -8,6 +8,9 @@
   import SettingsDialog from "./routes/settings/SettingsDialog.svelte";
   import { nativeDialogs } from "./lib/arrange/dialogs";
   import { fileActions } from "./lib/arrange/files";
+  import ExportDialog from "./lib/export/ExportDialog.svelte";
+  import StartScreen from "./lib/start/StartScreen.svelte";
+  import { startActions } from "./lib/start/start";
   import {
     mergeTransport,
     positionLabel,
@@ -31,14 +34,19 @@
     engineStatus,
     exportMix,
     exportWav,
+    midiExport,
     offlineStatus,
     audioDevices,
     prefsGet,
+    projectConsolidate,
     projectNew,
     projectOpen,
     projectSave,
     redo,
     setTestTone,
+    startInfo,
+    templateNew,
+    templateSave,
     undo,
     type EngineStatus,
   } from "./lib/ipc";
@@ -57,6 +65,11 @@
   let settingsTab = $state<"audio" | "about">("audio");
   let mirror = $state.raw<MirrorState>(modelMirror.state);
   let notice = $state<string | null>(null);
+  /** What the last export wrote. */
+  let done = $state<string | null>(null);
+  /** The app starts on the start screen; the File menu opens it again. */
+  let startOpen = $state(true);
+  let exportOpen = $state(false);
   /** The main area: the arrangement or the mixer. */
   let view = $state<"arrange" | "mixer">("arrange");
   let playing = $state(false);
@@ -89,7 +102,9 @@
       projectOpen: (path) => stopAfter(() => projectOpen(path))() as ReturnType<typeof projectOpen>,
       projectSave,
       exportWav,
-      exportMix: (path, normalize) => exportMix({ path, normalize }),
+      exportMix: (path, normalize) =>
+        exportMix({ path, normalize, format: "wav32f", scope: "mix", range: null }),
+      projectConsolidate,
     },
     nativeDialogs,
     () => ({
@@ -97,6 +112,18 @@
       projectPath: mirror.projectPath,
       name: mirror.project?.name ?? "Untitled",
     }),
+  );
+
+  const start = startActions(
+    {
+      startInfo,
+      projectNew: stopAfter(projectNew),
+      projectOpen: (path) => stopAfter(() => projectOpen(path))(),
+      templateNew: (id) => stopAfter(() => templateNew(id))(),
+      templateSave,
+    },
+    nativeDialogs,
+    () => mirror.history?.dirty ?? false,
   );
 
   const fail = (error: unknown) => (notice = String(error));
@@ -198,6 +225,8 @@
   }
 
   function onKey(event: KeyboardEvent) {
+    // The shortcuts edit the project behind a dialog, which the user cannot see.
+    if (startOpen || exportOpen) return;
     const target = event.target as HTMLElement | null;
     const typing = target?.closest("input, textarea, select, [contenteditable]");
     const command = event.ctrlKey || event.metaKey;
@@ -274,6 +303,8 @@
       settingsOpen = true;
     }}
     file={files}
+    onStart={() => (startOpen = true)}
+    onExport={() => (exportOpen = true)}
     title={mirror.history?.dirty ? `${projectName} *` : projectName}
     hasProject={mirror.project !== null}
     onError={fail}
@@ -313,6 +344,33 @@
   </div>
 {/if}
 
+{#if startOpen}
+  <StartScreen
+    actions={start}
+    canSaveTemplate={(mirror.project?.tracks.length ?? 0) > 0}
+    onClose={() => (startOpen = false)}
+  />
+{/if}
+
+{#if exportOpen}
+  <ExportDialog
+    name={projectName}
+    hasLoop={settings?.loop_range != null}
+    barStart={(bar) => signatures.barStart(bar)}
+    ops={{ exportMix: (options) => exportMix(options), midiExport: (path) => midiExport(path) }}
+    dialogs={nativeDialogs}
+    onDone={(message) => (done = message)}
+    onClose={() => (exportOpen = false)}
+  />
+{/if}
+
+{#if done}
+  <div class="notice done" role="status">
+    <span>{done}</span>
+    <button type="button" onclick={() => (done = null)}>Dismiss</button>
+  </div>
+{/if}
+
 {#if settingsOpen}
   <SettingsDialog initialTab={settingsTab} {status} onStatus={(next) => (status = next)} onClose={() => {
       settingsOpen = false;
@@ -336,6 +394,11 @@
     border-radius: 4px;
     color: var(--danger);
     user-select: text;
+  }
+  .done {
+    bottom: 80px;
+    border-color: var(--accent);
+    color: inherit;
   }
   .shell {
     display: grid;
