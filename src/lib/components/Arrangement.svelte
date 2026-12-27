@@ -4,6 +4,10 @@
   import { tauriTransport } from "../ipc";
   import Lane from "./Lane.svelte";
   import PianoRoll from "./PianoRoll.svelte";
+  import ChannelRack from "../stepseq/ChannelRack.svelte";
+  import { isDrum } from "../stepseq/grid";
+  import PatternBar from "../playlist/PatternBar.svelte";
+  import { createPattern, instanceCount, placeInstance } from "../playlist/patterns";
   import {
     DOCK_KEY,
     clampDock,
@@ -165,6 +169,7 @@
     MixerRef,
     StripSettings,
     ParamDescriptorDto,
+    Pattern,
     Track,
   } from "../ipc/types";
 
@@ -338,6 +343,16 @@
     return clip?.content.type === "midi" ? clip : undefined;
   });
   const rollTrack = $derived(rollClip ? tracks.find((t) => t.id === rollClip.track) : undefined);
+  // The channel rack is the same dock slot for a pattern instance, and follows the project too.
+  const rackClip = $derived.by(() => {
+    const clip = openClip === null ? undefined : project?.clips.get(openClip);
+    return clip?.content.type === "pattern" ? clip : undefined;
+  });
+  const rackPattern = $derived(
+    rackClip?.content.type === "pattern" ? project?.patterns.get(rackClip.content.pattern) : undefined,
+  );
+  const rackTrack = $derived(rackClip ? tracks.find((t) => t.id === rackClip.track) : undefined);
+  const editorOpen = $derived(rollClip !== undefined || rackPattern !== undefined);
   function loadDock(): number | null {
     try {
       return parseDockHeight(localStorage.getItem(DOCK_KEY));
@@ -358,7 +373,7 @@
     reserve: reserveOf(toolbarHeight, rulerHeight),
     chrome: rollChrome,
   });
-  const dockPx = $derived(dockHeight(savedDock, dockSpace, rollClip !== undefined));
+  const dockPx = $derived(dockHeight(savedDock, dockSpace, editorOpen));
   const dockLow = $derived(dockLowest(dockSpace, true));
   const dockHigh = $derived(dockMax(dockSpace, true));
   function dockDown(event: PointerEvent) {
@@ -397,7 +412,7 @@
   }
 
   /** The track whose FX list and panel the dock shows: the open clip's, else the selected one. */
-  const dockTrack = $derived(rollTrack ?? tracks.find((t) => t.id === selectedTrack));
+  const dockTrack = $derived(rollTrack ?? rackTrack ?? tracks.find((t) => t.id === selectedTrack));
   /** The bus or master the dock shows when no track is selected. */
   const dockBus = $derived<MixerRef | null>(
     dockTrack || !project
@@ -787,6 +802,21 @@
       ]);
     });
 
+  const newPatternClip = () =>
+    run(async () => {
+      const track = selectedMidiTrack;
+      if (!track || !project) return;
+      const id = await createPattern(commandsApi, track.id, playheadBeat, project.patterns.size);
+      selection = new Set([id]);
+      openClip = id;
+    });
+
+  const placePattern = (pattern: Pattern) =>
+    run(async () => {
+      const track = selectedMidiTrack;
+      if (track) selection = new Set([await placeInstance(commandsApi, track.id, pattern, playheadBeat)]);
+    });
+
   /** Replaces a MIDI clip's content by id (the roll may have moved on to another clip by now). */
   async function editClipContent(id: number, change: ClipEdit): Promise<boolean> {
     const clip = project?.clips.get(id);
@@ -840,7 +870,7 @@
   const bypassEffect = (device: Device) => run(() => commandsApi.edit(toggleBypassCommand(device)));
 
   function openRoll(clip: Clip) {
-    if (clip.content.type !== "midi") return;
+    if (clip.content.type !== "midi" && clip.content.type !== "pattern") return;
     if (selectedTrack !== clip.track) selectedDevice = null;
     selectedTrack = clip.track;
     selection = new Set([clip.id]);
@@ -1045,6 +1075,14 @@
       </select>
     {/if}
     <button type="button" onclick={newMidiClip} disabled={!selectedMidiTrack}>New MIDI clip</button>
+    {#if project}
+      <PatternBar
+        patterns={project.patterns}
+        enabled={selectedMidiTrack !== undefined}
+        onNew={newPatternClip}
+        onPlace={placePattern}
+      />
+    {/if}
     <button type="button" onclick={addBusStrip} disabled={!project}>Add bus</button>
     <button type="button" onclick={importFile} disabled={!project}>Import audio&hellip;</button>
     <button
@@ -1336,6 +1374,7 @@
             <div class="lane-cell">
               <Lane
                 {track}
+                patterns={project.patterns}
                 clips={visibleClips(laneByTrack.get(track.id) ?? [], view, width, liveSelection)}
                 media={project.media_pool}
                 {missing}
@@ -1483,7 +1522,7 @@
       />
     {/if}
     {#if dockRef && dockStrip}
-      {#if rollClip}
+      {#if editorOpen}
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
         <div
           class="dock-handle"
@@ -1521,11 +1560,20 @@
             onClose={() => (openClip = null)}
             onChrome={(height) => (rollChrome = height)}
           />
+        {:else if rackClip && rackPattern && rackTrack}
+          <ChannelRack
+            pattern={rackPattern}
+            clip={rackClip.id}
+            instances={instanceCount(project.clips.values(), rackPattern.id)}
+            drum={isDrum(rackTrack.instrument === null ? undefined : project.devices.get(rackTrack.instrument))}
+            {onError}
+            onClose={() => (openClip = null)}
+          />
         {:else}
           <p class="dock-hint">
             {dockTrack
               ? dockTrack.kind === "midi"
-                ? "Double-click a MIDI clip to edit its notes."
+                ? "Double-click a MIDI clip to edit its notes, or a pattern to open its channel rack."
                 : "Add effects to the track from the FX list."
               : dockRef === "master"
                 ? "Master effects process the whole mix. Put a limiter last."

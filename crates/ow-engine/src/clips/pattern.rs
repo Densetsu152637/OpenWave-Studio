@@ -11,13 +11,16 @@
 //! * the step grid's hits from [`ow_dsp::instruments::drum::sequencer::hits`]: swing,
 //!   per-step velocity, pitch and probability, decided from the pattern's seed and the step's
 //!   position on the timeline, so the same project always renders the same notes and two
-//!   instances at different places vary.
+//!   instances at different places vary. On a `builtin.drum` track a channel's key is a pad,
+//!   so pitch offsets are ignored there (a pitched step never triggers another pad; the pad's
+//!   Tune parameter pitches its sample).
 //!
 //! The scheduler then cuts notes at the clip's end as it does for MIDI clips. Expansion runs
 //! on the control thread at compile; it is bounded ([`MAX_NOTES`]) so a hostile project (a
 //! tiny pattern under a very long clip) cannot exhaust memory.
 
 use ow_dsp::instruments::drum::sequencer::{self, Channel, Grid, Hit, StepSpec};
+use ow_dsp::instruments::drum;
 use ow_model::{Clip, ClipContent, Note, Pattern, Project, TrackId};
 
 /// Most notes one instance expands to; later loops are dropped.
@@ -30,13 +33,25 @@ pub fn expand(project: &Project, clip: &Clip) -> Option<Clip> {
         return None;
     };
     let pattern = project.patterns.get(&pattern)?;
+    let pitched = !plays_drum_machine(project, clip.track);
     Some(Clip {
         content: ClipContent::Midi {
-            notes: notes(pattern, clip.start, clip.length),
+            notes: notes(pattern, clip.start, clip.length, pitched),
             controllers: Vec::new(),
         },
         ..clip.clone()
     })
+}
+
+/// Whether `track`'s instrument is a drum machine, whose keys are its pads.
+fn plays_drum_machine(project: &Project, track: TrackId) -> bool {
+    project
+        .tracks
+        .iter()
+        .find(|t| t.id == track)
+        .and_then(|t| t.instrument)
+        .and_then(|device| project.devices.get(&device))
+        .is_some_and(|device| device.kind == drum::KIND)
 }
 
 /// The clips of `track` as the scheduler plays them: MIDI and audio clips as they are,
@@ -54,8 +69,9 @@ pub fn playable(project: &Project, track: TrackId) -> Vec<std::borrow::Cow<'_, C
 }
 
 /// The notes, relative to `start`, of `pattern` looped from timeline beat `start` for `length`
-/// beats: its free notes and its step grid's hits.
-pub fn notes(pattern: &Pattern, start: f64, length: f64) -> Vec<Note> {
+/// beats: its free notes and its step grid's hits. The steps' pitch offsets apply when
+/// `pitched`; on a drum machine, where another key is another pad, they are ignored.
+pub fn notes(pattern: &Pattern, start: f64, length: f64, pitched: bool) -> Vec<Note> {
     if !(pattern.length.is_finite() && pattern.length > 0.0 && length.is_finite() && length > 0.0) {
         return Vec::new();
     }
@@ -109,7 +125,7 @@ pub fn notes(pattern: &Pattern, start: f64, length: f64) -> Vec<Note> {
                     on: step.on,
                     velocity: step.velocity,
                     probability: step.probability,
-                    pitch: step.pitch,
+                    pitch: if pitched { step.pitch } else { 0 },
                 })
                 .collect()
         })
@@ -160,7 +176,7 @@ mod tests {
 
     #[test]
     fn pattern_instances_loop_their_notes_and_steps() {
-        let notes = notes(&pattern(), 4.0, 5.0);
+        let notes = notes(&pattern(), 4.0, 5.0, true);
         let mut starts: Vec<(f64, u8)> = notes.iter().map(|n| (n.start, n.key)).collect();
         starts.sort_by(|a, b| a.0.total_cmp(&b.0));
         // Three loops start within 5 beats (0, 2, 4); the third holds only its two kicks.
@@ -191,11 +207,11 @@ mod tests {
         let mut tiny = pattern();
         tiny.length = 1.0e-6;
         tiny.notes[0].start = 0.0;
-        let expanded = notes(&tiny, 0.0, 1.0e9);
+        let expanded = notes(&tiny, 0.0, 1.0e9, true);
         assert!(expanded.len() <= MAX_NOTES);
         let mut empty = pattern();
         empty.notes.clear();
         empty.channels.clear();
-        assert!(notes(&empty, 0.0, 1.0e9).is_empty());
+        assert!(notes(&empty, 0.0, 1.0e9, true).is_empty());
     }
 }

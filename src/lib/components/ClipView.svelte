@@ -1,12 +1,13 @@
 <script lang="ts">
   import { noteBars } from "../arrange/midi";
+  import { previewNotes } from "../playlist/patterns";
   import { peakRequest, waveformColumns } from "../arrange/waveform";
   import { beatToX, clipVisibleSpan, type View } from "../arrange/view";
   import type { TempoMap } from "../arrange/time";
   import { peaksRange, tauriTransport, type PeakBins } from "../ipc";
   import type { AdjustMode } from "../arrange/clips/edit";
   import type { TakeBadge } from "../record/takes";
-  import type { Clip, MediaItem } from "../ipc/types";
+  import type { Clip, MediaItem, Pattern } from "../ipc/types";
 
   let {
     clip,
@@ -25,7 +26,10 @@
     onhandle,
     badge = null,
     onTake,
+    pattern,
   }: {
+    /** The pattern a pattern instance plays. */
+    pattern?: Pattern;
     clip: Clip;
     media: MediaItem | undefined;
     color: string;
@@ -121,12 +125,18 @@
     const context = target.getContext("2d");
     if (!context) return;
     context.clearRect(0, 0, target.width, target.height);
-    if (clip.content.type === "midi") {
+    const notes =
+      clip.content.type === "midi"
+        ? clip.content.notes
+        : pattern
+          ? previewNotes(pattern, clip.length)
+          : undefined;
+    if (notes) {
       // A MIDI clip shows its notes as plain bars; the part of the clip left of the window is
       // not drawn, so bars shift by the window's left edge.
       context.fillStyle = getComputedStyle(target).color;
       const left = spanLeft;
-      for (const bar of noteBars(clip.content.notes, pxPerBeat, height)) {
+      for (const bar of noteBars(notes, pxPerBeat, height)) {
         context.fillRect(
           (bar.x - left) * ratio,
           bar.y * ratio,

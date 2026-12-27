@@ -6,10 +6,13 @@
 #[path = "support/sampler.rs"]
 mod support;
 
+use ow_engine::clips::pattern::playable;
 use ow_engine::{
     CompileContext, MAX_BLOCK, Message, OfflineRenderer, TransportCommand, compile_project,
 };
-use ow_model::{EditCommand, Editor, Pattern, PatternId, Project, Step, StepChannel};
+use ow_model::{
+    ClipContent, ClipId, EditCommand, Editor, Pattern, PatternId, Project, Step, StepChannel,
+};
 use support::{BEAT, RATE, drum_setup};
 
 fn render(project: &Project, ctx: &CompileContext, frames: usize) -> Vec<f32> {
@@ -141,4 +144,45 @@ fn pattern_swing_and_probability_render_identically_on_every_compile() {
         .apply(EditCommand::ReplacePattern { pattern: reseeded })
         .unwrap();
     assert_ne!(render(editor.project(), &ctx, 12 * BEAT), a);
+}
+
+/// The keys the first instance of `project`'s track plays.
+fn keys(project: &Project, clip: ClipId) -> Vec<u8> {
+    let track = project.clips[&clip].track;
+    let clips = playable(project, track);
+    let first = clips.iter().find(|c| c.id == clip).unwrap();
+    let ClipContent::Midi { notes, .. } = &first.content else {
+        panic!("a pattern instance expands to MIDI")
+    };
+    notes.iter().map(|n| n.key).collect()
+}
+
+#[test]
+fn pattern_step_pitch_moves_the_key_but_never_the_drum_pad() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut pattern = beat(0, 8);
+    pattern.channels[0].steps[0].pitch = 2;
+    let s = drum_setup(dir.path(), pattern);
+    // On the drum machine key 38 is another pad: the pitched kick stays the kick.
+    assert_eq!(keys(&s.project, s.clips[0]), vec![36, 38]);
+    let mut melodic = s.project.clone();
+    for device in melodic.devices.values_mut() {
+        device.kind = "builtin.synth".into();
+    }
+    assert_eq!(keys(&melodic, s.clips[0]), vec![38, 38]);
+}
+
+#[test]
+fn pattern_length_stops_the_steps_past_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = drum_setup(dir.path(), beat(0, 8));
+    assert_eq!(keys(&s.project, s.clips[0]), vec![36, 38]);
+    let mut editor = Editor::new(s.project.clone());
+    let mut short = editor.project().patterns[&s.pattern].clone();
+    // Two beats: step 8 starts at beat 2, past the pattern's end; the kick loops.
+    short.length = 2.0;
+    editor
+        .apply(EditCommand::ReplacePattern { pattern: short })
+        .unwrap();
+    assert_eq!(keys(editor.project(), s.clips[0]), vec![36, 36]);
 }

@@ -180,28 +180,10 @@ fn serde_golden_v4_loads_through_migration() {
 /// The v5 file is what projects looked like before stage 18: it loads through the v5 to v6
 /// migration, which gives every pattern an empty 16-step grid, and equals the v5 reference.
 ///
-/// `OW_UPDATE_GOLDEN=1 cargo test -p ow-model serde_golden_v5` writes the fixture, if it is
-/// missing, from the v5 reference (saved by this build, then stripped of the version 6 fields
-/// and stamped version 5, which is exactly what a version 5 build wrote). Never rewrite it once
-/// committed: it is what old projects look like.
+/// The fixture was written by the version 5 code. Never rewrite it: it is what old projects
+/// look like.
 #[test]
 fn serde_golden_v5_loads_through_migration() {
-    if std::env::var_os("OW_UPDATE_GOLDEN").is_some() && !golden_path(5).exists() {
-        let mut doc: Value =
-            serde_json::from_slice(&to_json(&reference_project_v5()).unwrap()).unwrap();
-        doc["format_version"] = json!(5);
-        for pattern in doc["patterns"].as_array_mut().unwrap() {
-            let pattern = pattern.as_object_mut().unwrap();
-            for key in ["steps", "step_length", "swing", "seed", "channels"] {
-                pattern.remove(key);
-            }
-        }
-        let path = golden_path(5);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let mut bytes = serde_json::to_vec_pretty(&doc).unwrap();
-        bytes.push(b'\n');
-        std::fs::write(&path, bytes).unwrap();
-    }
     let bytes = golden(5);
     let doc: Value = serde_json::from_slice(&bytes).unwrap();
     assert!(
