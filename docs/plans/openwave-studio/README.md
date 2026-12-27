@@ -32,6 +32,69 @@ The Markdown plan stopped at revision 6 (2026-11-29). Statuses were re-checked a
 - No branch holds work for stages 22c or 23 to 30.
 - Remote: origin/experimental stops at `fe1ad2c` plus PR #5 (relicense, `0eeb2af`, whose CI run failed); local experimental is 23 commits ahead and lacks PR #5, so 17b, 20b and 21 have no CI run yet. PR #3 is merged on main (`1883e66`); origin still has no stable tag after `v0.1.0` and no `updater-main` tag.
 
+## Builder checks
+
+Owner limit: at most **4 CPU cores per builder** (the App release has priority on this machine), and every build or test runs under the hardware lock.
+
+**Lock.** There is no wrapper CLI: the hardware-lock plugin's hook locks some commands by their text, but it does not see scripts such as `scripts/check-rust.sh`. Acquire explicitly, run, release:
+
+~~~text
+hardware_lock {action: "acquire", resources: ["cpu", "ram", "disk:D:"], amounts: {"cpu": 4, "ram": 4096}, reason: "<forest> checks", expectedMinutes: 30}
+  ... the commands below ...
+hardware_lock {action: "release"}
+~~~
+
+Use the disk of the worktree (`D:`; `F:` for the main checkout). On a refusal or queue, never break the lock or poll: do other work, wait at most about 10 minutes, then commit and report `needs proof` with the head and the commands (a refused writer does not wait). A background command keeps the lease until you release it.
+
+**Environment** (Git Bash, from the worktree root, in the same call as the commands or once per persistent shell). This machine's `~/.cargo/config.toml` sets `jobs = 20`; these variables override it:
+
+~~~sh
+export CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 RAYON_NUM_THREADS=4
+~~~
+
+**Per forest.** Always `cargo fmt --all --check`, then clippy and tests for each crate the forest changed (and clippy again for dependents whose use of it changed):
+
+~~~sh
+cargo clippy -j 4 -p <crate> --all-targets --locked -- -D warnings
+cargo test -j 4 -p <crate> --locked --test <name> -- --test-threads=4
+~~~
+
+| Area | Crate | Test targets (`--test <name>`; `--lib` for unit tests) |
+| --- | --- | --- |
+| Engine | `ow-engine` | files in `crates/ow-engine/tests/`; always `rt_safety` after a callback change, also with `OW_TEST_WORKERS=4` (CI uses 8) |
+| Plugin host | `ow-plugin-host` | `editor`, `engine`, `hosting`, `latency`, `rt_safety`, `vst3` |
+| DSP | `ow-dsp` | files in `crates/ow-dsp/tests/` |
+| Model | `ow-model` | files in `crates/ow-model/tests/` |
+| Media | `ow-media` | files in `crates/ow-media/tests/` |
+| IO, IPC, MCP | `ow-io`, `ow-ipc`, `ow-mcp` | `devices`, `mock`; `bindings`, `mirror`, `telemetry`, `telemetry_rt`; `--lib` |
+| App (`src-tauri`) | `openwave-studio` | `cargo test -j 4 -p openwave-studio --locked`; run `pnpm build` first (it embeds `dist/`) |
+| Web (`src/`) | - | the web commands below |
+
+~~~sh
+pnpm install --frozen-lockfile            # once per worktree
+pnpm typecheck
+pnpm exec vitest run --maxWorkers=4       # add a path such as src/lib/arrange to narrow
+cargo deny check licenses                 # when Cargo.toml or Cargo.lock changed
+cargo test -j 4 -p ow-ipc --locked export_bindings   # when ow-ipc or ow-model DTOs changed
+git diff --exit-code src/lib/ipc/generated src/lib/stores/fixtures && test -z "$(git status --porcelain -- src/lib/ipc/generated src/lib/stores/fixtures)"
+python scripts/ci/check-links.py .        # when Markdown changed
+~~~
+
+**Join check** (where forest branches join; same lock, environment and limit). Duration: not measured.
+
+~~~sh
+pnpm install --frozen-lockfile && pnpm typecheck && pnpm exec vitest run --maxWorkers=4 && pnpm build
+cargo fmt --all --check && cargo clippy -j 4 --workspace --all-targets --locked -- -D warnings
+cargo test -j 4 --workspace --locked -- --test-threads=4
+cargo deny check licenses
+~~~
+
+Then run the bindings check and the link check above. CI also runs what this does not: Linux and macOS, the Windows ASIO build, the release-mode telemetry and recording tests, the benchmark, actionlint and markdownlint.
+
+**Build folders.** Owner rule 2026-12-28: build files stay on `F:`; prune when needed (build output no longer used, oldest first; never source, never a folder another session uses). A zerg train lends the pool `F:/Build-Targets/openwave-1` and `F:/Build-Targets/openwave-2` (minimum 60 GB free, at most 10 worktrees), one builder per folder at a time, as `CARGO_TARGET_DIR`. Outside a train, set `CARGO_TARGET_DIR=F:/Build-Targets/openwave-<worktree name>` for a worktree on `D:`; the main checkout on `F:` may keep its own `target/`. **Do not share a target dir between parallel builders**: they block on Cargo's build lock and overwrite each other's artifacts. `sccache` (`F:/sccache`) already shares compile results.
+
+Free space on 2026-12-28: `D:` (HDD, so expect slow builds) 3239 GiB, `F:` (SSD) 317 GiB, `C:` 67 GiB. The size of a debug target dir is **not measured** (no checkout has one yet). With size S GiB, `floor(0.8 × free / S)` dirs fit with a 20% margin; for example, at an assumed S = 20: `D:` 129, `F:` 12. Measure the first build with `du -sh target` and redo this. The 4-core limit and the lock bound parallel builders long before `D:` space does.
+
 ## Plan text (revision 6, verbatim)
 
 
