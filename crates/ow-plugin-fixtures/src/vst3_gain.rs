@@ -664,6 +664,10 @@ impl IEditControllerTrait for GainController {
 // ---------------------------------------------------------------------------------------------
 // Gain: editor view
 
+/// Whether a new view asks to be mapped at once (see `ow_fixture_xembed_mapped`).
+#[cfg(target_os = "linux")]
+static XEMBED_MAPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 struct EditorView {
     child: RefCell<Option<ChildView>>,
     size: Cell<(u32, u32)>,
@@ -691,7 +695,7 @@ impl EditorView {
         } else if cfg!(target_os = "macos") {
             c"NSView"
         } else {
-            c"unsupported"
+            c"X11EmbedWindowID"
         }
     }
 }
@@ -699,7 +703,7 @@ impl EditorView {
 impl IPlugViewTrait for EditorView {
     unsafe fn isPlatformTypeSupported(&self, r#type: FIDString) -> tresult {
         // SAFETY: a NUL-terminated platform name.
-        if cfg!(any(windows, target_os = "macos"))
+        if cfg!(any(windows, target_os = "macos", target_os = "linux"))
             && !r#type.is_null()
             && unsafe { CStr::from_ptr(r#type) } == Self::platform_type()
         {
@@ -715,7 +719,14 @@ impl IPlugViewTrait for EditorView {
             return kResultFalse;
         }
         let (width, height) = self.size.get();
-        let Some(child) = ChildView::create(parent, width, height) else {
+        // On Linux the view waits for the host to embed it.
+        #[cfg(target_os = "linux")]
+        let child = ChildView::create_embedded(parent, width, height).filter(|child| {
+            XEMBED_MAPPED.load(Ordering::SeqCst) || child.set_xembed_info(false).is_some()
+        });
+        #[cfg(not(target_os = "linux"))]
+        let child = ChildView::create(parent, width, height);
+        let Some(child) = child else {
             return kResultFalse;
         };
         *self.child.borrow_mut() = Some(child);
@@ -1349,6 +1360,22 @@ pub extern "C" fn ow_fixture_request_resize(width: u32, height: u32) -> u32 {
     u32::from(result == kResultOk)
 }
 
+/// Test hook (Linux): whether the views attached from now on ask to be mapped in their
+/// `_XEMBED_INFO`; an attached view's property is rewritten too, as a plugin does when it sets
+/// `XEMBED_MAPPED` later. Call it on the plugin main thread.
+#[cfg(target_os = "linux")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ow_fixture_xembed_mapped(mapped: u32) {
+    XEMBED_MAPPED.store(mapped != 0, Ordering::SeqCst);
+    let view = lock(&VIEW).as_ref().map(|handle| handle.0);
+    if let Some(view) = view {
+        // SAFETY: registered by `attached` and cleared by `removed`, on the main thread.
+        if let Some(child) = unsafe { &*view }.child.borrow().as_ref() {
+            child.set_xembed_info(mapped != 0);
+        }
+    }
+}
+
 /// Test hook: whether the editor's view is attached and how big it is.
 ///
 /// # Safety
@@ -1364,8 +1391,12 @@ pub unsafe extern "C" fn ow_fixture_editor_state(out: *mut EditorState) {
         Some(view) => match unsafe { &*view }.child.borrow().as_ref() {
             Some(child) => {
                 let (width, height) = child.size();
+                #[cfg(target_os = "linux")]
+                let attached = u32::from(child.shown());
+                #[cfg(not(target_os = "linux"))]
+                let attached = 1;
                 EditorState {
-                    attached: 1,
+                    attached,
                     width,
                     height,
                 }

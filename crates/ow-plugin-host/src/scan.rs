@@ -46,6 +46,10 @@ const MAX_DEPTH: usize = 4;
 /// Most plugin files one scan looks at.
 const MAX_CANDIDATES: usize = 2000;
 
+/// Version of the cache file, one above the records': Linux caches written before VST3 editors
+/// were shown say VST3 plugins have none, so they are read again.
+const CACHE_VERSION: u32 = RECORD_VERSION + 1;
+
 /// Runs one scan in the current process and prints the result line: the body of `ow-scan` and
 /// of `openwave-studio --scan-plugin`. Returns the process exit code (0 when the file loaded).
 /// A crashing plugin ends the process before anything is printed, which is what the parent's
@@ -347,7 +351,7 @@ impl Scanner {
             report.scanned += 1;
         }
         self.save_cache(&ScanCache {
-            version: RECORD_VERSION,
+            version: CACHE_VERSION,
             files: report.files.clone(),
         });
         report
@@ -359,7 +363,7 @@ impl Scanner {
             .as_ref()
             .and_then(|path| fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice::<ScanCache>(&bytes).ok())
-            .filter(|cache| cache.version == RECORD_VERSION)
+            .filter(|cache| cache.version == CACHE_VERSION)
             .unwrap_or_default()
     }
 

@@ -29,7 +29,14 @@ mod crash;
 mod gain;
 #[cfg(all(feature = "runloop", target_os = "linux"))]
 mod runloop;
-#[cfg(any(feature = "gain", feature = "vst3", feature = "runloop"))]
+#[cfg(all(feature = "runloop_vst3", target_os = "linux"))]
+mod runloop_vst3;
+#[cfg(any(
+    feature = "gain",
+    feature = "vst3",
+    feature = "runloop",
+    feature = "runloop_vst3"
+))]
 mod view;
 #[cfg(feature = "vst3")]
 mod vst3_gain;
@@ -58,6 +65,12 @@ pub const RUNLOOP_FILE: &str = "ow-fixture-runloop.clap";
 pub const RUNLOOP_ID: &str = "com.openwave.fixture.runloop";
 /// The period of the run-loop plugin's timer, in milliseconds.
 pub const RUNLOOP_PERIOD_MS: u32 = 10;
+
+/// File name of the VST3 module of the run-loop plugin (a bundle folder; Linux only, in
+/// [`runloop_dir`]).
+pub const RUNLOOP_VST3_FILE: &str = "ow-fixture-runloop.vst3";
+/// Class id of the VST3 run-loop plugin.
+pub const VST3_RUNLOOP_ID: &str = "4F574658565354334C4F4F5050524F43";
 
 /// Plugin id of the gain effect.
 pub const GAIN_ID: &str = "com.openwave.fixture.gain";
@@ -211,6 +224,9 @@ pub mod hooks {
         pub seen: [[u32; 4]; 4],
     }
 
+    /// Name of `ow_fixture_xembed_mapped(mapped: u32)` (the VST3 gain fixture, Linux only):
+    /// whether its views ask XEmbed to map them; an attached view's flags change with it.
+    pub const XEMBED_MAPPED: &[u8] = b"ow_fixture_xembed_mapped\0";
     /// Name of the editor-state function.
     pub const EDITOR_STATE: &[u8] = b"ow_fixture_editor_state\0";
     /// Gesture phase: take hold of the control.
@@ -283,6 +299,11 @@ pub fn runloop_dir() -> PathBuf {
 /// Path of the run-loop bundle (built on Linux only).
 pub fn runloop_path() -> PathBuf {
     runloop_dir().join(RUNLOOP_FILE)
+}
+
+/// Path of the VST3 run-loop module (built on Linux only).
+pub fn runloop_vst3_path() -> PathBuf {
+    runloop_dir().join(RUNLOOP_VST3_FILE)
 }
 
 /// The shared library inside a fixture module, for tests that call its exported hooks: the file

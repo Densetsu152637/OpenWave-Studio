@@ -568,6 +568,9 @@ fn load_entry(path: &Path) -> Result<PluginEntry, String> {
     // load again (the architecture record accepts in-process hosting for performance).
     let entry = unsafe { PluginEntry::load(path) }
         .map_err(|error| format!("could not load {}: {error}", path.display()))?;
+    // Never unloaded: the table is destroyed with its thread, and on Linux a library closed while
+    // that thread still has destructors of its own to run crashes it.
+    std::mem::forget(entry.clone());
     ENTRIES.with(|entries| {
         entries
             .borrow_mut()

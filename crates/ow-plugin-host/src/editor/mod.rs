@@ -3,8 +3,9 @@
 //!
 //! A plugin editor is given a native parent view to draw into and nothing else, so the window is
 //! ours: a Win32 top-level window on Windows ([`win32`]), an `NSWindow` on macOS ([`macos`]), an
-//! X11 window on Linux ([`x11`]; under Wayland it is XWayland's). On Linux only CLAP editors are
-//! shown ([`available_for`]), and their timers and file descriptors are run by [`run_loop`].
+//! X11 window on Linux ([`x11`]; under Wayland it is XWayland's). On Linux the editors' timers and
+//! file descriptors (CLAP `timer-support` and `posix-fd-support`, VST3 `IRunLoop`) are run by
+//! [`run_loop`].
 //!
 //! Everything here runs on the plugin main thread (see [`crate::executor`]); on Windows and
 //! macOS that is the thread that runs the app's event loop, which also delivers the window's
@@ -42,10 +43,10 @@ use none as platform;
 /// True when this platform can show plugin editor windows.
 pub const AVAILABLE: bool = cfg!(any(windows, target_os = "macos", target_os = "linux"));
 
-/// True when this platform can show the editors of plugins of `format`. Linux shows CLAP
-/// editors only.
-pub fn available_for(format: Format) -> bool {
-    AVAILABLE && (format == Format::Clap || !cfg!(target_os = "linux"))
+/// True when this platform can show the editors of plugins of `format`. Both formats OpenWave
+/// hosts are shown wherever editor windows exist.
+pub fn available_for(_format: Format) -> bool {
+    AVAILABLE
 }
 
 /// What happened to an editor window since the last [`EditorWindow::poll`].
@@ -107,6 +108,13 @@ impl EditorWindow {
     /// Shows the window and brings it to the front.
     pub fn show(&self) {
         self.inner.show();
+    }
+
+    /// Embeds the child windows a plugin made in this window that wait for their host to show
+    /// them (XEmbed, which VST3's `X11EmbedWindowID` asks of a host). Nothing to do outside X11.
+    pub fn embed_children(&self) {
+        #[cfg(target_os = "linux")]
+        self.inner.embed_children();
     }
 
     /// What the user did to the window since the last call.

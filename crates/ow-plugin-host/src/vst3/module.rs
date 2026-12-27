@@ -104,6 +104,10 @@ pub(super) fn load(path: &Path) -> Result<Rc<Module>, String> {
         return Ok(module);
     }
     let module = Rc::new(open(path)?);
+    // The table is destroyed with its thread. Unloading the library then, without its exit point,
+    // corrupts the heap with plugins that set up a toolkit in their entry point, so one reference
+    // is never given back.
+    std::mem::forget(Rc::clone(&module));
     MODULES.with(|modules| {
         modules
             .borrow_mut()

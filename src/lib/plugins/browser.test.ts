@@ -55,6 +55,16 @@ describe("plugin browser", () => {
     ]);
   });
 
+  // Two scanned files can provide one plugin (a per-user and a system-wide install). The list
+  // is keyed by kind, and the backend hosts the first.
+  it("shows one row for a plugin that two files provide, the first one", () => {
+    const rows = pluginRows({ plugins: [GAIN, PAD, { ...GAIN, name: "Fixture Gain (copy)" }] });
+    expect(rows.map((r) => [r.descriptor.kind, r.name])).toEqual([
+      [GAIN.kind, "Fixture Gain"],
+      [PAD.kind, "Warm Pad"],
+    ]);
+  });
+
   it("filters by name and vendor, ignoring case, and excludes the others", () => {
     const rows = pluginRows(summary);
     const names = (text: string) => filterRows(rows, text).map((r) => r.name);

@@ -187,7 +187,8 @@ mod platform {
     use x11rb::COPY_DEPTH_FROM_PARENT;
     use x11rb::connection::Connection as _;
     use x11rb::protocol::xproto::{
-        ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, Window, WindowClass,
+        ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, MapState, PropMode, Window,
+        WindowClass,
     };
     use x11rb::rust_connection::RustConnection;
     use x11rb::wrapper::ConnectionExt as _;
@@ -201,11 +202,62 @@ mod platform {
         u16::try_from(size).unwrap_or(u16::MAX).max(1)
     }
 
-    // The run-loop fixture only creates the view.
-    #[cfg_attr(feature = "runloop", allow(dead_code))]
+    // Each fixture library uses its own part of the view.
+    #[cfg_attr(
+        any(feature = "runloop", feature = "runloop_vst3", feature = "vst3"),
+        allow(dead_code)
+    )]
     impl ChildView {
         /// `parent` carries the host's X11 window id.
         pub fn create(parent: *mut c_void, width: u32, height: u32) -> Option<Self> {
+            let view = Self::create_unmapped(parent, width, height)?;
+            view.connection.map_window(view.window).ok()?;
+            view.connection.sync().ok()?;
+            Some(view)
+        }
+
+        #[cfg_attr(not(feature = "vst3"), allow(dead_code))]
+        /// Like [`create`](Self::create), but leaves showing the window to the host, as XEmbed
+        /// (VST3's `X11EmbedWindowID`) does: `_XEMBED_INFO` asks to be mapped.
+        pub fn create_embedded(parent: *mut c_void, width: u32, height: u32) -> Option<Self> {
+            let view = Self::create_unmapped(parent, width, height)?;
+            view.set_xembed_info(true)?;
+            Some(view)
+        }
+
+        #[cfg_attr(not(feature = "vst3"), allow(dead_code))]
+        /// Writes `_XEMBED_INFO`: protocol version 0, and whether the view asks to be mapped.
+        pub fn set_xembed_info(&self, mapped: bool) -> Option<()> {
+            let info = self
+                .connection
+                .intern_atom(false, b"_XEMBED_INFO")
+                .ok()?
+                .reply()
+                .ok()?
+                .atom;
+            self.connection
+                .change_property32(
+                    PropMode::REPLACE,
+                    self.window,
+                    info,
+                    info,
+                    &[0, u32::from(mapped)],
+                )
+                .ok()?;
+            self.connection.sync().ok()
+        }
+
+        /// Whether the window is on screen.
+        #[cfg_attr(not(feature = "vst3"), allow(dead_code))]
+        pub fn shown(&self) -> bool {
+            self.connection
+                .get_window_attributes(self.window)
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+                .is_some_and(|a| a.map_state == MapState::VIEWABLE)
+        }
+
+        fn create_unmapped(parent: *mut c_void, width: u32, height: u32) -> Option<Self> {
             let parent = u32::try_from(parent as usize).ok()?;
             let (connection, screen) = x11rb::connect(None).ok()?;
             let root = &connection.setup().roots[screen];
@@ -228,8 +280,6 @@ mod platform {
                 .ok()?
                 .check()
                 .ok()?;
-            connection.map_window(window).ok()?;
-            connection.sync().ok()?;
             Some(Self { connection, window })
         }
 

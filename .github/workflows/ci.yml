@@ -146,6 +146,77 @@ jobs:
         timeout-minutes: 20
         run: cargo bench -p ow-engine --locked --bench tracks -- --quick
 
+  # The VST3 SDK's own example plugins, built from a pinned commit, hosted by ow-plugin-host.
+  vst3-sdk:
+    name: VST3 SDK examples
+    needs: detect
+    if: needs.detect.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      # vst3sdk v3.8.0_build_66. The commit pins its submodules as well.
+      VST3_SDK_COMMIT: 9fad9770f2ae8542ab1a548a68c1ad1ac690abe0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - if: runner.os == 'Linux'
+        run: bash scripts/ci/install-linux-deps.sh
+      # What the SDK's editor library (VSTGUI) builds against.
+      - if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get install -y --no-install-recommends cmake libx11-xcb-dev libxcb-util-dev
+          libxcb-cursor-dev libxcb-keysyms1-dev libxcb-xkb-dev libxkbcommon-dev
+          libxkbcommon-x11-dev libfontconfig1-dev libcairo2-dev libfreetype-dev libpango1.0-dev
+          libgtkmm-3.0-dev libsqlite3-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the VST3 SDK examples
+        timeout-minutes: 25
+        run: |
+          src="$RUNNER_TEMP/vst3sdk"
+          git init -q "$src"
+          cd "$src"
+          git remote add origin https://github.com/steinbergmedia/vst3sdk.git
+          git fetch -q --depth 1 origin "$VST3_SDK_COMMIT"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$VST3_SDK_COMMIT"
+          git submodule update -q --init --depth 1 base cmake pluginterfaces public.sdk vstgui4
+          generator=()
+          if [ "$RUNNER_OS" = macOS ]; then generator=(-G Xcode); fi
+          cmake -S . -B build "${generator[@]}" -DCMAKE_BUILD_TYPE=Release \
+            -DSMTG_CREATE_PLUGIN_LINK=OFF -DSMTG_RUN_VST_VALIDATOR=OFF \
+            -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=OFF
+          cmake --build build --config Release --parallel 4 \
+            --target again adelay note-expression-synth host-checker
+          mkdir -p "$RUNNER_TEMP/vst3-sdk-plugins"
+          for name in again adelay note-expression-synth host-checker; do
+            module=$(find build/VST3 -name "$name.vst3" -prune -print | head -n 1)
+            test -n "$module"
+            cp -R "$module" "$RUNNER_TEMP/vst3-sdk-plugins/"
+          done
+      - name: Host the VST3 SDK examples
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          OW_VST3_SDK_PLUGINS="$RUNNER_TEMP/vst3-sdk-plugins" \
+            cargo test -p ow-plugin-host --locked --test vst3 sdk_ -- --nocapture --test-threads=1 |
+            tee sdk-tests.log
+          ran=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' sdk-tests.log)
+          if [ "${ran:-0}" -lt 4 ]; then
+            echo "::error::Fewer than 4 sdk_ tests ran (${ran:-0})."
+            exit 1
+          fi
+
   # Licenses of every platform's dependency graph (deny.toml): GPL, LGPL and AGPL are rejected.
   deny:
     needs: detect
@@ -313,7 +384,7 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [detect, docs, workflows, rust, deny, plugins, auval, web, source]
+    needs: [detect, docs, workflows, rust, vst3-sdk, deny, plugins, auval, web, source]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
