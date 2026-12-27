@@ -47,8 +47,16 @@ CI runners have no audio devices, so tests use the mock backend (`ow_io::mock`).
 ASIO is not in official binaries. The ASIO SDK is available under the GPLv3 or Steinberg's proprietary license; linking it puts the resulting binary under GPLv3 obligations (see the [architecture record](architecture.md#5-audio-and-midi-io) for the decision). To build an ASIO-enabled binary yourself:
 
 1. Windows only, with the MSVC toolchain and LLVM installed (the ASIO bindings are generated with `bindgen`; set `LIBCLANG_PATH` to the folder containing `libclang.dll`, for example `C:\Program Files\LLVM\bin`).
-2. Build with the feature: `cargo build -p ow-io --features asio` (or add `--features ow-io/asio` when building the app).
-3. cpal's build script downloads the SDK from Steinberg automatically. To use a copy you already have, point `CPAL_ASIO_DIR` at the unpacked SDK folder.
+2. Download ASIO SDK 2.3.4 and set `CPAL_ASIO_DIR` to it, as shown below. Do not rely on the automatic download: without `CPAL_ASIO_DIR`, `asio-sys` 0.4.0 (cpal's ASIO bindings) fetches Steinberg's latest SDK, and 2.3.5 does not build with it (`C1083: Cannot open include file: 'host/pc/asiolist.h'`).
+3. In the same PowerShell session, build with the feature: `cargo build -p ow-io --features asio` (or add `--features ow-io/asio` when building the app).
+
+```powershell
+$zip = "$HOME\Downloads\ASIO-SDK_2.3.4_2025-10-15.zip"
+Invoke-WebRequest -UseBasicParsing -Uri https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip -OutFile $zip
+if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'd5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca') { throw 'ASIO SDK checksum mismatch' }
+Expand-Archive $zip -DestinationPath "$HOME\asio-sdk-2.3.4"
+$env:CPAL_ASIO_DIR = "$HOME\asio-sdk-2.3.4\ASIOSDK"
+```
 
 A binary built this way is for your own use; do not redistribute it, because the GPLv3 conflicts with the No AI terms of this project's license. CI builds `ow-io` with the feature on the Windows runner (build only, nothing is published) so the feature keeps compiling; the default build contains no ASIO code, and `cargo tree -p ow-io -e features` shows no `asio`.
 
