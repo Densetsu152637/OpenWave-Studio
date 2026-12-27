@@ -1,0 +1,80 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "S3",
+      "text": "Feed contents: `curl -sL https://github.com/Densetsu152637/OpenWave-Studio/releases/download/updater-experimental/latest.json | jq -r '.platforms | keys[]'` lists all ten installer keys above."
+    },
+    {
+      "done": false,
+      "origin": "S3",
+      "text": "Feed URLs live: the publish job's `check-feed.sh` step passes (every URL in `latest.json` returns HTTP 200) for one experimental and one stable publish."
+    },
+    {
+      "done": true,
+      "origin": "S3",
+      "text": "No rollback: dispatching an older experimental build with the default `force_feed=false` leaves the feed version unchanged (`jq .version` before and after)."
+    },
+    {
+      "done": false,
+      "origin": "S3",
+      "text": "Override: the same dispatch with `force_feed=true` changes the feed's `jq .version` to the older build's version; a `release.yml` dispatch on a branch ref fails in prepare, and a forced dispatch on a tag whose commit is not on `main` still fails the ancestry check. Afterwards the feed is restored with a normal publish."
+    },
+    {
+      "done": false,
+      "origin": "S3",
+      "text": "Installed update procedure (Windows NSIS and one of macOS/Linux AppImage): install experimental build N, publish N+1, press \"Check now\"; \"update ready\" appears within 2 minutes; after \"restart now\", Settings › About shows N+1. Record in Outcome."
+    },
+    {
+      "done": false,
+      "origin": "S3",
+      "text": "Channel switch: switching an experimental install to `main` installs the current stable once; the next check with no newer stable reports up to date. Record in Outcome."
+    },
+    {
+      "done": false,
+      "origin": "S3",
+      "text": "Package-managed: the deb install shows the package-manager message and makes no request to the feed (observed in app log)."
+    },
+    {
+      "done": true,
+      "origin": "S3",
+      "text": "Unit tests for channel derivation, feed URLs, comparator scope and package-managed detection: `cargo test -p openwave-studio update` (CI)."
+    }
+  ],
+  "aliases": [
+    "Stage-3"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S2"
+  ],
+  "group": "foundation",
+  "id": "S3",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: `tauri-plugin-updater` with the public key; signing secrets in `build.yml`; `scripts/ci/updater-manifest.sh` writing `latest.json` with every platform key from the architecture record (`windows-x86_64[-nsis]`, `windows-aarch64[-nsis]`, `darwin-x86_64`, `darwin-aarch64`, `linux-x86_64[-appimage]`, `linux-aarch64[-appimage]`); publish scripts doing release → feed upload (`gh release upload --clobber` to fixed releases `updater-main` / `updater-experimental`, created if absent) → prune, under `concurrency: updater-feed-<channel>` (`cancel-in-progress: false`), skipping the upload if the existing feed's version is greater, then checking every feed URL for HTTP 200. Manual override: `experimental.yml` gains a `force_feed` boolean `workflow_dispatch` input, and `release.yml` gains `workflow_dispatch` with the same input, accepted only when run on a tag ref (`github.ref_type == 'tag'`; prepare fails otherwise); `force_feed` skips only the \"newer feed wins\" check and never the branch-ancestry check. App side, `src-tauri/src/update.rs`: channel default from version, switch in settings, checks 20 s after start and every 6 h, background download, install on quit or \"restart now\"; after a channel switch exactly one check uses a \"any different version\" comparator, not persisted; Linux package-managed detection (`$APPIMAGE` unset) disables checks and shows \"Update OpenWave Studio through your package manager\".\n- Depends on (source text): stage 2\n- Owned paths: `src-tauri/src/update.rs`, `src-tauri/tauri.conf.json` (updater section), `src-tauri/capabilities/updater.json`, `src/lib/update/`, `src/routes/settings/update/`, `scripts/ci/updater-manifest.sh`, `scripts/ci/publish-release.sh`, `scripts/ci/publish-experimental.sh`, `scripts/ci/check-feed.sh`, `.github/workflows/build.yml` (signing env), `.github/workflows/release.yml` and `experimental.yml` (publish concurrency, `workflow_dispatch` `force_feed` input), `docs/releasing.md` (feeds and keys)\n- Status in plan revision 6 (2026-11-29, superseded by the status field): done (owner checks pending: installed N→N+1 update on NSIS + AppImage/macOS, channel switch, deb message, first `updater-main` publish after PR #3 merge + stable tag, forced dispatch on a non-main tag)\n- Outcome: `experimental` `7d7e44f` (impl `570cd21`, fix `6582b19`). `tauri-plugin-updater` 2.14, committed minisign pubkey; `createUpdaterArtifacts` on; `updater-manifest.sh`, `check-feed.sh`, `publish-feed.sh` (release → feed → prune, `concurrency: updater-feed-<channel>`). `updater-experimental` feed live at 0.1.12-experimental with 10 platform keys, every URL HTTP 200 (runs 45012188643, 45012800911, 45014383613). No-rollback verified (re-run of 45011415058); `force_feed` verified (feed 0.1.11→0.1.10, restored by 45014383613); `release.yml` branch-ref dispatch fails (45013113316). CI green on `7d7e44f`. Implementation gate: root self-check at close; later reviewed independently together with stage 4 (critic OWS-S34-CRIT), fixes landed in `aec6f2c` (see stage 4).\n- Handoff notes: owner procedures A–D for the pending checks are in the stage 3 result (install N, push to experimental, wait ~3 min for GitHub's asset cache, Check now, restart, About shows N+1). Main pre-releases do not write `updater-main`. Windows portable folders are disabled in the Updates panel (`update::disabled_reason`, reason `portable`) until stage 4 lands `portable_update.rs`. Install-on-quit via `RunEvent::Exit`. `tauri-plugin-process` not added (restart via `app.restart()`). Settings is a modal (`src/routes/settings/SettingsDialog.svelte`) that stage 9 can absorb. Feed URLs serve stale `latest.json` for ~3 min after upload. Original note: the owner generates keys with `pnpm tauri signer generate` and adds both secrets; the agent never handles the private key.\n- Git re-verification 2026-12-27: PR #3 (experimental into main) is merged on origin/main at `1883e66` (2026-11-24). origin still has no stable tag after `v0.1.0` and no `updater-main` tag, so the stable feed (check 2) and the remaining owner checks stay open.\nOwner checks pending: installed N to N+1 update on NSIS and AppImage/macOS (5), channel switch (6), deb package-manager message (7), first updater-main publish after PR #3 merge and a stable tag (2), forced dispatch on a non-main tag (part of 4). Status done: the work is merged into experimental (git re-verified 2026-12-27); the unticked checks are still open.",
+  "paths": [
+    ".github/workflows/build.yml",
+    ".github/workflows/release.yml",
+    "docs/releasing.md",
+    "experimental.yml",
+    "scripts/ci/check-feed.sh",
+    "scripts/ci/publish-experimental.sh",
+    "scripts/ci/publish-release.sh",
+    "scripts/ci/updater-manifest.sh",
+    "src-tauri/capabilities/updater.json",
+    "src-tauri/src/update.rs",
+    "src-tauri/tauri.conf.json",
+    "src/lib/update/",
+    "src/routes/settings/update/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "large",
+  "status": "done",
+  "title": "Auto-updater for installed builds (main and experimental)"
+}

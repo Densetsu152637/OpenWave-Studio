@@ -1,0 +1,58 @@
+{
+  "acceptance": [
+    {
+      "done": false,
+      "origin": "S23",
+      "text": "Realtime path equals export: `cargo test -p ow-engine --test demo_song` (difference below -90 dBFS)."
+    },
+    {
+      "done": false,
+      "origin": "S23",
+      "text": "Stems sum to the mix within -90 dBFS: `cargo test -p ow-media export_stems`."
+    },
+    {
+      "done": false,
+      "origin": "S23",
+      "text": "FLAC encoder dependency passes `cargo deny check licenses`."
+    },
+    {
+      "done": false,
+      "origin": "S23",
+      "text": "G4 journey (manual): from the empty template, record 8 bars of audio, program a drum pattern and a synth part, add EQ and reverb, automate a filter, export WAV; the exported file plays in a system media player and matches what was heard. Record in Outcome."
+    }
+  ],
+  "aliases": [
+    "Stage-23"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S14",
+    "S18",
+    "S21"
+  ],
+  "forest": "F-S23",
+  "group": "full-editor",
+  "id": "S23",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: start screen with recent projects and templates, save-as-template, offline export (mix, stems, selection or loop range, WAV 16/24/32f, FLAC, MIDI), loudness normalization, project consolidation; the `demo_song.owave` fixture (built-in synth, sampler drums pattern, recorded audio clip, two effects, a bus with sidechain compression, automation) and `--test demo_song` comparing the realtime path (mock backend callback, 128-frame buffers) with offline export.\n- Depends on (source text): stages 14, 18, 21\n- Owned paths: `crates/ow-media/src/export/`, `crates/ow-engine/src/export.rs`, `crates/ow-engine/tests/demo_song.rs`, `crates/ow-engine/tests/fixtures/demo_song.owave/`, `src/lib/start/`, `src/lib/export/`, `src-tauri/resources/templates/`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: choose the FLAC encoder after verifying its license.",
+  "paths": [
+    "crates/ow-engine/src/export.rs",
+    "crates/ow-engine/tests/demo_song.rs",
+    "crates/ow-engine/tests/fixtures/demo_song.owave/",
+    "crates/ow-media/src/export/",
+    "src-tauri/resources/templates/",
+    "src/lib/export/",
+    "src/lib/start/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "few-medium",
+  "status": "pending",
+  "title": "Templates, export, project management and demo song (G4)",
+  "tree": "S23"
+}

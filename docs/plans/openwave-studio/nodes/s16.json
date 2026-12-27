@@ -1,0 +1,38 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "S16",
+      "text": "Reference patches render within tolerance and pass the RT-safety harness: `cargo test -p ow-dsp instruments`."
+    }
+  ],
+  "aliases": [
+    "Stage-16"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S15"
+  ],
+  "group": "full-editor",
+  "id": "S16",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: `ow-dsp` `Device` trait (parameters with ranges, units, smoothing; note events; state; latency; sidechain inputs), parameter descriptors that drive Svelte device panels and later plugin editors; subtractive synth (2 oscillators, sub, noise, filter, 2 envelopes, LFO, unison) and FM synth (4 operators).\n- Depends on (source text): stage 15\n- Owned paths: `crates/ow-dsp/Cargo.toml`, `crates/ow-dsp/src/lib.rs`, `crates/ow-dsp/src/device.rs`, `crates/ow-dsp/src/instruments/{synth,fm}.rs`, `src/lib/devices/` (panel framework)\n- Status in plan revision 6 (2026-11-29, superseded by the status field): done\n- Outcome: branch commits `f9d4fdf`, `1a007aa`, gate fixes `c10c83e`, `1e4d80a`, `8f3950b`, `19563aa`, `143bb66`; merged into experimental at `a5f3f27`. Gate: 6 rounds plus an improvement pass, converged; accepted and fixed: unison copies cancelling at note-on (silent at zero detune), CC events missing from the RT harness, same-frame CCs ordered by value (stuck pedal), O(n²) event sort in the callback, live CCs crowding out note-offs, audio-path `assert!`, pedal-down accepted in the cycle the gate closes left stuck; adopted: envelope denormal flush, golden render of the pre-stage default synth (`tests/fixtures/legacy_synth.txt`), pedal-held voices stealable, trimming drops note-ons before note-offs, lift on gate close; 0 rejected. `Device` gained `save_state`/`load_state` (versioned, `StateError`), `process_sidechain` with `DeviceInfo::sidechain`, and `ParamDescriptor::{group, smoothing_ms}` with units semitones and cents; `ParamBank` implements smoothing and the state snapshot; `EventKind::ControlChange { controller, value }` was added at root's request (synths follow CC1 vibrato and CC64 sustain; hosted plugins ignore it). `builtin.synth` is a subtractive synth (2 oscillators, sub, noise, TPT SVF low/high/band-pass, filter and amp ADSR, per-voice LFO, unison 1-7 with stereo spread; ids 0-7 and their defaults unchanged); `builtin.fm` is a 4-operator, 8-algorithm FM synth with operator-4 feedback. Panels group parameters into collapsible sections and draw short choice lists as buttons. Tests: `cargo test -p ow-dsp instruments` (18: pitch, spectra, filter types, envelopes, key tracking, LFO, unison stereo, noise, FM sidebands and algorithms, CC, block-size-independent bit-identical renders, state round trip, smoothing, `assert_no_alloc`), `cargo test -p ow-dsp`, `cargo test -p ow-engine` (incl. `the_built_in_synthesizers_are_allocation_free_in_the_cycle` in `rt_safety`), `cargo test -p openwave-studio`, `pnpm test` (314), clippy `-D warnings` and fmt clean. Deferred: sidechain is described but unconnected (stage 19 routing; no built-in effect sets the flag, `DeviceNode` never calls `process_sidechain`); the engine loads a `builtin` `StateChunk` when present but nothing writes one yet (parameters are already in `Device::params`); controller events are not forwarded to hosted CLAP/VST3 plugins (clip CC playback landed with 15b); no oversampling in FM; no UI for sidechain source selection; the panel stays sliders (no rotary knobs).\n- Handoff notes: devices must not depend on app types so stage 27 can export them unchanged.",
+  "paths": [
+    "crates/ow-dsp/Cargo.toml",
+    "crates/ow-dsp/src/device.rs",
+    "crates/ow-dsp/src/instruments/{synth",
+    "crates/ow-dsp/src/lib.rs",
+    "fm}.rs",
+    "src/lib/devices/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "large",
+  "status": "done",
+  "title": "Device framework and synthesizers"
+}

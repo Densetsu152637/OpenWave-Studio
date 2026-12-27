@@ -1,0 +1,44 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "S5",
+      "text": "Offline render of oscillator → gain → master matches the reference within -90 dBFS: `cargo test -p ow-engine --test render`."
+    },
+    {
+      "done": true,
+      "origin": "S5",
+      "text": "No allocation in the cycle across 1000 plan swaps and with ring overflow: `cargo test -p ow-engine --test rt_safety`."
+    }
+  ],
+  "aliases": [
+    "Stage-5"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S1"
+  ],
+  "group": "foundation",
+  "id": "S5",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: `ow-engine` audio graph: `Node` trait, buffer pool, `RenderPlan`, a control → audio SPSC ring (`rtrb`) carrying plans and parameter/transport messages, old-plan return ring, a generic `ProducerRing` API so later stages add one ring per producer, overflow counter, offline render driver, and the RT-safety harness (`assert_no_alloc` around each cycle in debug and test builds).\n- Depends on (source text): stage 1\n- Owned paths: `crates/ow-engine/src/graph/`, `crates/ow-engine/src/plan.rs`, `crates/ow-engine/src/rings.rs`, `crates/ow-engine/src/offline.rs`, `crates/ow-engine/tests/render.rs`, `crates/ow-engine/tests/rt_safety.rs`, `crates/ow-engine/tests/fixtures/graphs/`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): done\n- Outcome: `experimental` `80ff56c` (impl `2e56ac6`, deny fix `7af2b07`). `Node` trait, `Graph` compiler (topological order, buffer reuse, fan-in `SumNode`), immutable `RenderPlan` swapped over `rtrb` with a retire ring (plans freed on the control thread), per-producer `ProducerRing`/`RingSender` with overflow counters, `OfflineRenderer`, `assert_no_alloc` around every cycle. `--test render` (11) matches an analytic reference (`tests/fixtures/graphs/osc_gain_master.txt`) within -90 dBFS and is bit-identical across block sizes 1–10000; `--test rt_safety` (6): 1000 plan swaps and ring overflow allocation-free, canary subprocess proves the guard aborts, retire back-pressure covered, `compile_error!` in non-debug builds. Non-finite params ignored and non-finite samples zeroed at the device. CI green (45027586996). Implementation-gate critic: no acceptance-changing defects; 3 improvements adopted. Test tone routed through the graph; not re-checked on hardware.\n- Handoff notes: API: `Message::Midi` has `offset: u32` (applied at cycle start for now); `AudioCore::process(out, channels, input: Option<&[f32]>)` (input ignored for now); `ControlLink::{swap_plan, collect_retired, send, try_send}`; `CoreBuilder::{plan_queue, control_ring, retire_queue, producer_ring}`. Node state does not survive a recompile unless the control thread carries it over. `src-tauri` does not install `AllocDisabler`, so its debug build has no guard. `rt_safety` must run in debug. Original note: document `Node`, `ProcessContext`, `RenderPlan` and `ProducerRing` with rustdoc; every later engine stage consumes them.",
+  "paths": [
+    "crates/ow-engine/src/graph/",
+    "crates/ow-engine/src/offline.rs",
+    "crates/ow-engine/src/plan.rs",
+    "crates/ow-engine/src/rings.rs",
+    "crates/ow-engine/tests/fixtures/graphs/",
+    "crates/ow-engine/tests/render.rs",
+    "crates/ow-engine/tests/rt_safety.rs"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "large",
+  "status": "done",
+  "title": "Engine graph core (single-threaded)"
+}

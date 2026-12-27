@@ -1,0 +1,56 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "M9",
+      "text": "M-G16 (VST3 part) — M-G16. Third-party plugins load, process, expose parameters, save state and report latency: `cargo test -p ow-plugin-host` passes with in-repo fixture plugins from the `ow-plugin-fixtures` crate (a CLAP and a VST3 gain-with-latency plugin with a minimal editor, plus a plugin that crashes when scanned), covering: a scan through the `ow-scan` child binary that survives the crashing plugin; a parameter edit keeps the same plugin instance (no re-instantiation); state round-trips; latency reaches PDC; on Windows and macOS, creating, attaching and closing the editor window, and an editor-side parameter change arriving as a host parameter event. `cargo test -p openwave-studio plugin_state` passes: set a fixture parameter, save, reopen, the parameter and state match. `cargo build -p ow-plugin-fixtures --release` writes the fixture bundles to `target/plugin-fixtures/` (documented in `docs/plugins.md`); the tests build or locate the fixtures (and `ow-scan`) on demand, so a fresh checkout passes without a prior build step."
+    },
+    {
+      "done": true,
+      "origin": "M9",
+      "text": "M-G15. Tool parity: `cargo test -p openwave-studio mcp_parity` passes; it fails if any registered Tauri command or any `EditCommand`/`UiCommand` variant has no MCP route. Commands come from one `const COMMANDS: &[&str]` that `generate_handler!` registration is checked against (a test fails if they differ); variants come from a derived variant list (`strum::VariantNames` or an equivalent derive on the ow-model/ow-ipc enums). Exclusions (updater, window and telemetry-stream plumbing) are an explicit list in the test, each with a reason."
+    },
+    {
+      "done": true,
+      "origin": "M9",
+      "text": "M-G17. CI is green on the commit that records M9: `gh run list --workflow ci.yml --branch experimental --commit <sha> --json conclusion` reports `success`."
+    },
+    {
+      "done": true,
+      "origin": "M9",
+      "text": "`cargo test --workspace`, clippy, fmt, `cargo deny check licenses`, `pnpm typecheck`, `pnpm test`"
+    }
+  ],
+  "aliases": [
+    "Slice-M9"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "M8"
+  ],
+  "group": "editor",
+  "id": "M9",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: VST3 hosting behind the same `HostedPlugin` via the `vst3` crate (component and controller, parameter changes, event lists, state, latency, stereo bus arrangements), scanned by the M8 scanner, kinds `vst3:<class id>`. Plugin editor windows on Windows and macOS for CLAP and VST3 (OpenWave-created native windows per the architecture record), opened from the device panel (\"Open editor\") and through MCP `plugin_editor`; parameter changes made in the editor reach the model as `SetDeviceParam` through the component handler, so undo and MCP see them. Linux editors are a non-goal (button hidden, tool reports \"unavailable\").\n- Depends on (source text): M8\n- Owned paths: `crates/ow-plugin-host/` (`vst3/`, `editor/`), `crates/ow-plugin-fixtures/` (VST3 fixture and fixture editors), `src-tauri/src/` (editor commands, MCP route), `src/lib/devices/` (editor button), `Cargo.lock`, `docs/plugins.md`, `docs/mcp.md`\n- Acceptance checks (source text; expanded into the items above): M-G16 (VST3 part); M-G15 still passes; M-G17; `cargo test --workspace`, clippy, fmt, `cargo deny check licenses`, `pnpm typecheck`, `pnpm test`.\n- Status in plan revision 6 (2026-11-29, superseded by the status field): done\n- Outcome: `experimental` `6e3c6c0`, CI fix `5f912d6` (CI 45186226078 success on all OSes). VST3 hosting through the `vst3` crate behind `HostedPlugin`/`PluginProcessor`: kinds `vst3:<32 hex class id>`, separate or single-object controllers, stereo main buses, note events, latency into PDC, plain values in the project, one `vst3` state blob (component + controller), own host interfaces (`IHostApplication`, `IComponentHandler`/`2`, `IPlugFrame`, `IBStream`, parameter changes, event lists). Scanner dispatches by extension, `.vst3` and `VST3_PATH`, scan records v2 with an `editor` flag. Editor windows (Win32, NSWindow; none on Linux) for CLAP `gui` and VST3 `IPlugView`, created and destroyed on the `MainThreadExecutor`, resize both ways, closed with the device or the cache; editor gestures become one undo step via `Begin`/`SetDeviceParam`/`End`. Commands `plugin_editor_open`/`plugin_editor_close` and MCP `plugin_editor`. Fixtures: VST3 gain (64-frame latency, editor), VST3 tone, CLAP gain editor, test hooks. Tests: `ow-plugin-host` incl. `vst3` 7 and the harness-less `editor` test, `plugin_state` 6, `mcp` 12, workspace 479.\n- Implementation gate (M6–M9 together): 3 rounds. Round 1: 5 acceptance findings and 1 lower one accepted and fixed in `b2336c0` (stale editor echo; silently dropped plugin parameter edits, now an overflow list and carry; plugin latency clamped to 10 s with export bounds; instance leak after a 30 s creation timeout, now a queued cleanup job; open editor gestures closed on editor close, removal and project replace; scanner hang on inherited pipes). Declined: slow app exit while a tool is in flight (bounded 30 s stall, documented). Overwrite guards accepted as accident protection: `export_wav` writes only `.wav`, `save_as` never replaces a non-bundle, `docs/mcp.md` states the limits (`c8be13b`). Round 2 converged; improvements adopted in `8b05fc1` (scan result delivered on the first result line; VST3 gestures end with the last reported value without a controller call), round 3 converged with none further. CI 45202066621 success on all OSes.\n- Handoff notes: a helper process started by a crashing plugin during scanning is detached, not killed (it exits by itself). No DPI/content-scale support in editors, no VST3 `IRunLoop`, VST3 output parameter changes ignored. A VST3 plugin with a controller but no editor shows the button and answers \"no editor\".",
+  "paths": [
+    "Cargo.lock",
+    "crates/ow-plugin-fixtures/",
+    "crates/ow-plugin-host/",
+    "docs/mcp.md",
+    "docs/plugins.md",
+    "editor/",
+    "src-tauri/src/",
+    "src/lib/devices/",
+    "vst3/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "large",
+  "status": "done",
+  "title": "Plugin hosting II: VST3 and editor windows"
+}

@@ -1,0 +1,43 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "S11",
+      "text": "Decode and resample fixtures (WAV, AIFF, FLAC, MP3, Ogg) within tolerance: `cargo test -p ow-media decode`."
+    },
+    {
+      "done": true,
+      "origin": "S11",
+      "text": "Streaming a 30-minute file renders identically to in-memory playback: `cargo test -p ow-media stream`."
+    }
+  ],
+  "aliases": [
+    "Stage-11"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S8"
+  ],
+  "group": "foundation",
+  "id": "S11",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: `ow-media` import (symphonia), resampling (rubato), content-hashed copy into `audio/`, peak pyramid files, disk-streaming reader with prefetch, in-memory playback for short clips, recording writer (hound).\n- Depends on (source text): stage 8\n- Owned paths: `crates/ow-media/`; also touched with root acceptance: `crates/ow-engine/src/graph/clip.rs` (`ClipSourceNode`), `crates/ow-engine/tests/clip_source.rs`, `src-tauri/src/ipc/peaks.rs` (stage 10 handoff), docs in `crates/ow-ipc` and `docs/architecture.md` §2/§7/§11\n- Status in plan revision 6 (2026-11-29, superseded by the status field): done\n- Outcome: `experimental` `661350c` (impl `10d2ca4`; review fixes `e88b959`, `661350c`). `ow-media`: symphonia 0.6 import (WAV, AIFF, FLAC, MP3, Ogg Vorbis; MPL-2.0 codecs only), rubato 5.1 resampling with delay compensation (exact `div_ceil` lengths, in-place padding), bounded hostile input (2 GiB file, 2^27 samples pre- and post-resample, 8 channels, corrupt packets, codec panics caught), content-hashed 32-bit float WAV copies in `audio/` with unique-temp atomic writes and complete-file dedup; `.owpk` peak pyramid (64/512/4096) built off-thread, served by `PeakCache` through `peaks_range` with the `ow_ipc::peaks` wire format unchanged; `StreamSource` two-lane disk streaming (gapless hinted loop wraps, underrun = silence + counter), memory playback up to a configurable 30 s threshold; `RecordWriter` (hound, lock-free ring); `ow_engine::ClipSourceNode` playing any `AudioSource` at timeline placements. WAV headers in bundles are validated and clamped before any allocation. Tests: `decode` (exact lengths, sample-by-sample vs analytic sine for up- and downsampling), `stream` (30-minute file identical to memory, gapless hinted wrap), `rt_safety`, `wav_headers`, `peaks`, `record`, `ow-engine` `clip_source`, app `ipc::peaks`. CI green (45109293883). Implementation gate: 3 rounds, 7 findings (6 + R1) accepted and fixed, 0 rejected, 0 open; improvements adopted: exact lengths, in-place padding, rubato-version comment; declined: stale temp-file sweep (hidden, harmless; owner asked to keep it lean). FORMAT_VERSION unchanged.\n- Handoff notes: streaming threshold configurable (default 30 s). No import Tauri command yet; after `import_file` + `spawn_build`, call `PeakStore::register(media, owpk_path)`. Stage 12: request peak bins at least 64 frames wide. Stage 13: `compile` still builds placeholder tones — build a `ClipSourceNode` per clip from `MediaItem.path` via `open_source`, one source per simultaneously playing placement, call `seek_hint` before transport start, after locate and ahead of each loop wrap; fades not implemented (linear gain only); sources must be at the project rate; streams use 2 lanes × blocks × block_frames memory (≈8 MB at 8 ch). Stage 14: wire `RecordProducer` into the input path, `finish()` on stop, then `Pyramid::from_wav` and register. The `- 1` resampler delay constant was measured with rubato 5.1; the analytic-sine test guards upgrades. Possible later: sweep orphan `.*.tmp` files in `audio/` and `cache/`.",
+  "paths": [
+    "crates/ow-engine/src/graph/clip.rs",
+    "crates/ow-engine/tests/clip_source.rs",
+    "crates/ow-ipc",
+    "crates/ow-media/",
+    "docs/architecture.md",
+    "src-tauri/src/ipc/peaks.rs"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "large",
+  "status": "done",
+  "title": "Media pool, decoding, peaks and disk streaming"
+}

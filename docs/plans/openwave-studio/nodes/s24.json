@@ -1,0 +1,64 @@
+{
+  "acceptance": [
+    {
+      "done": false,
+      "origin": "S24",
+      "text": "Load, process, parameter and state round trip on all three OSes: `cargo test -p ow-plugin-host clap` (CI)."
+    },
+    {
+      "done": false,
+      "origin": "S24",
+      "text": "Hosted PDC: a test CLAP reporting 256 samples of latency is aligned to the sample with a dry track: `cargo test -p ow-plugin-host clap_pdc`."
+    },
+    {
+      "done": false,
+      "origin": "S24",
+      "text": "Hosted automation: an automation ramp on a hosted parameter arrives as sample-accurate parameter events: `cargo test -p ow-plugin-host clap_automation`."
+    },
+    {
+      "done": false,
+      "origin": "S24",
+      "text": "Main thread: work posted through `MainThreadExecutor` runs on the designated thread, and the host's `is_main_thread` is true there and false on audio and worker threads: `cargo test -p ow-plugin-host --test main_thread` (all three OSes)."
+    },
+    {
+      "done": false,
+      "origin": "S24",
+      "text": "Entitlement present: in the macOS build job, `codesign -d --entitlements - \"OpenWave Studio.app\"` on the ad-hoc signed bundle shows `com.apple.security.cs.disable-library-validation`."
+    }
+  ],
+  "aliases": [
+    "Stage-24"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S16",
+    "S19",
+    "S21"
+  ],
+  "forest": "F-S24",
+  "group": "plugins",
+  "id": "S24",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: `ow-plugin-host` `HostedPlugin` trait; CLAP hosting via `clack-host` (audio, note ports, parameters, state, latency, thread-check and thread-pool extensions); hosted parameters exposed to automation; plugin latency fed into PDC; the `MainThreadExecutor` abstraction (Windows/macOS: Tauri main thread via `run_on_main_thread`; Linux: a dedicated plugin main thread that stage 25 turns into the editor run loop), which also answers the host's `is_main_thread`; adds `com.apple.security.cs.disable-library-validation` to the entitlements file created in stage 2.\n- Depends on (source text): stages 16, 19, 21\n- Owned paths: `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/main_thread.rs`, `crates/ow-plugin-host/src/clap/`, `crates/ow-plugin-host/tests/clap.rs`, `crates/ow-plugin-host/tests/main_thread.rs`, `crates/ow-plugin-host/tests/fixtures/`, `src-tauri/entitlements.plist` (library-validation key only)\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: use clack's example plugins as fixtures until stage 27.\nBase: S24 builds on S17b, S20b and S21, which are on local experimental only (23 commits ahead of origin/experimental on 2026-12-27). Push experimental, or branch from local experimental, before starting.",
+  "paths": [
+    "crates/ow-plugin-host/Cargo.toml",
+    "crates/ow-plugin-host/src/clap/",
+    "crates/ow-plugin-host/src/lib.rs",
+    "crates/ow-plugin-host/src/main_thread.rs",
+    "crates/ow-plugin-host/tests/clap.rs",
+    "crates/ow-plugin-host/tests/fixtures/",
+    "crates/ow-plugin-host/tests/main_thread.rs",
+    "src-tauri/entitlements.plist"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "large",
+  "status": "pending",
+  "title": "Plugin hosting I: CLAP processing core",
+  "tree": "S24"
+}

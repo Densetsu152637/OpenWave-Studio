@@ -1,0 +1,48 @@
+{
+  "acceptance": [
+    {
+      "done": false,
+      "origin": "S26",
+      "text": "Processing, state, automation and PDC on all three OSes: `cargo test -p ow-plugin-host vst3` (CI, against the SDK's example plugins built in CI)."
+    },
+    {
+      "done": false,
+      "origin": "S26",
+      "text": "Linux `IRunLoop`: the `runloop_vst3` test plugin's event handler fires after a pipe write and its 10 ms timer fires at least 9 times in 100 ms, on the plugin main thread: `cargo test -p ow-plugin-host --test vst3_runloop` (Xvfb)."
+    },
+    {
+      "done": false,
+      "origin": "S26",
+      "text": "A third-party VST3 opens its editor within 3 s, plays, and restores state after reload (manual, per OS). Record in Outcome."
+    }
+  ],
+  "aliases": [
+    "Stage-26"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S25"
+  ],
+  "forest": "F-S26",
+  "group": "plugins",
+  "id": "S26",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: VST3 hosting through the `vst3` crate: module loading and factory, single and split component/controller, parameter changes and event lists (automation), state, latency (PDC), bus arrangements, `IPlugFrame` editors in stage 25's windows, `IRunLoop` on Linux on stage 25's run loop, scan paths per OS.\n- Depends on (source text): stage 25\n- Owned paths: `crates/ow-plugin-host/src/vst3/`, `crates/ow-plugin-host/tests/vst3.rs`, `crates/ow-plugin-host/tests/vst3_runloop.rs`, `crates/ow-plugin-host/tests/plugins/runloop_vst3/` (purpose-built test VST3 registering an `IRunLoop` event handler and timer)\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: Minimum accepted slice: processing, parameters, state and PDC with tests passing; editors and `IRunLoop` may follow in a second session. Switch fixtures to OpenWave's own VST3s after stage 27.",
+  "paths": [
+    "crates/ow-plugin-host/src/vst3/",
+    "crates/ow-plugin-host/tests/plugins/runloop_vst3/",
+    "crates/ow-plugin-host/tests/vst3.rs",
+    "crates/ow-plugin-host/tests/vst3_runloop.rs"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "large",
+  "status": "pending",
+  "title": "Plugin hosting III: VST3",
+  "tree": "S26"
+}

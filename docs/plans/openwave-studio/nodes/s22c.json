@@ -1,0 +1,37 @@
+{
+  "acceptance": [
+    {
+      "done": false,
+      "origin": "S22c",
+      "text": "Content-pack download and install works for the content source the owner chooses in open question 1 (taken from the stage 22 objective; the source plan gives this part no separate check, so refine this item when open question 1 is answered)."
+    }
+  ],
+  "aliases": [
+    "Stage-22c"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "Q1",
+    "S22"
+  ],
+  "forest": "F-S22c",
+  "group": "full-editor",
+  "id": "S22c",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective (from stage 22): content-pack download and install. Stage 22 status in plan revision 6: \"done for the minimum accepted slice (stretch, tempo/key detection, local-folder browser); content-pack download waits for open question 1\". Stage 22 handoff notes: \"content-pack download may follow in a second session. Content source is open question 3.\" (the plan lists only one open question; it is open question 1).\n- Owned paths: as stage 22 (`crates/ow-media/src/library/`, `src/lib/browser/`).",
+  "paths": [
+    "crates/ow-media/src/library/",
+    "src/lib/browser/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "minor-set",
+  "status": "pending",
+  "title": "Content-pack download and install (rest of stage 22)",
+  "tree": "S22c"
+}

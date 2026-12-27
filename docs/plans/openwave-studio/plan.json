@@ -1,0 +1,264 @@
+{
+  "forestBase": 1,
+  "forests": [
+    {
+      "branch": "worktree-agent-aa05b7f0396b72e83",
+      "id": "F-S18",
+      "pinned": false,
+      "repo": "Densetsu152637/OpenWave-Studio",
+      "title": "Step sequencer, drum machine and patterns (stage 18)"
+    },
+    {
+      "id": "F-S22c",
+      "pinned": false,
+      "repo": "Densetsu152637/OpenWave-Studio",
+      "title": "Content packs (rest of stage 22)"
+    },
+    {
+      "id": "F-S23",
+      "pinned": false,
+      "repo": "Densetsu152637/OpenWave-Studio",
+      "title": "Templates, export, project management and demo song (stage 23)"
+    },
+    {
+      "id": "F-S24",
+      "pinned": false,
+      "repo": "Densetsu152637/OpenWave-Studio",
+      "title": "CLAP processing core (stage 24)"
+    },
+    {
+      "id": "F-S25",
+      "pinned": false,
+      "repo": "Densetsu152637/OpenWave-Studio",
+      "title": "Plugin scanner, browser and editor windows (stage 25)"
+    },
+    {
+      "id": "F-S26",
+      "pinned": false,
+      "repo": "Densetsu152637/OpenWave-Studio",
+      "title": "VST3 hosting (stage 26)"
+    },
+    {
+      "id": "F-S27",
+      "pinned": false,
+      "repo": "Densetsu152637/OpenWave-Studio",
+      "title": "Plugin export CLAP and VST3 (stage 27)"
+    },
+    {
+      "id": "F-S28",
+      "pinned": false,
+      "repo": "Densetsu152637/OpenWave-Studio",
+      "title": "AUv2 export on macOS (stage 28)"
+    },
+    {
+      "id": "F-S29",
+      "pinned": false,
+      "repo": "Densetsu152637/OpenWave-Studio",
+      "title": "AU hosting on macOS (stage 29)"
+    },
+    {
+      "id": "F-S30",
+      "pinned": false,
+      "repo": "Densetsu152637/OpenWave-Studio",
+      "title": "LV2 hosting on Linux (stage 30)"
+    }
+  ],
+  "gates": [],
+  "groups": [
+    {
+      "goal": "Stages 1-11: app scaffold, release CI, updater, portable mode, engine graph, scheduler, transport, project model, device layer, IPC bridge and media pool; serves plan goals G1, G2, G3 and G7 (see README).",
+      "id": "foundation",
+      "title": "foundation"
+    },
+    {
+      "goal": "MVP (owner request 2026-11-23): import audio onto tracks, arrange and play, save and reopen, export WAV (M-G1 to M-G5), extended with recording, MIDI with one synth and basic effects (M-G6 to M-G11); full texts in README.",
+      "id": "mvp",
+      "title": "mvp"
+    },
+    {
+      "goal": "Editor track (owner request 2026-11-23): an AI agent can do through MCP anything a user can do except generate music, incl. mixing, mastering and third-party plugins (M-G12 to M-G18); full texts in README.",
+      "id": "editor",
+      "title": "editor"
+    },
+    {
+      "goal": "Stages 12-23: the full editor; done when G4 holds (a song recorded, arranged, mixed, automated and exported with built-in instruments and effects; `cargo test -p ow-engine --test demo_song` in CI plus the stage 23 journey).",
+      "id": "full-editor",
+      "title": "full-editor"
+    },
+    {
+      "goal": "Stages 24-30: plugin hosting (CLAP, VST3, AU, LV2) and export (CLAP, VST3, AUv2); done when G5 and G6 hold.",
+      "id": "plugins",
+      "title": "plugins"
+    }
+  ],
+  "moves": [],
+  "repoAliases": {
+    "Densetsu152637/OpenWave-Studio": "Densetsu152637/OpenWave-Studio"
+  },
+  "revisions": [
+    {
+      "date": "2026-12-27",
+      "note": "imported 42 node(s) from reshaped.md",
+      "op": "import-md",
+      "rev": 1
+    },
+    {
+      "date": "2026-12-27",
+      "note": "updated group foundation goal",
+      "op": "group-set",
+      "rev": 2
+    },
+    {
+      "date": "2026-12-27",
+      "note": "updated group mvp goal",
+      "op": "group-set",
+      "rev": 3
+    },
+    {
+      "date": "2026-12-27",
+      "note": "updated group editor goal",
+      "op": "group-set",
+      "rev": 4
+    },
+    {
+      "date": "2026-12-27",
+      "note": "updated group full-editor goal",
+      "op": "group-set",
+      "rev": 5
+    },
+    {
+      "date": "2026-12-27",
+      "note": "updated group plugins goal",
+      "op": "group-set",
+      "rev": 6
+    },
+    {
+      "date": "2026-12-27",
+      "note": "added forest F-S18 with S18",
+      "op": "forest-add",
+      "rev": 7
+    },
+    {
+      "date": "2026-12-27",
+      "note": "added forest F-S22c with S22c",
+      "op": "forest-add",
+      "rev": 8
+    },
+    {
+      "date": "2026-12-27",
+      "note": "added forest F-S23 with S23",
+      "op": "forest-add",
+      "rev": 9
+    },
+    {
+      "date": "2026-12-27",
+      "note": "added forest F-S24 with S24",
+      "op": "forest-add",
+      "rev": 10
+    },
+    {
+      "date": "2026-12-27",
+      "note": "added forest F-S25 with S25",
+      "op": "forest-add",
+      "rev": 11
+    },
+    {
+      "date": "2026-12-27",
+      "note": "added forest F-S26 with S26",
+      "op": "forest-add",
+      "rev": 12
+    },
+    {
+      "date": "2026-12-27",
+      "note": "added forest F-S27 with S27",
+      "op": "forest-add",
+      "rev": 13
+    },
+    {
+      "date": "2026-12-27",
+      "note": "added forest F-S28 with S28",
+      "op": "forest-add",
+      "rev": 14
+    },
+    {
+      "date": "2026-12-27",
+      "note": "added forest F-S29 with S29",
+      "op": "forest-add",
+      "rev": 15
+    },
+    {
+      "date": "2026-12-27",
+      "note": "added forest F-S30 with S30",
+      "op": "forest-add",
+      "rev": 16
+    },
+    {
+      "date": "2026-12-27",
+      "note": "set title of forest F-S18",
+      "op": "forest-set",
+      "rev": 17
+    },
+    {
+      "date": "2026-12-27",
+      "note": "set title of forest F-S22c",
+      "op": "forest-set",
+      "rev": 18
+    },
+    {
+      "date": "2026-12-27",
+      "note": "set title of forest F-S23",
+      "op": "forest-set",
+      "rev": 19
+    },
+    {
+      "date": "2026-12-27",
+      "note": "set title of forest F-S24",
+      "op": "forest-set",
+      "rev": 20
+    },
+    {
+      "date": "2026-12-27",
+      "note": "set title of forest F-S25",
+      "op": "forest-set",
+      "rev": 21
+    },
+    {
+      "date": "2026-12-27",
+      "note": "set title of forest F-S26",
+      "op": "forest-set",
+      "rev": 22
+    },
+    {
+      "date": "2026-12-27",
+      "note": "set title of forest F-S27",
+      "op": "forest-set",
+      "rev": 23
+    },
+    {
+      "date": "2026-12-27",
+      "note": "set title of forest F-S28",
+      "op": "forest-set",
+      "rev": 24
+    },
+    {
+      "date": "2026-12-27",
+      "note": "set title of forest F-S29",
+      "op": "forest-set",
+      "rev": 25
+    },
+    {
+      "date": "2026-12-27",
+      "note": "set title of forest F-S30",
+      "op": "forest-set",
+      "rev": 26
+    },
+    {
+      "date": "2026-12-27",
+      "note": "set branch of forest F-S18",
+      "op": "forest-set",
+      "rev": 27
+    }
+  ],
+  "schema": 3,
+  "title": "OpenWave Studio"
+}

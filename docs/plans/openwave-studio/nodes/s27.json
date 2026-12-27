@@ -1,0 +1,63 @@
+{
+  "acceptance": [
+    {
+      "done": false,
+      "origin": "S27",
+      "text": "No GPL VST3 path: `cargo tree -p ow-plugins -i vst3-sys` finds nothing and `cargo deny check licenses` passes."
+    },
+    {
+      "done": false,
+      "origin": "S27",
+      "text": "Validators pass for every exported plugin on all three OSes (CI job green)."
+    },
+    {
+      "done": false,
+      "origin": "S27",
+      "text": "Both channels carry plugins: `gh release view vX.Y.N-experimental --json assets` and `gh release view <stable tag> --json assets` each list `OpenWave-Plugins-*` zips for every platform."
+    },
+    {
+      "done": false,
+      "origin": "S27",
+      "text": "In-app device and exported plugin render identically: `cargo test -p ow-plugins parity`."
+    },
+    {
+      "done": false,
+      "origin": "S27",
+      "text": "The exported synth loads and plays in OpenWave and in one third-party DAW (for example REAPER) (manual). Record in Outcome."
+    }
+  ],
+  "aliases": [
+    "Stage-27"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S20",
+    "S26"
+  ],
+  "forest": "F-S27",
+  "group": "plugins",
+  "id": "S27",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: `plugins/ow-plugins` exporting every built-in instrument and effect through nice-plug (`vst3` feature on the MIT `vst3` crate) as `.clap` and `.vst3`; `nice-plug-egui` editors generated from descriptors; `xtask bundle-plugins`; CI validator job (`clap-validator`, VST3 `validator`); `build.yml` packages `OpenWave-Plugins-<version>-<platform>.zip` (macOS bundles ad-hoc signed) and both `publish-release.sh` and `publish-experimental.sh` attach it; `docs/plugins.md` export section, including the note that unnotarized macOS plugin bundles may need `xattr -dr com.apple.quarantine` before a DAW loads them.\n- Depends on (source text): stages 20, 26\n- Owned paths: `plugins/ow-plugins/`, `xtask/`, `.github/workflows/ci.yml` (validator job), `.github/workflows/build.yml` (plugin packaging), `scripts/ci/bundle-plugins.sh`, `scripts/ci/publish-release.sh` and `publish-experimental.sh` (plugin zip attach lines), `docs/plugins.md` (export section)\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: Minimum accepted slice: synth, sampler, EQ, compressor and reverb exported and validated; the rest follow under the same stage. Use \"VST3\" as text only; no VST logo; check Steinberg's trademark guidelines before the first release with plugins.",
+  "paths": [
+    ".github/workflows/build.yml",
+    ".github/workflows/ci.yml",
+    "docs/plugins.md",
+    "plugins/ow-plugins/",
+    "publish-experimental.sh",
+    "scripts/ci/bundle-plugins.sh",
+    "scripts/ci/publish-release.sh",
+    "xtask/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "large",
+  "status": "pending",
+  "title": "Plugin export: CLAP and VST3",
+  "tree": "S27"
+}

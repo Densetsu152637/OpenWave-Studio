@@ -1,0 +1,31 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "M10",
+      "text": "M-G18 (root-run check, M10; done on Windows, see M10). Root launches a locally built app, connects as an MCP client and, through MCP only, runs the M-G5 and M-G11 journeys plus a mix-and-master journey, all against the local build (not an installed one): record audio if an input device exists, otherwise import audio, edit a synth part's notes, set levels and pans, add a reverb bus with sends, add EQ, compressor and limiter on the master, analyse, adjust to an integrated loudness of -14 LUFS ±0.5 with true peak ≤ -1 dBTP, export, and re-analyse the exported file. Plugin loading, parameter edits, state save/reopen and the editor window are checked with the fixture plugins from `target/plugin-fixtures/` added as a scan path through MCP (this machine has no installed VST3 or CLAP plugins). Root records results, screenshots of the UI reflecting MCP edits, and what could not be checked (audibility, real microphone, macOS and Linux, real installed plugins) in M10's Outcome."
+    }
+  ],
+  "aliases": [
+    "Slice-M10"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "M9"
+  ],
+  "group": "editor",
+  "id": "M10",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: root (not a leaf) builds the app locally (`pnpm tauri build --debug` or `pnpm tauri dev`), connects through `openwave-studio mcp`, and runs M-G18. Any defect found goes back to the owning slice's implementer.\n- Depends on (source text): M9\n- Owned paths: this plan's M10 Outcome only\n- Acceptance checks (source text; expanded into the items above): M-G18.\n- Status in plan revision 6 (2026-11-29, superseded by the status field): done (root-run, Windows only)\n- Outcome: root built the app (`pnpm tauri build --debug --no-bundle`) and fixtures, and drove it only through `openwave-studio mcp` with a scripted MCP client. Passed: import a WAV, add an audio track and a MIDI track with `builtin.synth` and a note melody, move a clip with undo/redo, play/stop/locate, record 3 s from the default input onto an armed track (take placed at beat 0; the take was near-silent at -92 dBFS, so the microphone was muted or blocked by Windows privacy settings; not audible-checked), reverb bus with post-fader sends, levels and pans, master EQ, compressor and limiter, per-strip and master analysis, mastering to -14.35 LUFS and -1.02 dBTP (limiter ceiling -2.37 dB, since the limiter is sample-peak only), export (duration 19.0 s = last clip end + 1 s; exported-file analysis matches), normalised export, overwrite refusal, save/new/reopen (model identical, analysis identical, plugin params and `clap`/`vst3` state restored), plugin scan of the fixtures (4 usable, crash fixture contained), VST3 gain at 0.5 lowering the track by 6.0 dB, CLAP gain on a bus, both editors opened and closed through MCP. A window capture (PrintWindow) showed the UI reflecting every MCP edit live (tracks, pans, gains, moved clip, recorded take, bus). Defects found and fixed in `c8be13b`, then re-verified through MCP: device params in edit bundles rejected; `transport status` reported playing after a locate; the locate reply showed the old position; `export_wav` could overwrite non-WAV files. Not checked: audibility, a real microphone signal, macOS and Linux, real installed third-party plugins (none on this machine), editor-side clicks in a real plugin UI.\n- Handoff notes: owner checks: real VST3/CLAP plugins from `C:\\Program Files\\Common Files\\VST3` and `CLAP`; a recording with an unmuted microphone; listening to an export; macOS and Linux runs. A true-peak-aware limiter mode would let an agent master to a dBTP ceiling without lowering the sample-peak ceiling by hand.\nM-G18 ran on Windows only (root-run). Owner checks left (from the handoff notes): real VST3/CLAP plugins, a recording with an unmuted microphone, listening to an export, macOS and Linux runs.",
+  "paths": [],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "minor-set",
+  "status": "done",
+  "title": "Root-run checks through MCP"
+}

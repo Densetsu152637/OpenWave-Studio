@@ -1,0 +1,41 @@
+{
+  "acceptance": [
+    {
+      "done": false,
+      "origin": "S29",
+      "text": "Processing, parameters, state and latency with Apple's built-in AUs (for example AUDelay): `cargo test -p ow-plugin-host au` (macOS CI)."
+    },
+    {
+      "done": false,
+      "origin": "S29",
+      "text": "Apple's AUSampler opens its view and plays (manual). Record in Outcome."
+    }
+  ],
+  "aliases": [
+    "Stage-29"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S25"
+  ],
+  "forest": "F-S29",
+  "group": "plugins",
+  "id": "S29",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: AU (v2 and v3) hosting with `objc2-audio-toolbox`/`objc2-avf-audio`: `AUAudioUnit` instantiation, processing through its render block with our pull-input block, parameter tree (automation), full state, latency (PDC), view controllers in stage 25's AppKit windows.\n- Depends on (source text): stage 25\n- Owned paths: `crates/ow-plugin-host/src/au/`, `crates/ow-plugin-host/tests/au.rs`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: AUv3 out-of-process units render through the same block API.",
+  "paths": [
+    "crates/ow-plugin-host/src/au/",
+    "crates/ow-plugin-host/tests/au.rs"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "large",
+  "status": "pending",
+  "title": "Plugin hosting IV: Audio Units on macOS",
+  "tree": "S29"
+}

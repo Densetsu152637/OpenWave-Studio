@@ -1,0 +1,64 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "S4",
+      "text": "Signatures complete: the `collect-dist.sh` check passes in the build job, and `gh release view <tag> --json assets` shows a `.sig` for every portable zip."
+    },
+    {
+      "done": false,
+      "origin": "S4",
+      "text": "Windows portable update procedure: unzip build N to a folder with the marker, create a setting, publish N+1, \"Check now\"; within 2 minutes \"update ready\"; after restart About shows N+1 and the setting persists. Record in Outcome."
+    },
+    {
+      "done": false,
+      "origin": "S4",
+      "text": "Linux AppImage and macOS `.app` portable updates: same procedure, marker beside the AppImage / `.app`. Record in Outcome."
+    },
+    {
+      "done": false,
+      "origin": "S4",
+      "text": "Translocation: download the macOS portable zip through a browser (quarantined), unzip, launch in place; the app shows the move prompt and does not enable portable mode; after moving the app with its marker to another folder (or `xattr -dr com.apple.quarantine`) and relaunching, portable mode is on and an update applies. Record in Outcome."
+    },
+    {
+      "done": true,
+      "origin": "S4",
+      "text": "Swap safety: `cargo test -p openwave-studio portable_update` covers the swap plan, exclusion of `OpenWave Studio Data/` and `portable`, an injected failure after half the entries are moved (asserting the folder afterwards is byte-identical to the old version), a staged package containing a `portable` entry (asserting the existing marker is untouched), and a rename that fails twice then succeeds (asserting the swap completes)."
+    },
+    {
+      "done": true,
+      "origin": "S4",
+      "text": "Translocation detection: `cargo test -p openwave-studio translocation`."
+    }
+  ],
+  "aliases": [
+    "Stage-4"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S3"
+  ],
+  "group": "foundation",
+  "id": "S4",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: `collect-dist.sh` signs portable zips with `tauri signer sign` and fails if any updater artifact or portable zip lacks a `.sig`; feed gains `windows-x86_64-portable` and `windows-aarch64-portable`; `src-tauri/src/portable_update.rs` implements the Windows portable path (custom target check, verified `download()`, staging, `--apply-update` helper relaunched from temp and handled in `main()` before Tauri initializes; the swap renames each old top-level entry to `.bak`, moves new entries in, and restores everything on any error; `OpenWave Studio Data/`, the `portable` marker and `.update-staging/` are never touched; each rename is retried with exponential backoff (starting at 100 ms) while the total stays within the 30 s budget, to ride out antivirus and indexer locks; staged entries named `portable` or `OpenWave Studio Data` are skipped on move-in so a malformed package cannot overwrite them; relaunch via `std::process::Command`); macOS translocation detection with a blocking prompt to move the app or clear quarantine (every browser-downloaded copy is quarantined because builds are not notarized, so this path is the normal first-run experience on macOS); `docs/portable.md` with the Gatekeeper and quarantine workaround.\n- Depends on (source text): stage 3\n- Owned paths: `src-tauri/src/portable_update.rs`, `src-tauri/src/translocation.rs`, `scripts/ci/collect-dist.sh` (signing section), `scripts/ci/updater-manifest.sh` (portable keys), `.github/workflows/build.yml` (portable signing env), `docs/portable.md`, `docs/releasing.md` (portable section)\n- Status in plan revision 6 (2026-11-29, superseded by the status field): done (owner checks pending: Windows portable N→N+1 from ≥0.1.15-experimental, AppImage/macOS portable update, macOS quarantined-download prompt)\n- Outcome: `experimental` `aec6f2c` (impl `60a8a3b`). Portable zips signed in `collect-dist.sh` with `--app-version`; `requireSignedVersion: true`; `updater-manifest.sh` fails if any signature's `version:` differs from the feed. Live experimental feed 0.1.15-experimental: 12 keys incl. `windows-{x86_64,aarch64}-portable`, all signatures carry the version, URLs HTTP 200 (run 45024631530). `portable_update.rs`: verified download, staging with zip-slip refusal, `--apply-update` helper (per-PID temp copy) handled in `main()`, swap with `.ow-old` backups, program swapped last and adjacent, full restore on error, transient-only retries within 30 s, protected names (trailing dot/space normalised), immediate relaunch then cleanup, failures reported at next start via `logs/update-failed.txt`. `translocation.rs` path detection + prompt; updates disabled while translocated. Channel-switch stale result discarded; Restart-now restores the update on helper failure; `capabilities/updater.json` removed (Rust-only updater). `cargo test -p openwave-studio` 48 pass; CI green (45024633724, 45024631613). Implementation-gate critic (stages 3+4): no acceptance-changing defects; F1 (version binding) treated as blocking and fixed; F2–F8 adopted.\n- Handoff notes: Windows portable updates work only from builds containing this stage. macOS WebKit ignores `data_directory` (web storage stays under ~/Library even in portable mode; documented in docs/portable.md). Manual recovery after an interrupted swap is documented in docs/portable.md. The helper copy is deleted by a detached `cmd` ~3 s after exit and old copies are swept at launch (not yet exercised on a real swap). Out of scope: the signing key is also visible to the whole tauri-action step. Original note: the apply helper must tolerate locked files (main process exit, antivirus) for up to 30 s in total, then restore and keep the old version.\nOwner checks pending: Windows portable N to N+1 from 0.1.15-experimental or later (2), AppImage/macOS portable update (3), macOS quarantined-download prompt (4). Status done: the work is merged into experimental (git re-verified 2026-12-27); the unticked checks are still open.",
+  "paths": [
+    ".github/workflows/build.yml",
+    "docs/portable.md",
+    "docs/releasing.md",
+    "scripts/ci/collect-dist.sh",
+    "scripts/ci/updater-manifest.sh",
+    "src-tauri/src/portable_update.rs",
+    "src-tauri/src/translocation.rs"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "few-medium",
+  "status": "done",
+  "title": "Portable self-update and macOS translocation"
+}

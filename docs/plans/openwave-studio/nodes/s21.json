@@ -1,0 +1,42 @@
+{
+  "acceptance": [
+    {
+      "done": false,
+      "origin": "S21",
+      "text": "A ramp automates gain sample-accurately: `cargo test -p ow-engine --test automation`."
+    },
+    {
+      "done": false,
+      "origin": "S21",
+      "text": "Touch and latch recording produce the expected breakpoints: `cargo test -p ow-model automation`."
+    }
+  ],
+  "aliases": [
+    "Stage-21"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S19",
+    "S20"
+  ],
+  "group": "full-editor",
+  "id": "S21",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: automation lanes for any device or mixer parameter (addressed by device id and parameter id, so hosted plugins reuse it), breakpoint envelopes with curves, sample-accurate application, write/touch/latch/read modes from UI and MIDI controllers (control-surface ring from stage 9), clip automation in patterns, MIDI learn.\n- Depends on (source text): stages 19, 20\n- Owned paths: `crates/ow-engine/src/automation/`, `crates/ow-engine/tests/automation.rs`, `crates/ow-model/src/automation/`, `src/lib/automation/`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: thin recorded breakpoints with a tolerance.\n- Git re-verification 2026-12-27: `498ca4f`, `472b5b7`, `c088921`, critic fixes `93ddb68` (round 1), `34c46a3` (round 2), `14e7697` (round 3, R3-F1) are on the first-parent line of experimental, which then merged experimental (mixer layout, 17b, 20b) in `f51226d` (also routes mixer fader and pan drags through TouchRouter, P7). These commits are on local experimental only: origin/experimental stops at fe1ad2c (stage 20a) plus PR #5 (relicense, 2ab9a4c, merge 0eeb2af, not yet in local experimental), so no CI run covers them. No record of the round 3 verdict and no CI evidence, so both checks stay open.\nChecks 1 and 2 open: see the git re-verification note. Status done: the work is merged into experimental (git re-verified 2026-12-27); the unticked checks are still open.",
+  "paths": [
+    "crates/ow-engine/src/automation/",
+    "crates/ow-engine/tests/automation.rs",
+    "crates/ow-model/src/automation/",
+    "src/lib/automation/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "large",
+  "status": "done",
+  "title": "Automation"
+}

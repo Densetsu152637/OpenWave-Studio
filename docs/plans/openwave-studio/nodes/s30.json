@@ -1,0 +1,51 @@
+{
+  "acceptance": [
+    {
+      "done": false,
+      "origin": "S30",
+      "text": "`cargo test -p ow-plugin-host lv2` passes on Linux CI with a packaged LV2 test plugin."
+    },
+    {
+      "done": false,
+      "origin": "S30",
+      "text": "The AppImage runs LV2 hosting on a machine without lilv installed (manual). Record in Outcome."
+    },
+    {
+      "done": false,
+      "origin": "S30",
+      "text": "License notices present in the AppImage (manual check, recorded in Outcome)."
+    }
+  ],
+  "aliases": [
+    "Stage-30"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S25"
+  ],
+  "forest": "F-S30",
+  "group": "plugins",
+  "id": "S30",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: LV2 hosting through `livi` over `lilv` (bundled into the AppImage), atoms for MIDI, parameters (automation), state, latency (PDC), generic UI (native X11 UIs where available); license notes for lilv/serd/sord/sratom (ISC) in the AppImage and `docs/plugins.md`.\n- Depends on (source text): stage 25\n- Owned paths: `crates/ow-plugin-host/src/lv2/`, `crates/ow-plugin-host/tests/lv2.rs`, `scripts/ci/install-linux-deps.sh` (lilv), `.github/workflows/build.yml` (AppImage libs), `src-tauri/tauri.conf.json` (`bundle.linux.appimage`), `docs/plugins.md` (LV2 and license section)\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: LV2 GUI support may stay generic in this stage.",
+  "paths": [
+    ".github/workflows/build.yml",
+    "bundle.linux.appimage",
+    "crates/ow-plugin-host/src/lv2/",
+    "crates/ow-plugin-host/tests/lv2.rs",
+    "docs/plugins.md",
+    "scripts/ci/install-linux-deps.sh",
+    "src-tauri/tauri.conf.json"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "few-medium",
+  "status": "pending",
+  "title": "Plugin hosting V: LV2 on Linux",
+  "tree": "S30"
+}

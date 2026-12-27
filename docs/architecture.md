@@ -2,7 +2,7 @@
 
 Status: accepted for implementation (initial design)
 Date: 2026-11-22 (revision 1, same day: release ancestry and feed safety, updater platform keys, macOS translocation and entitlements, plugin editor windows, per-producer rings, mock audio backend; revision 2: plugin main thread per OS, portable swap procedure, microphone permission; revision 3: force-feed override scope, swap retries, launch smoke test, future items)
-Implementation plan: [docs/plans/openwave-studio.md](plans/openwave-studio.md). This record owns design decisions; the plan owns ordering, acceptance checks and status. On conflict about a design choice, this record wins; on conflict about sequencing or scope of a stage, the plan wins.
+Implementation plan: [docs/plans/openwave-studio/](plans/openwave-studio/README.md) (plan data; generated view in [render/plan.md](plans/openwave-studio/render/plan.md)). This record owns design decisions; the plan owns ordering, acceptance checks and status. On conflict about a design choice, this record wins; on conflict about sequencing or scope of a stage, the plan wins.
 
 ## 1. Problem and requirements
 

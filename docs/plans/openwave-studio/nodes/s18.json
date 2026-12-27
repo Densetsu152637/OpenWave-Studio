@@ -1,0 +1,43 @@
+{
+  "acceptance": [
+    {
+      "done": false,
+      "origin": "S18",
+      "text": "Editing a pattern changes every instance; \"make unique\" detaches one: `cargo test -p ow-model pattern`."
+    },
+    {
+      "done": false,
+      "origin": "S18",
+      "text": "Swing and probability are deterministic with a fixed seed: `cargo test -p ow-dsp drum`."
+    }
+  ],
+  "aliases": [
+    "Stage-18"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S17"
+  ],
+  "forest": "F-S18",
+  "group": "full-editor",
+  "id": "S18",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: drum machine device (16 sampler pads, choke groups); step sequencer (steps, velocity, probability, swing, per-step pitch); pattern editor and playlist (pattern instances, make unique, pattern length and color); channel-rack view.\n- Depends on (source text): stage 17\n- Owned paths: `crates/ow-dsp/src/instruments/drum.rs`, `crates/ow-model/src/pattern/`, `src/lib/stepseq/`, `src/lib/playlist/`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: patterns are ordinary clips to the compiler.\n- Git re-verification 2026-12-27: in progress on branch worktree-agent-aa05b7f0396b72e83, not merged into experimental: `6a0e28c` (pattern step grids, format version 6), `7e20565` (builtin.drum and the step sequencer), `5258483` (pattern instances compiled as MIDI clips), `c37b916` (wip: drum pad loading through sampler_load and the MCP sampler tool), based on `f51226d`.",
+  "paths": [
+    "crates/ow-dsp/src/instruments/drum.rs",
+    "crates/ow-model/src/pattern/",
+    "src/lib/playlist/",
+    "src/lib/stepseq/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "few-medium",
+  "status": "in progress",
+  "title": "Step sequencer, drum machine and pattern workflow",
+  "tree": "S18"
+}

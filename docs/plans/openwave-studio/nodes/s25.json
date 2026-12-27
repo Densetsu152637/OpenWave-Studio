@@ -1,0 +1,52 @@
+{
+  "acceptance": [
+    {
+      "done": false,
+      "origin": "S25",
+      "text": "A crashing test plugin is blacklisted without crashing the app: `cargo test -p ow-plugin-host scan_crash`."
+    },
+    {
+      "done": false,
+      "origin": "S25",
+      "text": "Run loop: the `runloop_clap` test plugin receives its fd callback after a write to the pipe and at least 9 timer callbacks in 100 ms, and the host's `is_main_thread` is true inside every gui, timer and fd callback: `cargo test -p ow-plugin-host --test clap_runloop` (Linux CI with Xvfb)."
+    },
+    {
+      "done": false,
+      "origin": "S25",
+      "text": "Editors (manual, per OS, Linux under both X11 and Wayland sessions): a third-party CLAP (for example Surge XT) opens its editor within 3 s, responds to input and closes cleanly. Record in Outcome."
+    }
+  ],
+  "aliases": [
+    "Stage-25"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S24"
+  ],
+  "forest": "F-S25",
+  "group": "plugins",
+  "id": "S25",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: out-of-process scanner (`--scan-plugin`, timeout, blacklist, `plugin-cache.json`); plugin browser; `ow-plugin-host::editor` creating plain platform windows (Win32, AppKit, X11 via `x11rb`) and passing raw handles; the Linux editor run loop, built on stage 24's `MainThreadExecutor` (it becomes the Linux plugin main thread), servicing the X11 fd plus CLAP `posix-fd-support` and `timer-support`; a purpose-built test CLAP (`crates/ow-plugin-host/tests/plugins/runloop_clap/`) that registers a pipe fd and a 10 ms timer and records which thread its callbacks ran on; `docs/plugins.md` (hosting section).\n- Depends on (source text): stage 24\n- Owned paths: `crates/ow-plugin-host/src/scan/`, `crates/ow-plugin-host/src/editor/`, `crates/ow-plugin-host/tests/scan.rs`, `crates/ow-plugin-host/tests/clap_runloop.rs`, `crates/ow-plugin-host/tests/plugins/runloop_clap/`, `src-tauri/src/plugin_windows.rs`, `src/lib/plugins/`, `docs/plugins.md` (hosting section)\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: Tauri's `unstable` window feature is deliberately not used (architecture record section 8).",
+  "paths": [
+    "crates/ow-plugin-host/src/editor/",
+    "crates/ow-plugin-host/src/scan/",
+    "crates/ow-plugin-host/tests/clap_runloop.rs",
+    "crates/ow-plugin-host/tests/plugins/runloop_clap/",
+    "crates/ow-plugin-host/tests/scan.rs",
+    "docs/plugins.md",
+    "src-tauri/src/plugin_windows.rs",
+    "src/lib/plugins/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "few-medium",
+  "status": "pending",
+  "title": "Plugin hosting II: scanner, browser and editor windows",
+  "tree": "S25"
+}

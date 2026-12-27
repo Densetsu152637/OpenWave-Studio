@@ -1,0 +1,53 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "M6",
+      "text": "M-G12. Mixing applies pan (constant-power, -3 dB centre), solo, buses and pre/post sends, and a master insert chain; a lookahead limiter's latency is compensated: `cargo test -p ow-engine --test mix` passes (pan law values, send levels, bus sums, limiter ceiling never exceeded on a sample-peak basis, aligned output with PDC)."
+    },
+    {
+      "done": true,
+      "origin": "M6",
+      "text": "M-G13. Offline analysis is correct: `cargo test -p ow-media analysis` passes (integrated loudness of EBU Tech 3341-style test signals generated in-test within 0.1 LU, true peak with 4× oversampling within 0.2 dB, RMS, stereo correlation, band energies)."
+    },
+    {
+      "done": true,
+      "origin": "M6",
+      "text": "`cargo test --workspace`, clippy, fmt, bindings current, `pnpm typecheck`, `pnpm test`"
+    }
+  ],
+  "aliases": [
+    "Slice-M6"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "M5"
+  ],
+  "group": "editor",
+  "id": "M6",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: apply pan in compile (constant-power law, -3 dB centre; balance for stereo sources). UI per track: pan knob and solo button. Buses: add, rename and delete a bus; route a track's output to master or a bus; add pre/post sends with level (verify the existing compile support for pre/post taps and complete it if needed). Master insert chain: compile `Project.master` inserts (M5 compiled track inserts only) and show a master strip in the UI with its insert chain (reuse the M5 FX list and panel). New `ow-dsp` effect `builtin.limiter` (lookahead brickwall: ceiling, release, lookahead 1–5 ms, reported latency) compensated by the existing stage 6 delay compensation; the `ow-dsp` `Device` trait gains `latency_frames()` (default 0). Offline analysis in `ow-media::analysis` (BS.1770-4 integrated, short-term max and momentary max loudness, true peak, sample peak, RMS, crest factor, stereo correlation, 8 band energies) and an `analyze` control function that renders the project (master, or one strip post-fader; whole project or a beat range) through `render_project` and returns an `AnalysisReport`. Export gains optional loudness normalisation to a target LUFS with a true-peak ceiling (normalise the rendered buffer, reduce gain further if the ceiling would be exceeded, and report the applied gain and resulting values).\n- Depends on (source text): M5\n- Owned paths: `crates/ow-engine/src/compile.rs`, `crates/ow-engine/src/export.rs`, `crates/ow-engine/tests/mix.rs`, `crates/ow-dsp/src/` (device trait latency, `effects/limiter.rs`, registry), `crates/ow-media/src/analysis.rs`, `crates/ow-media/src/lib.rs`, `crates/ow-ipc/src/` (analysis DTOs), `src-tauri/src/ipc/` (analysis and export options), `src/lib/` (mixer controls, bus and send UI, master strip, generated bindings), `docs/architecture.md`\n- Acceptance checks (source text; expanded into the items above): M-G12; M-G13; `cargo test --workspace`, clippy, fmt, bindings current, `pnpm typecheck`, `pnpm test`.\n- Status in plan revision 6 (2026-11-29, superseded by the status field): done (implementation gate runs over M6–M9 together)\n- Outcome: `experimental` `fe621cf` + lint fix `0e5ed62`; CI push run 45159474863 success. `builtin.limiter` (sliding-minimum hold, moving average, one-pole release, hard clamp; lookahead reported through `Device::latency_frames()` and `DeviceNode::latency_samples` into PDC). `PanNode` between inserts and fader (`pan_gains`: constant power -3.01 dB for mono sources, balance for stereo media, buses, master); pre-fader sends tap after pan; bus and master inserts compile through `build_strip`. `export::render_strip`, renders aligned by dropping `output_latency` frames. `ow_media::analysis` (BS.1770-4 K-weighting at any rate, gating, short-term/momentary max, 4× true peak, sample peak, RMS, crest, correlation, 8 bands, `normalize`). `IpcState::analyze(AnalysisRequest)` and `IpcState::export_mix(ExportOptions)` with optional normalisation. UI: solo, pan, output routing, bus rows, master row, sends panel, FX chain for buses and master, \"Export WAV, normalised to -14 LUFS\". Tests: `mix` 13, `analysis` 16 (EBU Tech 3341 cases 1–5), rt_safety 12, `pnpm test` 167. Behaviour change: centred mono sources are 3 dB quieter (pan law).\n- Handoff notes: CI uses a newer Rust (1.100) than this machine (1.99), so new clippy lints may appear only in CI. Bus solo is not interpreted. No UI readout for `analyze`. `export_mix`/`export_wav` overwrite silently; the MCP `overwrite` check must run before them.",
+  "paths": [
+    "crates/ow-dsp/src/",
+    "crates/ow-engine/src/compile.rs",
+    "crates/ow-engine/src/export.rs",
+    "crates/ow-engine/tests/mix.rs",
+    "crates/ow-ipc/src/",
+    "crates/ow-media/src/analysis.rs",
+    "crates/ow-media/src/lib.rs",
+    "docs/architecture.md",
+    "effects/limiter.rs",
+    "src-tauri/src/ipc/",
+    "src/lib/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "few-medium",
+  "status": "done",
+  "title": "Mix and master essentials"
+}

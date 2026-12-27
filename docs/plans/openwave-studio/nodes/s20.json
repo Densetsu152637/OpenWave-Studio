@@ -1,0 +1,39 @@
+{
+  "acceptance": [
+    {
+      "done": false,
+      "origin": "S20",
+      "text": "Reference renders and RT safety per effect: `cargo test -p ow-dsp effects`."
+    },
+    {
+      "done": false,
+      "origin": "S20",
+      "text": "Limiter lookahead is compensated: `cargo test -p ow-engine --test pdc` (fixture added here)."
+    }
+  ],
+  "aliases": [
+    "Stage-20"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S19"
+  ],
+  "group": "full-editor",
+  "id": "S20",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: parametric EQ (8 bands, analyzer), compressor (sidechain), gate, limiter, algorithmic reverb, delay (sync, ping-pong), chorus, flanger, phaser, saturation, filter, bitcrusher, utility, tuner, spectrum analyzer; panels from descriptors.\n- Depends on (source text): stage 19\n- Owned paths: `crates/ow-dsp/src/effects/`, `src/lib/devices/effects/`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: Minimum accepted slice: EQ, compressor, limiter, reverb, delay and utility with passing tests; remaining effects may follow in a second session under the same stage.\n- Git re-verification 2026-12-27: stage 20a (delay, utility, gate, chorus, flanger, phaser, saturation, filter, bitcrusher: `6317f6a`, critic fixes `55dca4e`, `0163458`) merged at `fe1ad2c`; CI and Experimental workflows succeeded on `fe1ad2c`. Stage 20b (8-band EQ, tuner, spectrum, device readouts: `7b85b92`, `120095a`, critic fixes `95985d0`, `99c52d4`) merged with experimental in `bf33556` and reached experimental in `f51226d`; `99c52d4` says \"Tests not run yet (owner at the PC)\". These commits are on local experimental only: origin/experimental stops at fe1ad2c (stage 20a) plus PR #5 (relicense, 2ab9a4c, merge 0eeb2af, not yet in local experimental), so no CI run covers them. Checks left open: check 1 needs a CI run that includes 20b; for check 2 `crates/ow-engine/tests/pdc.rs` at `fe1ad2c` has no limiter case, so the limiter lookahead fixture is unverified.\nChecks 1 and 2 open: see the git re-verification note. Status done: the work is merged into experimental (git re-verified 2026-12-27); the unticked checks are still open.\nCorrection 2026-12-27 (critic): HEAD has the limiter lookahead case at crates/ow-engine/tests/pdc.rs:317 (added in 20b); check 2 is implemented but not yet run in CI.",
+  "paths": [
+    "crates/ow-dsp/src/effects/",
+    "src/lib/devices/effects/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "few-medium",
+  "status": "done",
+  "title": "Built-in effects suite"
+}
