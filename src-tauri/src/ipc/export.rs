@@ -176,7 +176,8 @@ impl IpcState {
             }
             // One stem at a time: only its samples are held beside the mix.
             for (strip, file) in stems {
-                let mut stem = render_strip(&project, &ctx, strip, frames)
+                // A plugin keeps its tail between renders: every file gets fresh instances.
+                let mut stem = render_strip(&project, &ctx.for_offline(), strip, frames)
                     .map_err(|error| error.to_string())?;
                 stem.iter_mut().for_each(|sample| *sample *= gain);
                 write_audio(&file, rate, &stem, options.format)?;
