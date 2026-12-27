@@ -680,6 +680,22 @@ mod tests {
     }
 
     #[test]
+    fn the_plugin_editor_description_names_no_platform_without_vst3_editors() {
+        let catalog = catalog();
+        let tool = catalog
+            .iter()
+            .find(|tool| tool.name == "plugin_editor")
+            .unwrap();
+        for stale in ["CLAP only on Linux", "Linux shows CLAP", "VST3 on Linux"] {
+            assert!(
+                !tool.description.contains(stale),
+                "plugin_editor still says `{stale}`: {}",
+                tool.description
+            );
+        }
+    }
+
+    #[test]
     fn arguments_parse_and_unknown_fields_are_refused() {
         let call = ToolCall::parse(
             "transport",

@@ -107,6 +107,19 @@ impl Hooks {
         }
     }
 
+    /// Whether the VST3 view asks XEmbed to map it, now and when next attached.
+    #[cfg(target_os = "linux")]
+    pub fn xembed_mapped(&self, mapped: bool) {
+        // SAFETY: as above.
+        unsafe {
+            let hook: libloading::Symbol<unsafe extern "C" fn(u32)> = self
+                .library
+                .get(ow_plugin_fixtures::hooks::XEMBED_MAPPED)
+                .unwrap();
+            hook(u32::from(mapped));
+        }
+    }
+
     /// Whether the editor's view is attached to a window, and its size.
     pub fn editor_state(&self) -> ow_plugin_fixtures::hooks::EditorState {
         let mut state = ow_plugin_fixtures::hooks::EditorState::default();

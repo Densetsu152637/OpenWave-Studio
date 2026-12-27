@@ -220,6 +220,9 @@ pub mod hooks {
         pub seen: [[u32; 4]; 4],
     }
 
+    /// Name of `ow_fixture_xembed_mapped(mapped: u32)` (the VST3 gain fixture, Linux only):
+    /// whether its views ask XEmbed to map them; an attached view's flags change with it.
+    pub const XEMBED_MAPPED: &[u8] = b"ow_fixture_xembed_mapped\0";
     /// Name of the editor-state function.
     pub const EDITOR_STATE: &[u8] = b"ow_fixture_editor_state\0";
     /// Gesture phase: take hold of the control.

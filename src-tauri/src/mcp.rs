@@ -1319,6 +1319,14 @@ mod tests {
     use super::*;
     use crate::ipc::control::PatchSink;
 
+    #[test]
+    fn the_unavailable_editor_reason_names_no_platform_without_vst3_editors() {
+        let answer = format!("{:?}", plugin_editor_unavailable());
+        for stale in ["CLAP only on Linux", "Linux shows CLAP", "VST3 on Linux"] {
+            assert!(!answer.contains(stale), "stale `{stale}`: {answer}");
+        }
+    }
+
     // ---- parity (M-G15) ------------------------------------------------------------------
 
     /// Commands that have no MCP tool, each with the reason.

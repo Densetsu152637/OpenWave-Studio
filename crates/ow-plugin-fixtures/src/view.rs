@@ -221,19 +221,30 @@ mod platform {
         /// (VST3's `X11EmbedWindowID`) does: `_XEMBED_INFO` asks to be mapped.
         pub fn create_embedded(parent: *mut c_void, width: u32, height: u32) -> Option<Self> {
             let view = Self::create_unmapped(parent, width, height)?;
-            let info = view
+            view.set_xembed_info(true)?;
+            Some(view)
+        }
+
+        #[cfg_attr(not(feature = "vst3"), allow(dead_code))]
+        /// Writes `_XEMBED_INFO`: protocol version 0, and whether the view asks to be mapped.
+        pub fn set_xembed_info(&self, mapped: bool) -> Option<()> {
+            let info = self
                 .connection
                 .intern_atom(false, b"_XEMBED_INFO")
                 .ok()?
                 .reply()
                 .ok()?
                 .atom;
-            // Protocol version 0, flags: mapped.
-            view.connection
-                .change_property32(PropMode::REPLACE, view.window, info, info, &[0, 1])
+            self.connection
+                .change_property32(
+                    PropMode::REPLACE,
+                    self.window,
+                    info,
+                    info,
+                    &[0, u32::from(mapped)],
+                )
                 .ok()?;
-            view.connection.sync().ok()?;
-            Some(view)
+            self.connection.sync().ok()
         }
 
         /// Whether the window is on screen.
