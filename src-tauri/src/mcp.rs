@@ -2082,11 +2082,11 @@ mod tests {
         .unwrap()
     }
 
-    /// Linux shows CLAP editors only: the tool answers unavailable for a hosted VST3 device
-    /// instead of trying to open a window.
-    #[cfg(target_os = "linux")]
+    /// Linux shows VST3 editors: the tool opens the window of a hosted VST3 device (it needs an
+    /// X server).
     #[test]
-    fn mcp_the_plugin_editor_is_unavailable_for_a_vst3_device_on_linux() {
+    #[cfg_attr(not(target_os = "linux"), ignore = "the Linux VST3 editor")]
+    fn mcp_plugin_editor_opens_for_a_vst3_device_on_linux() {
         let fixture = Fixture::start_with(ow_plugin_host::ScanCommand::new(
             crate::plugins::testing::ow_scan(),
         ));
@@ -2119,8 +2119,16 @@ mod tests {
             let editor = client
                 .call("plugin_editor", json!({"action": "open", "device": device}))
                 .await;
-            assert_eq!(editor["available"], false);
-            assert!(editor["reason"].as_str().unwrap().contains("Linux"));
+            assert_eq!(editor["open"], true);
+            assert!(editor["width"].as_u64().unwrap() > 0);
+            assert!(editor["height"].as_u64().unwrap() > 0);
+            let plugin = fixture
+                .host
+                .plugins()
+                .cache()
+                .get(device)
+                .expect("the plugin is hosted");
+            assert!(plugin.editor_open());
         });
     }
 
@@ -2229,8 +2237,8 @@ mod tests {
 
             // The plugin's editor opens and closes through the same tool (the test host's plugin
             // main thread is not the process's main thread, which AppKit insists on, so the
-            // window itself is only created here on Windows). Linux refusing a VST3 editor has
-            // its own test above.
+            // window itself is only created here on Windows). The Linux VST3 editor has its
+            // own tests.
             if cfg!(windows) {
                 let opened = client
                     .call("plugin_editor", json!({"action": "open", "device": device}))
@@ -2272,8 +2280,8 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "linux"), ignore = "only Linux has no VST3 editors")]
-    fn mcp_plugin_editor_answers_unavailable_for_a_vst3_device_on_linux() {
+    #[cfg_attr(not(target_os = "linux"), ignore = "the Linux VST3 editor")]
+    fn mcp_plugin_editor_closes_a_vst3_editor_on_linux() {
         let fixture = Fixture::start_with(ow_plugin_host::ScanCommand::new(
             crate::plugins::testing::ow_scan(),
         ));
@@ -2296,13 +2304,28 @@ mod tests {
             insert["bundle"]["devices"][0]["kind"] =
                 json!(format!("vst3:{}", ow_plugin_fixtures::VST3_GAIN_ID));
             client.call("edit", json!({"commands": [insert]})).await;
-            // The device is a hosted plugin, so the answer is about its format.
-            assert!(fixture.host.plugins().cache().get(device).is_some());
-            let editor = client
+            let plugin = fixture
+                .host
+                .plugins()
+                .cache()
+                .get(device)
+                .expect("the plugin is hosted");
+            let opened = client
                 .call("plugin_editor", json!({"action": "open", "device": device}))
                 .await;
-            assert_eq!(editor["available"], false);
-            assert!(editor["reason"].as_str().unwrap().contains("Linux"));
+            assert_eq!(opened["open"], true);
+            assert!(plugin.editor_open());
+            let closed = client
+                .call(
+                    "plugin_editor",
+                    json!({"action": "close", "device": device}),
+                )
+                .await;
+            assert_eq!(
+                (closed["open"].clone(), closed["was_open"].clone()),
+                (json!(false), json!(true))
+            );
+            assert!(!plugin.editor_open());
         });
     }
 
