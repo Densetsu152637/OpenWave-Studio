@@ -7,6 +7,7 @@
   import ChannelRack from "../stepseq/ChannelRack.svelte";
   import { isDrum } from "../stepseq/grid";
   import PatternBar from "../playlist/PatternBar.svelte";
+  import { modalOpen } from "../modal";
   import { createPattern, instanceCount, placeInstance } from "../playlist/patterns";
   import {
     DOCK_KEY,
@@ -556,7 +557,7 @@
   function onKey(event: KeyboardEvent) {
     const target = event.target as HTMLElement | null;
     if (target?.closest("input, textarea, select, [contenteditable]")) return;
-    const action = arrangeKeyAction(event, { rollOpen: rollClip !== undefined });
+    const action = arrangeKeyAction(event, { rollOpen: rollClip !== undefined, modalOpen: modalOpen() });
     if (!action || !project) return;
     switch (action) {
       case "locate-start":

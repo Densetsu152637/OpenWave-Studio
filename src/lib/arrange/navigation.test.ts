@@ -285,6 +285,14 @@ describe("keyboard shortcuts", () => {
   const key = (k: string, extra: Partial<KeyboardEvent> = {}) =>
     arrangeKeyAction({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...extra });
 
+  it("does nothing while a dialog is open over the arrangement", () => {
+    for (const [k, ctrlKey] of [["Delete", false], ["Backspace", false], ["s", false], ["0", false], ["d", true]] as const) {
+      const event = { key: k, ctrlKey, metaKey: false, altKey: false, shiftKey: false };
+      expect(arrangeKeyAction(event, { modalOpen: true })).toBeNull();
+      expect(arrangeKeyAction(event, { modalOpen: false })).not.toBeNull();
+    }
+  });
+
   it("maps the arrangement keys", () => {
     expect(key("Home")).toBe("locate-start");
     expect(key("End")).toBe("locate-end");

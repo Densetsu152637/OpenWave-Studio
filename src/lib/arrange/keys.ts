@@ -59,12 +59,14 @@ export const ARRANGE_SHORTCUTS: readonly {
 /**
  * The arrangement action for a key press, or null. Ctrl/Cmd+A and Ctrl/Cmd+D are the only chords; the rest need no
  * Ctrl, Cmd or Alt, so they never shadow the app's own shortcuts. Callers ignore presses while
- * focus is in a text field. `rollOpen` (the piano roll is showing) turns Delete, Backspace, S, 0 and Ctrl/Cmd+D off.
+ * focus is in a text field. `rollOpen` (the piano roll is showing) turns Delete, Backspace, S, 0 and Ctrl/Cmd+D off;
+ * `modalOpen` (a dialog covers the arrangement) turns every key off.
  */
 export function arrangeKeyAction(
   event: KeyLike,
-  context: { rollOpen?: boolean } = {},
+  context: { rollOpen?: boolean; modalOpen?: boolean } = {},
 ): ArrangeKeyAction | null {
+  if (context.modalOpen) return null;
   const action = keyAction(event, context);
   return action && event.repeat && SINGLE_SHOT.has(action) ? null : action;
 }
