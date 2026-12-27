@@ -49,6 +49,10 @@ pub mod peaks;
 pub mod project;
 pub mod record;
 pub mod sampler;
+pub mod start;
+
+#[cfg(test)]
+mod export_tests;
 
 #[cfg(test)]
 mod mix;
@@ -95,6 +99,8 @@ pub struct IpcState {
     /// Automation passes, MIDI learn and controller gestures (see [`automation`]); locked after
     /// `control`.
     automation: Mutex<automation::AutomationState>,
+    /// Where the recent list and the saved templates live (see [`start`]).
+    places: Mutex<start::Places>,
     /// The readout slots of the live compile context (shared with it), read without the
     /// control lock.
     readouts: ow_engine::ReadoutBank,
@@ -129,6 +135,7 @@ impl IpcState {
             recording: Mutex::new(None),
             library: Arc::default(),
             automation: Mutex::default(),
+            places: Mutex::default(),
         }
     }
 }
