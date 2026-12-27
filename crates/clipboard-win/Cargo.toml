@@ -1,0 +1,33 @@
+# A stand-in for the registry crate of this name (BSL-1.0, which deny.toml does not allow),
+# patched in by the workspace for `copypasta`, the clipboard of the plugin editors. It holds
+# only the two functions `copypasta` calls.
+[package]
+name = "clipboard-win"
+version = "5.5.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Text on the Windows clipboard"
+publish = false
+
+# `copypasta` asks for it; nothing differs without it.
+[features]
+std = []
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_DataExchange",
+  "Win32_System_Memory",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# The test's own window station, so it never touches the user's clipboard.
+windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_StationsAndDesktops"] }
+
+# The Win32 clipboard needs `unsafe`.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

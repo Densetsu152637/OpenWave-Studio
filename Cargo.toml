@@ -15,6 +15,11 @@ unsafe_code = "deny"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
+# The plugin editors reach the Windows clipboard through `clipboard-win`, which is BSL-1.0 and
+# not allowed by deny.toml: this path crate stands in for it.
+[patch.crates-io]
+clipboard-win = { path = "crates/clipboard-win" }
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
