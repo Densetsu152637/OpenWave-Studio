@@ -105,6 +105,8 @@ export function toggleStep(pattern: Pattern, channel: number, at: number): Patte
  * as its grid stays so; a length set apart from the grid is kept.
  */
 export function setStepCount(pattern: Pattern, count: number): Pattern {
+  // An empty number field reads as NaN: not a step count.
+  if (!Number.isFinite(count)) return pattern;
   const steps = Math.round(clamp(count, 1, MAX_STEPS));
   const followsGrid = pattern.length === pattern.steps * pattern.step_length;
   return {

@@ -44,4 +44,9 @@ describe("step grid edits", () => {
     expect(setStepCount(base(), 200).steps).toBe(64);
     expect(setStepCount(base(), 0).channels[0]!.steps).toHaveLength(1);
   });
+
+  it("leaves the pattern alone while the step count field is empty", () => {
+    const pattern = base();
+    expect(setStepCount(pattern, Number.NaN)).toBe(pattern);
+  });
 });
