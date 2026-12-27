@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { appKeyAction } from "./lib/appKeys";
+  import { modalOpen } from "./lib/modal";
   import MenuBar from "./lib/components/MenuBar.svelte";
   import Arrangement from "./lib/components/Arrangement.svelte";
   import MixerView from "./lib/mixer/MixerView.svelte";
@@ -225,22 +227,20 @@
   }
 
   function onKey(event: KeyboardEvent) {
-    // The shortcuts edit the project behind a dialog, which the user cannot see.
-    if (startOpen || exportOpen) return;
     const target = event.target as HTMLElement | null;
-    const typing = target?.closest("input, textarea, select, [contenteditable]");
-    const command = event.ctrlKey || event.metaKey;
-    const key = event.key.toLowerCase();
-    if (event.key === "F3" && !command) {
-      event.preventDefault();
+    const action = appKeyAction(event, {
+      modalOpen: modalOpen(),
+      typing: target?.closest("input, textarea, select, [contenteditable]") != null,
+      onButton: target?.closest("button") != null,
+    });
+    if (action === null) return;
+    event.preventDefault();
+    if (action === "toggle-mixer") {
       view = view === "mixer" || !mirror.project ? "arrange" : "mixer";
-    } else if (command && !typing && (key === "z" || key === "y")) {
-      event.preventDefault();
-      const redoing = key === "y" || event.shiftKey;
-      void (redoing ? redo() : undo()).catch(fail);
-    } else if (event.key === " " && !command && !typing && !target?.closest("button")) {
-      event.preventDefault();
+    } else if (action === "toggle-play") {
       void (playing ? stop() : play());
+    } else {
+      void (action === "redo" ? redo() : undo()).catch(fail);
     }
   }
 
