@@ -1,12 +1,12 @@
 # Third-party plugins
 
-OpenWave Studio hosts CLAP and VST3 plugins as track instruments and insert effects, on Windows, macOS and Linux. They appear next to the built-in devices in the effect menu ("Add effect") and, for instruments, in the menu next to "Add MIDI track". A plugin's parameters show in the generic device panel, can be set by an AI agent through [MCP](mcp.md), and its state is saved with the project. A plugin's own editor window opens from the device panel where the platform can show it (see [Editor windows](#editor-windows)).
+OpenWave Studio hosts CLAP and VST3 plugins as track instruments and insert effects, on Windows, macOS and Linux, and Audio Units on macOS. They appear next to the built-in devices in the effect menu ("Add effect") and, for instruments, in the menu next to "Add MIDI track". A plugin's parameters show in the generic device panel, can be set by an AI agent through [MCP](mcp.md), and its state is saved with the project. A plugin's own editor window opens from the device panel where the platform can show it (see [Editor windows](#editor-windows)).
 
 Format support:
 
 - CLAP: hosted on Windows, macOS and Linux, with editor windows on all three.
 - VST3: hosted on Windows, macOS and Linux, with editor windows on Windows and macOS only.
-- AU: not supported.
+- AU: hosted on macOS (AUv2 and AUv3), with editor windows; see [Audio Units](plugins/au.md).
 - LV2: not supported.
 
 VST2 plugins are not supported either. Plugins that need more than a stereo pair on their main bus use only the first two channels; a mono bus is summed or doubled.
@@ -23,6 +23,8 @@ OpenWave looks for `*.clap` and `*.vst3` files (a `.vst3` is a single file or a 
 | Every system | the folders in the `CLAP_PATH` and `VST3_PATH` environment variables, and the extra folders from Settings, under Folders (absolute paths) |
 
 A VST3 file can hold several plugins; each audio class in it is listed on its own.
+
+On macOS the scan also lists Audio Units. It takes them from the system's component registry, not from the folders above; see [Audio Units, Discovery](plugins/au.md#discovery).
 
 The app scans when it starts. Use **Scan for plugins** in Settings, under Folders, to scan again after installing something or changing the folders (save the settings first); **Rescan all** loads every file again, also those that did not change. An agent uses the `scan_plugins` tool.
 
