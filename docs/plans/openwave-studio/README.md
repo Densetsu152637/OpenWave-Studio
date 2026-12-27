@@ -47,7 +47,7 @@ Goals: each is true when its verifying command or observation succeeds.
 - G4. A song can be recorded, arranged, mixed, automated and exported using only built-in instruments and effects. Verify: `cargo test -p ow-engine --test demo_song` passes in CI (stage 23), and the stage 23 manual journey is recorded in its Outcome.
 - G5. Third-party CLAP, VST3, AU (macOS) and LV2 (Linux) plugins load, play, automate and save state. Verify: `cargo test -p ow-plugin-host` passes in CI on all three OSes. AU tests compile only on macOS (`#[cfg(target_os = "macos")]`) and LV2 tests only on Linux (`#[cfg(target_os = "linux")]`), so the same command covers each OS's formats.
 - G6. OpenWave's built-in devices load in other DAWs as CLAP and VST3 (and AUv2 on macOS). Verify: the `clap-validator`, VST3 `validator` and `auval` CI jobs pass, and `gh release view <tag> --json assets` lists `OpenWave-Plugins-<version>-<platform>.zip` for every platform.
-- G7. Official binaries stay MIT-compatible. Verify: `cargo deny check licenses` passes in CI with GPL/LGPL/AGPL denied.
+- G7. Official binaries link no GPL-family code. Verify: `cargo deny check licenses` passes in CI with GPL/LGPL/AGPL denied.
 
 Scope / non-goals: scope is the application, its CI and release pipeline, the updater, and plugin hosting and export as described in the [architecture record](../../architecture.md). Non-goals: VST2, AAX, mobile, cloud or collaboration, video tracks, notation, MP3 export, ASIO in official binaries, MSI installers, bundling the WebView2 runtime.
 
