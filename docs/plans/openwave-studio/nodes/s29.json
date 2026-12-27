@@ -66,9 +66,9 @@
     "crates/ow-engine/src/compile.rs",
     "crates/ow-ipc/src/devices.rs",
     "crates/ow-mcp/src/tools.rs",
-    "crates/ow-plugin-fixtures/",
+    "crates/ow-plugin-fixtures",
     "crates/ow-plugin-host/Cargo.toml",
-    "crates/ow-plugin-host/src/au/",
+    "crates/ow-plugin-host/src/au",
     "crates/ow-plugin-host/src/cache.rs",
     "crates/ow-plugin-host/src/editor/macos.rs",
     "crates/ow-plugin-host/src/info.rs",
@@ -78,7 +78,7 @@
     "docs/plugins/au.md",
     "src-tauri/src/ipc/plugin_state.rs",
     "src-tauri/src/plugins.rs",
-    "src/lib/ipc/generated/"
+    "src/lib/ipc/generated"
   ],
   "prs": [],
   "repos": [

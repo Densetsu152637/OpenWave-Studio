@@ -42,18 +42,19 @@
   "paths": [
     ".github/workflows/ci.yml",
     "Cargo.lock",
-    "crates/ow-plugin-fixtures/",
+    "crates/ow-plugin-fixtures",
     "crates/ow-plugin-host/Cargo.toml",
     "crates/ow-plugin-host/src/clap.rs",
-    "crates/ow-plugin-host/src/editor/",
+    "crates/ow-plugin-host/src/editor",
     "crates/ow-plugin-host/src/executor.rs",
     "crates/ow-plugin-host/src/lib.rs",
     "crates/ow-plugin-host/src/scan.rs",
-    "crates/ow-plugin-host/src/vst3/",
+    "crates/ow-plugin-host/src/vst3",
     "crates/ow-plugin-host/tests/editor.rs",
     "crates/ow-plugin-host/tests/vst3.rs",
     "crates/ow-plugin-host/tests/vst3_runloop.rs",
-    "docs/plugins/linux-vst3.md"
+    "docs/plugins/linux-vst3.md",
+    "src-tauri/src/plugins.rs"
   ],
   "prs": [],
   "repos": [

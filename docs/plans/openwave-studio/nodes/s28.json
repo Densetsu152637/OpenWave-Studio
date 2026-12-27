@@ -49,7 +49,7 @@
     ".github/workflows/ci.yml",
     "docs/architecture.md",
     "docs/plugins/export.md",
-    "plugins/au-wrapper/",
+    "plugins/au-wrapper",
     "scripts/ci/bundle-au.sh",
     "scripts/ci/bundle-plugins.sh",
     "scripts/ci/collect-dist.sh"

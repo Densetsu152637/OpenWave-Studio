@@ -989,7 +989,7 @@ Acceptance:
 - Depends on: `S17`
 - Aliases: `Stage-18`
 - Repos: `Densetsu152637/OpenWave-Studio`
-- Paths: `Cargo.lock`, `crates/ow-dsp/src/instruments/drum.rs`, `crates/ow-dsp/src/instruments/mod.rs`, `crates/ow-dsp/src/instruments/sampler/`, `crates/ow-dsp/src/registry.rs`, `crates/ow-dsp/tests/`, `crates/ow-engine/src/clips/`, `crates/ow-engine/src/compile.rs`, `crates/ow-engine/tests/`, `crates/ow-ipc/`, `crates/ow-mcp/`, `crates/ow-media/src/sampler.rs`, `crates/ow-model/src/format.rs`, `crates/ow-model/src/lib.rs`, `crates/ow-model/src/migrate.rs`, `crates/ow-model/src/model.rs`, `crates/ow-model/src/pattern/`, `crates/ow-model/src/validate.rs`, `crates/ow-model/tests/`, `docs/architecture.md`, `docs/mcp.md`, `src-tauri/src/ipc/`, `src-tauri/src/lib.rs`, `src-tauri/src/mcp.rs`, `src/App.svelte`, `src/lib/arrange/`, `src/lib/components/`, `src/lib/devices/`, `src/lib/ipc/commands.ts`, `src/lib/ipc/generated/`, `src/lib/ipc/types.ts`, `src/lib/playlist/`, `src/lib/stepseq/`, `src/lib/stores/fixtures/`
+- Paths: `Cargo.lock`, `crates/ow-dsp/src/instruments/drum.rs`, `crates/ow-dsp/src/instruments/mod.rs`, `crates/ow-dsp/src/instruments/sampler`, `crates/ow-dsp/src/registry.rs`, `crates/ow-dsp/tests`, `crates/ow-engine/src/clips`, `crates/ow-engine/src/compile.rs`, `crates/ow-engine/tests`, `crates/ow-ipc`, `crates/ow-mcp`, `crates/ow-media/src/sampler.rs`, `crates/ow-model/src/format.rs`, `crates/ow-model/src/lib.rs`, `crates/ow-model/src/migrate.rs`, `crates/ow-model/src/model.rs`, `crates/ow-model/src/pattern`, `crates/ow-model/src/validate.rs`, `crates/ow-model/tests`, `docs/architecture.md`, `docs/mcp.md`, `src-tauri/src/ipc`, `src-tauri/src/lib.rs`, `src-tauri/src/mcp.rs`, `src/App.svelte`, `src/lib/arrange`, `src/lib/components`, `src/lib/devices`, `src/lib/ipc/commands.ts`, `src/lib/ipc/generated`, `src/lib/ipc/types.ts`, `src/lib/playlist`, `src/lib/stepseq`, `src/lib/stores/fixtures`
 - PRs: none
 - Issues: none
 
@@ -1155,7 +1155,7 @@ Acceptance:
 - Depends on: `S14`, `S18`, `S21`
 - Aliases: `Stage-23`
 - Repos: `Densetsu152637/OpenWave-Studio`
-- Paths: `Cargo.lock`, `crates/ow-engine/src/export.rs`, `crates/ow-engine/tests/demo_song.rs`, `crates/ow-engine/tests/export_stems.rs`, `crates/ow-engine/tests/fixtures/demo_song.owave/`, `crates/ow-ipc/`, `crates/ow-mcp/`, `crates/ow-media/Cargo.toml`, `crates/ow-media/src/export/`, `crates/ow-media/src/lib.rs`, `crates/ow-media/tests/`, `docs/architecture.md`, `docs/mcp.md`, `src-tauri/resources/templates/`, `src-tauri/src/ipc/`, `src-tauri/src/lib.rs`, `src-tauri/src/mcp.rs`, `src-tauri/src/prefs.rs`, `src/App.svelte`, `src/lib/arrange/dialogs.ts`, `src/lib/arrange/files.test.ts`, `src/lib/arrange/files.ts`, `src/lib/components/MenuBar.svelte`, `src/lib/export/`, `src/lib/ipc/commands.test.ts`, `src/lib/ipc/commands.ts`, `src/lib/ipc/generated/`, `src/lib/ipc/index.ts`, `src/lib/ipc/types.ts`, `src/lib/start/`
+- Paths: `Cargo.lock`, `crates/ow-engine/src/export.rs`, `crates/ow-engine/tests/demo_song.rs`, `crates/ow-engine/tests/export_stems.rs`, `crates/ow-engine/tests/fixtures/demo_song.owave`, `crates/ow-ipc`, `crates/ow-mcp`, `crates/ow-media/Cargo.toml`, `crates/ow-media/src/export`, `crates/ow-media/src/lib.rs`, `crates/ow-media/tests`, `docs/architecture.md`, `docs/mcp.md`, `src-tauri/resources/templates`, `src-tauri/src/ipc`, `src-tauri/src/lib.rs`, `src-tauri/src/mcp.rs`, `src-tauri/src/prefs.rs`, `src/App.svelte`, `src/lib/arrange/dialogs.ts`, `src/lib/arrange/files.test.ts`, `src/lib/arrange/files.ts`, `src/lib/components/MenuBar.svelte`, `src/lib/export`, `src/lib/ipc/commands.test.ts`, `src/lib/ipc/commands.ts`, `src/lib/ipc/generated`, `src/lib/ipc/index.ts`, `src/lib/ipc/types.ts`, `src/lib/start`
 - PRs: none
 - Issues: none
 
@@ -1191,7 +1191,7 @@ Acceptance:
 - Depends on: `M9`, `S16`, `S19`, `S21`
 - Aliases: `Stage-24`
 - Repos: `Densetsu152637/OpenWave-Studio`
-- Paths: `Cargo.lock`, `crates/ow-engine/src/compile.rs`, `crates/ow-engine/src/device.rs`, `crates/ow-plugin-fixtures/`, `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/clap.rs`, `crates/ow-plugin-host/src/device.rs`, `crates/ow-plugin-host/src/executor.rs`, `crates/ow-plugin-host/src/hosted.rs`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/vst3/`, `crates/ow-plugin-host/tests/automation.rs`, `crates/ow-plugin-host/tests/main_thread.rs`, `crates/ow-plugin-host/tests/thread_pool.rs`, `docs/architecture.md`, `scripts/ci/smoke.sh`, `src-tauri/src/ipc/automation.rs`, `src-tauri/src/ipc/automation/tests.rs`
+- Paths: `Cargo.lock`, `crates/ow-engine/src/compile.rs`, `crates/ow-engine/src/device.rs`, `crates/ow-plugin-fixtures`, `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/clap.rs`, `crates/ow-plugin-host/src/device.rs`, `crates/ow-plugin-host/src/executor.rs`, `crates/ow-plugin-host/src/hosted.rs`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/vst3`, `crates/ow-plugin-host/tests/automation.rs`, `crates/ow-plugin-host/tests/main_thread.rs`, `crates/ow-plugin-host/tests/thread_pool.rs`, `docs/architecture.md`, `scripts/ci/smoke.sh`, `src-tauri/src/ipc/automation.rs`, `src-tauri/src/ipc/automation/tests.rs`
 - PRs: none
 - Issues: none
 
@@ -1226,7 +1226,7 @@ Acceptance:
 - Depends on: `M9`, `S24`
 - Aliases: `Stage-25`
 - Repos: `Densetsu152637/OpenWave-Studio`
-- Paths: `.github/workflows/ci.yml`, `Cargo.lock`, `crates/ow-ipc/`, `crates/ow-mcp/`, `crates/ow-plugin-fixtures/`, `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/clap.rs`, `crates/ow-plugin-host/src/editor/`, `crates/ow-plugin-host/src/executor.rs`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/scan.rs`, `crates/ow-plugin-host/tests/clap_runloop.rs`, `crates/ow-plugin-host/tests/editor.rs`, `docs/architecture.md`, `docs/mcp.md`, `docs/plugins.md`, `src-tauri/src/ipc/`, `src-tauri/src/lib.rs`, `src-tauri/src/mcp.rs`, `src-tauri/src/plugins.rs`, `src/lib/components/Arrangement.svelte`, `src/lib/components/DeviceChain.svelte`, `src/lib/devices/`, `src/lib/ipc/generated/`, `src/lib/mixer/MixerView.svelte`, `src/lib/plugins/`
+- Paths: `.github/workflows/ci.yml`, `Cargo.lock`, `crates/ow-ipc`, `crates/ow-mcp`, `crates/ow-plugin-fixtures`, `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/clap.rs`, `crates/ow-plugin-host/src/editor`, `crates/ow-plugin-host/src/executor.rs`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/scan.rs`, `crates/ow-plugin-host/src/vst3`, `crates/ow-plugin-host/tests/clap_runloop.rs`, `crates/ow-plugin-host/tests/editor.rs`, `docs/architecture.md`, `docs/mcp.md`, `docs/plugins.md`, `src-tauri/src/ipc`, `src-tauri/src/lib.rs`, `src-tauri/src/mcp.rs`, `src-tauri/src/plugins.rs`, `src/lib/components/Arrangement.svelte`, `src/lib/components/DeviceChain.svelte`, `src/lib/devices`, `src/lib/ipc/generated`, `src/lib/mixer/MixerView.svelte`, `src/lib/plugins`
 - PRs: none
 - Issues: none
 
@@ -1258,7 +1258,7 @@ Acceptance:
 - Depends on: `S25`
 - Aliases: `Stage-26`
 - Repos: `Densetsu152637/OpenWave-Studio`
-- Paths: `.github/workflows/ci.yml`, `Cargo.lock`, `crates/ow-plugin-fixtures/`, `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/clap.rs`, `crates/ow-plugin-host/src/editor/`, `crates/ow-plugin-host/src/executor.rs`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/scan.rs`, `crates/ow-plugin-host/src/vst3/`, `crates/ow-plugin-host/tests/editor.rs`, `crates/ow-plugin-host/tests/vst3.rs`, `crates/ow-plugin-host/tests/vst3_runloop.rs`, `docs/plugins/linux-vst3.md`
+- Paths: `.github/workflows/ci.yml`, `Cargo.lock`, `crates/ow-plugin-fixtures`, `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/clap.rs`, `crates/ow-plugin-host/src/editor`, `crates/ow-plugin-host/src/executor.rs`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/scan.rs`, `crates/ow-plugin-host/src/vst3`, `crates/ow-plugin-host/tests/editor.rs`, `crates/ow-plugin-host/tests/vst3.rs`, `crates/ow-plugin-host/tests/vst3_runloop.rs`, `docs/plugins/linux-vst3.md`, `src-tauri/src/plugins.rs`
 - PRs: none
 - Issues: none
 
@@ -1289,7 +1289,7 @@ Acceptance:
 - Depends on: `M9`, `S18`, `S20`
 - Aliases: `Stage-27`
 - Repos: `Densetsu152637/OpenWave-Studio`
-- Paths: `.cargo/config.toml`, `.github/workflows/build.yml`, `.github/workflows/ci.yml`, `Cargo.lock`, `Cargo.toml`, `bundler.toml`, `crates/ow-dsp/`, `deny.toml`, `docs/plugins/export.md`, `docs/releasing.md`, `plugins/ow-plugins/`, `scripts/ci/bundle-plugins.sh`, `scripts/ci/collect-dist.sh`, `scripts/ci/install-linux-deps.sh`, `scripts/ci/publish-experimental.sh`, `scripts/ci/publish-release.sh`, `xtask/`
+- Paths: `.cargo/config.toml`, `.github/workflows/build.yml`, `.github/workflows/ci.yml`, `Cargo.lock`, `Cargo.toml`, `bundler.toml`, `crates/ow-dsp`, `deny.toml`, `docs/plugins/export.md`, `docs/releasing.md`, `plugins/ow-plugins`, `scripts/ci/bundle-plugins.sh`, `scripts/ci/collect-dist.sh`, `scripts/ci/install-linux-deps.sh`, `scripts/ci/publish-experimental.sh`, `scripts/ci/publish-release.sh`, `xtask`
 - PRs: none
 - Issues: none
 
@@ -1323,7 +1323,7 @@ Acceptance:
 - Depends on: `S27`
 - Aliases: `Stage-28`
 - Repos: `Densetsu152637/OpenWave-Studio`
-- Paths: `.github/workflows/build.yml`, `.github/workflows/ci.yml`, `docs/architecture.md`, `docs/plugins/export.md`, `plugins/au-wrapper/`, `scripts/ci/bundle-au.sh`, `scripts/ci/bundle-plugins.sh`, `scripts/ci/collect-dist.sh`
+- Paths: `.github/workflows/build.yml`, `.github/workflows/ci.yml`, `docs/architecture.md`, `docs/plugins/export.md`, `plugins/au-wrapper`, `scripts/ci/bundle-au.sh`, `scripts/ci/bundle-plugins.sh`, `scripts/ci/collect-dist.sh`
 - PRs: none
 - Issues: none
 
@@ -1353,7 +1353,7 @@ Acceptance:
 - Depends on: `M9`, `S24`, `S25`
 - Aliases: `Stage-29`
 - Repos: `Densetsu152637/OpenWave-Studio`
-- Paths: `Cargo.lock`, `crates/ow-engine/src/compile.rs`, `crates/ow-ipc/src/devices.rs`, `crates/ow-mcp/src/tools.rs`, `crates/ow-plugin-fixtures/`, `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/au/`, `crates/ow-plugin-host/src/cache.rs`, `crates/ow-plugin-host/src/editor/macos.rs`, `crates/ow-plugin-host/src/info.rs`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/scan.rs`, `crates/ow-plugin-host/tests/au.rs`, `docs/plugins/au.md`, `src-tauri/src/ipc/plugin_state.rs`, `src-tauri/src/plugins.rs`, `src/lib/ipc/generated/`
+- Paths: `Cargo.lock`, `crates/ow-engine/src/compile.rs`, `crates/ow-ipc/src/devices.rs`, `crates/ow-mcp/src/tools.rs`, `crates/ow-plugin-fixtures`, `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/au`, `crates/ow-plugin-host/src/cache.rs`, `crates/ow-plugin-host/src/editor/macos.rs`, `crates/ow-plugin-host/src/info.rs`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/scan.rs`, `crates/ow-plugin-host/tests/au.rs`, `docs/plugins/au.md`, `src-tauri/src/ipc/plugin_state.rs`, `src-tauri/src/plugins.rs`, `src/lib/ipc/generated`
 - PRs: none
 - Issues: none
 
@@ -1388,7 +1388,7 @@ Acceptance:
 - Depends on: `S25`, `S28`
 - Aliases: `Stage-30`
 - Repos: `Densetsu152637/OpenWave-Studio`
-- Paths: `.github/workflows/build.yml`, `.github/workflows/ci.yml`, `Cargo.lock`, `crates/ow-engine/src/compile.rs`, `crates/ow-mcp/src/tools.rs`, `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/cache.rs`, `crates/ow-plugin-host/src/info.rs`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/lv2/`, `crates/ow-plugin-host/src/scan.rs`, `crates/ow-plugin-host/tests/lv2.rs`, `crates/ow-plugin-host/tests/plugins/lv2_gain/`, `docs/plugins/lv2.md`, `scripts/ci/install-linux-deps.sh`, `src-tauri/src/plugins.rs`, `src-tauri/tauri.conf.json`
+- Paths: `.github/workflows/build.yml`, `.github/workflows/ci.yml`, `Cargo.lock`, `crates/ow-engine/src/compile.rs`, `crates/ow-mcp/src/tools.rs`, `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/cache.rs`, `crates/ow-plugin-host/src/info.rs`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/lv2`, `crates/ow-plugin-host/src/scan.rs`, `crates/ow-plugin-host/tests/lv2.rs`, `crates/ow-plugin-host/tests/plugins/lv2_gain`, `docs/plugins/lv2.md`, `scripts/ci/install-linux-deps.sh`, `src-tauri/src/plugins.rs`, `src-tauri/tauri.conf.json`
 - PRs: none
 - Issues: none
 

@@ -63,17 +63,17 @@
     "Cargo.lock",
     "Cargo.toml",
     "bundler.toml",
-    "crates/ow-dsp/",
+    "crates/ow-dsp",
     "deny.toml",
     "docs/plugins/export.md",
     "docs/releasing.md",
-    "plugins/ow-plugins/",
+    "plugins/ow-plugins",
     "scripts/ci/bundle-plugins.sh",
     "scripts/ci/collect-dist.sh",
     "scripts/ci/install-linux-deps.sh",
     "scripts/ci/publish-experimental.sh",
     "scripts/ci/publish-release.sh",
-    "xtask/"
+    "xtask"
   ],
   "prs": [],
   "repos": [
