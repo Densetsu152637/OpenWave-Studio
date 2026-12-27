@@ -16,6 +16,14 @@
 //!   parameter edits on the lock-free ring, and reaches the main-thread side through the
 //!   executor.
 //!
+//! # Thread pool
+//!
+//! A plugin may split a block's work with `clap_host_thread_pool.request_exec`. A few worker
+//! threads, started when the first plugin with the extension is activated, share the tasks with
+//! the audio thread; the call returns when every task has run. Waking them and waiting for them
+//! allocates nothing. While one plugin uses the workers, another's tasks run on its own audio
+//! thread.
+//!
 //! # Realtime
 //!
 //! Everything [`ClapProcessor::process`] does itself is allocation-free: events are pushed into
@@ -28,7 +36,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use clack_extensions::audio_ports::{AudioPortInfoBuffer, PluginAudioPorts};
@@ -44,9 +52,11 @@ use clack_extensions::params::{
 };
 use clack_extensions::state::{HostState, HostStateImpl, PluginState};
 use clack_extensions::thread_check::{HostThreadCheck, HostThreadCheckImpl};
+use clack_extensions::thread_pool::{HostThreadPool, HostThreadPoolImpl, PluginThreadPool};
 use clack_host::events::Match;
 use clack_host::events::event_types::{NoteOffEvent, NoteOnEvent, ParamValueEvent};
 use clack_host::events::spaces::CoreEventSpace;
+use clack_host::plugin::PluginSharedHandle;
 use clack_host::prelude::*;
 use ow_dsp::{Event, EventKind};
 
@@ -54,7 +64,8 @@ use crate::editor::{self, EditorWindow, WindowEvent};
 use crate::edits::{Edit, EditSender};
 use crate::executor::{self, MainThreadExecutor};
 use crate::hosted::{
-    EditPhase, EditSink, EditorEdit, HostedPlugin, PluginError, PluginProcessor, Requests,
+    EditPhase, EditSink, EditorEdit, HostedPlugin, Pending, PluginError, PluginProcessor, Releases,
+    Requests,
 };
 use crate::info::{Format, ParamInfo as ParamRecord, PluginInfo, kind_of};
 
@@ -96,11 +107,15 @@ struct Extensions {
     audio_ports: Option<PluginAudioPorts>,
     note_ports: Option<PluginNotePorts>,
     gui: Option<PluginGui>,
+    thread_pool: Option<PluginThreadPool>,
 }
 
 thread_local! {
-    /// True while this thread is inside a plugin's `process` (CLAP `thread-check`).
+    /// True while this thread is inside a plugin's `process` or runs a thread-pool task
+    /// (CLAP `thread-check`).
     static IN_AUDIO: Cell<bool> = const { Cell::new(false) };
+    /// The plugin this thread is inside `process` of, when it has the thread-pool extension.
+    static PROCESSING: Cell<Option<PoolJob>> = const { Cell::new(None) };
     /// Loaded plugin libraries by path (main thread only; libraries are never unloaded).
     static ENTRIES: RefCell<HashMap<PathBuf, PluginEntry>> = RefCell::new(HashMap::new());
     /// Live instances by key (main thread only).
@@ -133,6 +148,7 @@ impl<'a> SharedHandler<'a> for Shared {
             audio_ports: instance.get_extension(),
             note_ports: instance.get_extension(),
             gui: instance.get_extension(),
+            thread_pool: instance.get_extension(),
         });
     }
 
@@ -151,7 +167,7 @@ impl<'a> SharedHandler<'a> for Shared {
 
 impl HostThreadCheckImpl for Shared {
     fn is_main_thread(&self) -> bool {
-        self.executor.is_main_thread()
+        !IN_AUDIO.with(Cell::get) && self.executor.is_main_thread()
     }
 
     fn is_audio_thread(&self) -> bool {
@@ -231,6 +247,145 @@ struct AudioHandler;
 
 impl AudioProcessorHandler<'_> for AudioHandler {}
 
+impl HostThreadPoolImpl for AudioHandler {
+    fn request_exec(&mut self, task_count: u32) -> Result<(), clack_host::host::HostError> {
+        // Only a plugin inside `process` on this thread may ask.
+        let job = PROCESSING.with(Cell::get);
+        match job {
+            Some(job) if task_count <= MAX_TASKS => {
+                thread_pool().run(&job, task_count);
+                Ok(())
+            }
+            _ => Err(clack_host::host::HostError::Message(
+                "the thread pool is only available inside process",
+            )),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Thread pool
+
+/// Most tasks one request may hold (the claim word has 16 bits for them).
+const MAX_TASKS: u32 = 0xFFFF;
+/// Most worker threads.
+const MAX_WORKERS: usize = 3;
+
+/// The plugin whose tasks run.
+#[derive(Clone, Copy)]
+struct PoolJob {
+    plugin: PluginSharedHandle<'static>,
+    extension: PluginThreadPool,
+}
+
+impl PoolJob {
+    fn exec(&self, task: u32) {
+        self.extension.exec(&self.plugin, task);
+    }
+}
+
+/// Worker threads that share a request's tasks with the audio thread that made it.
+struct ThreadPool {
+    /// Set while one request uses the workers.
+    busy: AtomicBool,
+    /// Generation (32 bits), task count (16) and next task (16) of the request: a claim
+    /// compares all three at once, so a late worker cannot claim a task of another request.
+    ticket: AtomicU64,
+    /// The request's job, valid while `remaining` is not zero.
+    job: AtomicPtr<PoolJob>,
+    remaining: AtomicU32,
+    workers: OnceLock<Vec<std::thread::Thread>>,
+}
+
+/// The process's pool, started on first use (a control thread: at activation).
+fn thread_pool() -> &'static ThreadPool {
+    static POOL: ThreadPool = ThreadPool {
+        busy: AtomicBool::new(false),
+        ticket: AtomicU64::new(0),
+        job: AtomicPtr::new(std::ptr::null_mut()),
+        remaining: AtomicU32::new(0),
+        workers: OnceLock::new(),
+    };
+    POOL.workers.get_or_init(|| {
+        let count = std::thread::available_parallelism()
+            .map_or(1, |n| n.get().saturating_sub(1))
+            .clamp(1, MAX_WORKERS);
+        (0..count)
+            .filter_map(|index| {
+                std::thread::Builder::new()
+                    .name(format!("plugin-pool-{index}"))
+                    .spawn(|| {
+                        IN_AUDIO.with(|flag| flag.set(true));
+                        loop {
+                            POOL.work();
+                            std::thread::park();
+                        }
+                    })
+                    .ok()
+                    .map(|handle| handle.thread().clone())
+            })
+            .collect()
+    });
+    &POOL
+}
+
+impl ThreadPool {
+    /// Runs tasks of the current request until none is left to claim.
+    #[allow(unsafe_code)]
+    fn work(&self) {
+        loop {
+            let ticket = self.ticket.load(Ordering::Acquire);
+            let (count, next) = ((ticket >> 16) & 0xFFFF, ticket & 0xFFFF);
+            if next >= count {
+                return;
+            }
+            if self
+                .ticket
+                .compare_exchange_weak(ticket, ticket + 1, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            {
+                continue;
+            }
+            let job = self.job.load(Ordering::Acquire);
+            // SAFETY: the claim succeeded, so this task is still counted in `remaining` and
+            // `run`, which owns the job, has not returned.
+            unsafe { (*job).exec(next as u32) };
+            self.remaining.fetch_sub(1, Ordering::Release);
+        }
+    }
+
+    /// Runs tasks `0..count` and returns when all have run. Allocates nothing.
+    fn run(&self, job: &PoolJob, count: u32) {
+        if self.busy.swap(true, Ordering::Acquire) {
+            (0..count).for_each(|task| job.exec(task));
+            return;
+        }
+        self.remaining.store(count, Ordering::Relaxed);
+        self.job
+            .store(std::ptr::from_ref(job).cast_mut(), Ordering::Relaxed);
+        let generation = (self.ticket.load(Ordering::Relaxed) >> 32).wrapping_add(1);
+        self.ticket
+            .store(generation << 32 | u64::from(count) << 16, Ordering::Release);
+        if let Some(workers) = self.workers.get() {
+            // This thread takes tasks too, so one worker fewer than tasks is enough.
+            for worker in workers.iter().take(count.saturating_sub(1) as usize) {
+                worker.unpark();
+            }
+        }
+        self.work();
+        let mut spins = 0_u32;
+        while self.remaining.load(Ordering::Acquire) != 0 {
+            spins = spins.saturating_add(1);
+            if spins < 1000 {
+                std::hint::spin_loop();
+            } else {
+                std::thread::yield_now();
+            }
+        }
+        self.busy.store(false, Ordering::Release);
+    }
+}
+
 struct ClapHost;
 
 impl HostHandlers for ClapHost {
@@ -245,7 +400,8 @@ impl HostHandlers for ClapHost {
             .register::<HostParams>()
             .register::<HostGui>()
             .register::<HostState>()
-            .register::<HostThreadCheck>();
+            .register::<HostThreadCheck>()
+            .register::<HostThreadPool>();
     }
 }
 
@@ -432,6 +588,10 @@ impl Main {
     fn activate(&mut self, sample_rate: u32, max_block: usize) -> Result<AudioSide, String> {
         self.sample_rate = sample_rate;
         let layout = self.layout();
+        let pool = self.extensions.thread_pool;
+        if pool.is_some() {
+            thread_pool();
+        }
         let configuration = PluginAudioConfiguration {
             sample_rate: f64::from(sample_rate),
             min_frames_count: 1,
@@ -445,6 +605,7 @@ impl Main {
             PluginAudioProcessor::from(stopped),
             &layout,
             max_block,
+            pool,
         ))
     }
 }
@@ -636,10 +797,16 @@ struct AudioSide {
     output_bufs: Vec<Vec<f32>>,
     steady: u64,
     failed: bool,
+    thread_pool: Option<PluginThreadPool>,
 }
 
 impl AudioSide {
-    fn new(processor: PluginAudioProcessor<ClapHost>, layout: &Layout, max_block: usize) -> Self {
+    fn new(
+        processor: PluginAudioProcessor<ClapHost>,
+        layout: &Layout,
+        max_block: usize,
+        thread_pool: Option<PluginThreadPool>,
+    ) -> Self {
         let input_total: usize = layout.inputs.iter().sum();
         let output_total: usize = layout.outputs.iter().sum();
         Self {
@@ -657,6 +824,7 @@ impl AudioSide {
             output_bufs: vec![vec![0.0; max_block]; output_total],
             steady: 0,
             failed: false,
+            thread_pool,
         }
     }
 }
@@ -678,11 +846,22 @@ struct ClapProcessor {
     latency: Arc<AtomicU32>,
     /// True for a plugin that makes sound from notes: it is silent when a block is skipped.
     instrument: bool,
+    /// Automation values for the next block.
+    pending: Pending,
+    releases: Arc<Releases>,
+    generation: u64,
 }
 
 impl ClapProcessor {
     /// Runs the plugin on `audio`. Returns false when the block was not processed.
-    fn run(slot: &mut AudioSlot, audio: &mut [&mut [f32]; 2], events: &[Event]) -> bool {
+    fn run(
+        slot: &mut AudioSlot,
+        pending: &mut Pending,
+        releases: &Releases,
+        generation: u64,
+        audio: &mut [&mut [f32]; 2],
+        events: &[Event],
+    ) -> bool {
         let AudioSlot {
             side,
             edits,
@@ -712,6 +891,15 @@ impl ClapProcessor {
                 queued += 1;
             }
         }
+        // Then what automation let go of, then what it sets now: the later event wins.
+        let input = &mut side.input_events;
+        let mut set = |id: u32, value: f64| {
+            if let Some(id) = ClapId::from_raw(id) {
+                input.push(&ParamValueEvent::new(0, id, Pckn::match_all(), value));
+            }
+        };
+        releases.take(generation, &mut set);
+        pending.drain(set);
         for event in events.iter().take(MAX_BLOCK_EVENTS / 2) {
             let time = event.offset.min(u32::try_from(frames - 1).unwrap_or(0));
             match event.kind {
@@ -761,15 +949,20 @@ impl ClapProcessor {
             output_bufs,
             steady,
             failed,
+            thread_pool,
         } = side;
 
+        // `start_processing` is an audio-thread call too.
+        IN_AUDIO.with(|flag| flag.set(true));
         let started = match processor.ensure_processing_started() {
             Ok(started) => started,
             Err(_) => {
+                IN_AUDIO.with(|flag| flag.set(false));
                 *failed = true;
                 return false;
             }
         };
+        IN_AUDIO.with(|flag| flag.set(false));
 
         let mut rest: &mut [Vec<f32>] = input_bufs.as_mut_slice();
         let input_audio = input_ports.with_input_buffers(input_layout.iter().map(|&count| {
@@ -798,6 +991,17 @@ impl ClapProcessor {
         let input_view = input_events.as_input();
         let mut output_view = output_events.as_output();
 
+        if let Some(extension) = *thread_pool {
+            // SAFETY: the handle only lives in `PROCESSING` during the call below, in which the
+            // instance is alive.
+            #[allow(unsafe_code)]
+            let plugin = unsafe {
+                std::mem::transmute::<PluginSharedHandle<'_>, PluginSharedHandle<'static>>(
+                    started.shared_plugin_handle(),
+                )
+            };
+            PROCESSING.with(|job| job.set(Some(PoolJob { plugin, extension })));
+        }
         IN_AUDIO.with(|flag| flag.set(true));
         let result = assert_no_alloc::permit_alloc(|| {
             started.process(
@@ -810,6 +1014,7 @@ impl ClapProcessor {
             )
         });
         IN_AUDIO.with(|flag| flag.set(false));
+        PROCESSING.with(|job| job.set(None));
         // What the plugin's editor did during the block (gestures and value changes).
         // (`output_view`, the plugin's window onto this list, is no longer used.)
         for event in output_events.iter() {
@@ -862,17 +1067,28 @@ impl PluginProcessor for ClapProcessor {
     fn process(&mut self, audio: &mut [&mut [f32]; 2], events: &[Event]) {
         // A held lock means the control side is tearing the instance down: skip the block
         // (an effect passes its input through, an instrument is silent).
-        let processed = match self.slot.try_lock() {
-            Ok(mut slot) => Self::run(&mut slot, audio, events),
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
-                Self::run(&mut poisoned.into_inner(), audio, events)
-            }
+        let Self {
+            slot,
+            pending,
+            releases,
+            generation,
+            ..
+        } = self;
+        let mut run =
+            |slot: &mut AudioSlot| Self::run(slot, pending, releases, *generation, audio, events);
+        let processed = match slot.try_lock() {
+            Ok(mut slot) => run(&mut slot),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => run(&mut poisoned.into_inner()),
             Err(std::sync::TryLockError::WouldBlock) => false,
         };
         if !processed && self.instrument {
             audio[0].fill(0.0);
             audio[1].fill(0.0);
         }
+    }
+
+    fn set_param(&mut self, id: u32, value: f64) {
+        self.pending.set(id, value);
     }
 
     fn reset(&mut self) {
@@ -925,6 +1141,8 @@ pub struct ClapPlugin {
     editor_open: Arc<AtomicBool>,
     flags: Arc<Flags>,
     latency: Arc<AtomicU32>,
+    /// Parameters automation let go of.
+    releases: Arc<Releases>,
     /// (sample rate, max block) the instance is activated for.
     config: Mutex<(u32, usize)>,
     destroyed: AtomicBool,
@@ -997,6 +1215,7 @@ impl ClapPlugin {
             editor_open: Arc::new(AtomicBool::new(false)),
             flags,
             latency: Arc::new(AtomicU32::new(latency)),
+            releases: Releases::new(),
             config: Mutex::new((sample_rate, max_block)),
             destroyed: AtomicBool::new(false),
         }))
@@ -1071,6 +1290,17 @@ impl ClapPlugin {
         true
     }
 
+    fn clap_processor(&self, parameters: usize, generation: u64) -> Box<ClapProcessor> {
+        Box::new(ClapProcessor {
+            slot: Arc::clone(&self.slot),
+            latency: Arc::clone(&self.latency),
+            instrument: self.info.instrument,
+            pending: Pending::new(parameters),
+            releases: Arc::clone(&self.releases),
+            generation,
+        })
+    }
+
     fn call<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,
@@ -1088,11 +1318,28 @@ impl HostedPlugin for ClapPlugin {
     }
 
     fn processor(&self) -> Box<dyn PluginProcessor> {
-        Box::new(ClapProcessor {
-            slot: Arc::clone(&self.slot),
-            latency: Arc::clone(&self.latency),
-            instrument: self.info.instrument,
-        })
+        self.clap_processor(0, self.releases.generation())
+    }
+
+    fn automation_processor(
+        &self,
+        automated: &[u32],
+        lanes: &[u32],
+        params: &BTreeMap<u32, f64>,
+    ) -> Box<dyn PluginProcessor> {
+        if automated.is_empty() && self.releases.idle() {
+            return self.processor();
+        }
+        let mut applied = lock(&self.applied);
+        let generation = self.releases.begin(automated, lanes, |id| {
+            let param = self.info.param(id).filter(|param| !param.read_only)?;
+            let value = params
+                .get(&id)
+                .map_or(param.default, |value| param.clamp(*value));
+            applied.insert(id, value);
+            Some(value)
+        });
+        self.clap_processor(automated.len(), generation)
     }
 
     fn latency_frames(&self) -> u32 {

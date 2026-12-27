@@ -10,7 +10,7 @@ description = "Third-party plugin hosting for OpenWave Studio: CLAP and VST3, th
 assert_no_alloc = { version = "1.1.2", features = ["disable_release"] }
 base64 = "0.22"
 clack-host = "=0.2.0"
-clack-extensions = { version = "=0.2.0", features = ["clack-host", "audio-ports", "note-ports", "params", "state", "latency", "thread-check", "log", "gui"] }
+clack-extensions = { version = "=0.2.0", features = ["clack-host", "audio-ports", "note-ports", "params", "state", "latency", "thread-check", "log", "gui", "thread-pool"] }
 libloading = "0.8"
 ow-dsp = { path = "../ow-dsp" }
 rtrb = "0.4.1"

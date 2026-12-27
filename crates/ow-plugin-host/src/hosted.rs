@@ -11,7 +11,8 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ow_dsp::Event;
 
@@ -111,6 +112,12 @@ pub trait PluginProcessor: Send {
     /// of this crate's own, no blocking; the plugin's internals are the plugin's business.
     fn process(&mut self, audio: &mut [&mut [f32]; 2], events: &[Event]);
 
+    /// Sets parameter `id` to the plain `value` at the first frame of the next
+    /// [`process`](Self::process) call. This is how automation reaches a plugin: the engine renders in
+    /// short sub-blocks and sets the lane's value before each. Realtime. Only the ids the
+    /// processor was made for ([`HostedPlugin::automation_processor`]) are taken.
+    fn set_param(&mut self, id: u32, value: f64);
+
     /// Forgets sounding notes and tails.
     fn reset(&mut self);
 
@@ -126,6 +133,19 @@ pub trait HostedPlugin: Send + Sync {
     /// A processor for a device node, sharing this instance. Any number may exist over time (one
     /// per compile) but only the node in the live plan processes.
     fn processor(&self) -> Box<dyn PluginProcessor>;
+
+    /// Like [`processor`](Self::processor), for a node whose automation sets the parameters
+    /// `automated`; `lanes` are those of them that a playing lane drives. A parameter that an
+    /// earlier node automated and no lane drives any more goes back to the value in `params` (the
+    /// model's), or to its default when the model holds none. The new processor sends that
+    /// with its first block, after the node it replaces has stopped. Call it on a control
+    /// thread.
+    fn automation_processor(
+        &self,
+        automated: &[u32],
+        lanes: &[u32],
+        params: &BTreeMap<u32, f64>,
+    ) -> Box<dyn PluginProcessor>;
 
     /// The latency the plugin currently reports, in frames.
     fn latency_frames(&self) -> u32;
@@ -186,4 +206,130 @@ pub trait HostedPlugin: Send + Sync {
     /// Deactivates and destroys the instance. Idempotent. Processors that outlive it output
     /// silence (effects pass their input through).
     fn destroy(&self);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Automation
+
+/// The automation values a processor has been given for its next block. Preallocated for the
+/// parameters of its node, so setting one never allocates.
+#[derive(Debug, Default)]
+pub(crate) struct Pending {
+    values: Vec<(u32, f64)>,
+}
+
+impl Pending {
+    pub(crate) fn new(parameters: usize) -> Self {
+        Self {
+            values: Vec::with_capacity(parameters),
+        }
+    }
+
+    /// The latest value of a parameter wins.
+    pub(crate) fn set(&mut self, id: u32, value: f64) {
+        match self.values.iter_mut().find(|(known, _)| *known == id) {
+            Some(entry) => entry.1 = value,
+            None if self.values.len() < self.values.capacity() => self.values.push((id, value)),
+            None => {}
+        }
+    }
+
+    /// Hands every value to `send` and forgets it.
+    pub(crate) fn drain(&mut self, mut send: impl FnMut(u32, f64)) {
+        for (id, value) in self.values.drain(..) {
+            send(id, value);
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Released {
+    /// Counts the nodes that changed what is automated; only the newest node sends.
+    generation: u64,
+    /// The parameters the newest node automates.
+    automated: Vec<u32>,
+    /// Values (as the format's processor takes them) still to be sent back to the plugin.
+    waiting: Vec<(u32, f64)>,
+}
+
+/// Parameters that automation has let go of, on their way back to the plugin. Shared by one
+/// instance's control side and its processors. They travel with the newest node's processor
+/// rather than through the edit queue: the node being replaced still drains that queue and
+/// would write its last automation value over them.
+#[derive(Debug, Default)]
+pub(crate) struct Releases {
+    state: Mutex<Released>,
+    waiting: AtomicBool,
+}
+
+impl Releases {
+    pub(crate) fn new() -> Arc<Self> {
+        let releases = Arc::new(Self::default());
+        // macOS allocates a mutex on its first lock: do that here, not on the audio thread.
+        drop(releases.state.lock());
+        releases
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Released> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The generation a processor made now belongs to.
+    pub(crate) fn generation(&self) -> u64 {
+        self.lock().generation
+    }
+
+    /// True when a node that automates nothing changes nothing.
+    pub(crate) fn idle(&self) -> bool {
+        self.lock().automated.is_empty()
+    }
+
+    /// Notes what a new node automates (`automated`, of which lanes drive `lanes`) and returns
+    /// its generation. `wanted` gives the value to send back for a parameter that was
+    /// automated and has no lane now.
+    pub(crate) fn begin(
+        &self,
+        automated: &[u32],
+        lanes: &[u32],
+        mut wanted: impl FnMut(u32) -> Option<f64>,
+    ) -> u64 {
+        let mut state = self.lock();
+        let Released {
+            generation,
+            automated: before,
+            waiting,
+        } = &mut *state;
+        waiting.retain(|(id, _)| !lanes.contains(id));
+        for &id in before.iter().filter(|id| !lanes.contains(id)) {
+            if let Some(value) = wanted(id) {
+                waiting.retain(|(known, _)| *known != id);
+                waiting.push((id, value));
+            }
+        }
+        before.clear();
+        before.extend_from_slice(automated);
+        *generation += 1;
+        self.waiting.store(!waiting.is_empty(), Ordering::Release);
+        *generation
+    }
+
+    /// The audio thread of the processor of `generation` takes what waits. It never blocks: a
+    /// held lock leaves the values for the next block.
+    pub(crate) fn take(&self, generation: u64, mut send: impl FnMut(u32, f64)) {
+        if !self.waiting.load(Ordering::Acquire) {
+            return;
+        }
+        let Ok(mut state) = self.state.try_lock() else {
+            return;
+        };
+        if state.generation != generation {
+            return;
+        }
+        for (id, value) in state.waiting.drain(..) {
+            send(id, value);
+        }
+        self.waiting.store(false, Ordering::Release);
+    }
 }

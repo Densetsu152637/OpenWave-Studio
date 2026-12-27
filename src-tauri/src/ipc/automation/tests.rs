@@ -2,6 +2,7 @@
 //! engine.
 
 use std::cell::Cell;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ow_engine::ControlChange;
@@ -9,9 +10,10 @@ use ow_ipc::UiCommand;
 use ow_mcp::tools::TouchPhase;
 use ow_model::automation::value_at;
 use ow_model::{
-    AutomationLane, AutomationMode, AutomationPoint, AutomationTarget, EditCommand, LaneId,
-    MixerRef, Owned, Project, Strip, StripParam, Track, TrackId, TrackKind,
+    AutomationLane, AutomationMode, AutomationPoint, AutomationTarget, Device, DeviceId,
+    EditCommand, LaneId, MixerRef, Owned, Project, Strip, StripParam, Track, TrackId, TrackKind,
 };
+use ow_plugin_host::{PluginCache, ThreadExecutor, scan};
 
 use super::super::mvp::{CompilingTarget, command, edit};
 use super::super::{IpcState, lock};
@@ -405,4 +407,69 @@ fn a_mapped_controller_records_like_a_touch_and_lets_go_when_idle() {
     // The fader's static value before the touch and after the glide back.
     assert_eq!(value_at(&points, 0.5), Some(0.0));
     assert!(points.iter().all(|p| p.value <= 0.0));
+}
+
+#[test]
+fn hosted_automation_range_records_plain_values() {
+    let cache = PluginCache::new(Arc::new(ThreadExecutor::new()));
+    cache
+        .directory()
+        .set(scan::scan_in_process(&ow_plugin_fixtures::gain_path()).expect("scan the fixture"));
+    let plan = CompilingTarget::default();
+    let state = IpcState::with_plugins(cache);
+    let ids = command(&state, &plan, UiCommand::AllocIds { count: 2 });
+    let (track, device) = (TrackId(ids[0]), DeviceId(ids[1]));
+    let kind = format!("clap:{}", ow_plugin_fixtures::GAIN_ID);
+    edit(
+        &state,
+        &plan,
+        EditCommand::InsertTrack {
+            index: 0,
+            bundle: Box::new(Owned {
+                item: Track {
+                    id: track,
+                    name: "Vocals".into(),
+                    color: 0,
+                    kind: TrackKind::Audio,
+                    strip: Strip {
+                        inserts: vec![device],
+                        automation: AutomationMode::Touch,
+                        ..Strip::default()
+                    },
+                    instrument: None,
+                    input: None,
+                    monitor: Default::default(),
+                },
+                clips: vec![],
+                devices: vec![Device {
+                    id: device,
+                    kind: kind.clone(),
+                    name: kind,
+                    enabled: true,
+                    params: Default::default(),
+                    state: vec![],
+                    sidechain: None,
+                }],
+                lanes: vec![],
+            }),
+        },
+    );
+    // The fixture's gain runs from 0 to 2.
+    let target = AutomationTarget::Device {
+        device,
+        param: ow_plugin_fixtures::PARAM_GAIN,
+    };
+    let clock = Clock::playing_at(1.0);
+    state
+        .automation_touch(&plan, &clock, target, TouchPhase::Begin, Some(1.5))
+        .unwrap();
+    clock.at(2.0);
+    state
+        .automation_touch(&plan, &clock, target, TouchPhase::End, None)
+        .unwrap();
+    state.automation_finish(&plan, Some(4.0)).unwrap();
+    let points = lane_of(&project(&state), target).expect("a lane").points;
+    assert_eq!(value_at(&points, 1.5), Some(1.5));
+    // Before the touch the plugin's own default.
+    assert_eq!(value_at(&points, 0.5), Some(1.0));
 }

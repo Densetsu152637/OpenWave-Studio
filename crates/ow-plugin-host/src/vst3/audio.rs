@@ -16,7 +16,7 @@ use vst3::Steinberg::*;
 use vst3::{ComPtr, ComWrapper};
 
 use super::host::{Edit, EventList, ParamChanges};
-use crate::hosted::PluginProcessor;
+use crate::hosted::{Pending, PluginProcessor, Releases};
 
 /// Distinct parameters one block can carry.
 const PARAM_SLOTS: usize = 256;
@@ -133,6 +133,7 @@ impl AudioSide {
         &mut self,
         edits: &mut rtrb::Consumer<Edit>,
         carry: &mut Option<Edit>,
+        automation: &mut Automation,
         audio: &mut [&mut [f32]; 2],
         events: &[Event],
     ) -> bool {
@@ -153,6 +154,12 @@ impl AudioSide {
         self.events_in.clear();
         self.events_out.clear();
         fill_params(&self.params_in, carry, edits, MAX_EDITS_PER_BLOCK);
+        // Then what automation let go of, then what it sets now: the latest value wins.
+        let mut set = |id: u32, value: f64| {
+            self.params_in.set_last(id, 0, value);
+        };
+        automation.releases.take(automation.generation, &mut set);
+        automation.pending.drain(set);
         for event in events.iter().take(EVENT_SLOTS) {
             let offset = i32::try_from(event.offset).unwrap_or(0);
             let offset = offset.min(i32::try_from(frames - 1).unwrap_or(0));
@@ -343,22 +350,87 @@ pub(super) struct Vst3Processor {
     pub(super) latency: Arc<AtomicU32>,
     /// True for a plugin that makes sound from notes: it is silent when a block is skipped.
     pub(super) instrument: bool,
+    pub(super) automation: Automation,
+}
+
+/// What a processor's automation needs: the conversions of its parameters and the values for
+/// the next block.
+pub(super) struct Automation {
+    pub(super) curves: Vec<Curve>,
+    /// Normalised values for the next block.
+    pub(super) pending: Pending,
+    pub(super) releases: Arc<Releases>,
+    pub(super) generation: u64,
+}
+
+/// Plain to normalised for one parameter, sampled from the controller on the main thread: the
+/// audio thread may not ask the controller.
+pub(super) struct Curve {
+    pub(super) id: u32,
+    /// The plain value at normalised `i / (len - 1)`; monotonic.
+    pub(super) plain: Vec<f64>,
+    /// A switch or a list: only the sampled positions are values.
+    pub(super) stepped: bool,
+}
+
+impl Curve {
+    /// The normalised value of `plain`: exact for a linear or stepped parameter, linearly
+    /// interpolated between the samples otherwise.
+    pub(super) fn normalized(&self, plain: f64) -> f64 {
+        let points = &self.plain;
+        let Some(steps) = points.len().checked_sub(1).filter(|steps| *steps > 0) else {
+            return 0.0;
+        };
+        let sign = if points[steps] >= points[0] {
+            1.0
+        } else {
+            -1.0
+        };
+        let wanted = sign * plain;
+        let above = points.partition_point(|point| sign * point < wanted);
+        if above == 0 {
+            return 0.0;
+        }
+        if above > steps {
+            return 1.0;
+        }
+        let (low, high) = (sign * points[above - 1], sign * points[above]);
+        let mut part = if high > low {
+            (wanted - low) / (high - low)
+        } else {
+            1.0
+        };
+        if self.stepped {
+            part = part.round();
+        }
+        ((above - 1) as f64 + part) / steps as f64
+    }
 }
 
 impl PluginProcessor for Vst3Processor {
     fn process(&mut self, audio: &mut [&mut [f32]; 2], events: &[Event]) {
         // A held lock means the control side is tearing the instance down: skip the block
         // (an effect passes its input through, an instrument is silent).
+        let automation = &mut self.automation;
         let processed = match self.slot.try_lock() {
-            Ok(mut slot) => run_slot(&mut slot, audio, events),
+            Ok(mut slot) => run_slot(&mut slot, automation, audio, events),
             Err(std::sync::TryLockError::Poisoned(poisoned)) => {
-                run_slot(&mut poisoned.into_inner(), audio, events)
+                run_slot(&mut poisoned.into_inner(), automation, audio, events)
             }
             Err(std::sync::TryLockError::WouldBlock) => false,
         };
         if !processed && self.instrument {
             audio[0].fill(0.0);
             audio[1].fill(0.0);
+        }
+    }
+
+    fn set_param(&mut self, id: u32, value: f64) {
+        let Automation {
+            curves, pending, ..
+        } = &mut self.automation;
+        if let Some(curve) = curves.iter().find(|curve| curve.id == id) {
+            pending.set(id, curve.normalized(value));
         }
     }
 
@@ -376,10 +448,15 @@ impl PluginProcessor for Vst3Processor {
     }
 }
 
-fn run_slot(slot: &mut AudioSlot, audio: &mut [&mut [f32]; 2], events: &[Event]) -> bool {
+fn run_slot(
+    slot: &mut AudioSlot,
+    automation: &mut Automation,
+    audio: &mut [&mut [f32]; 2],
+    events: &[Event],
+) -> bool {
     let AudioSlot { side, edits, carry } = slot;
     match side.as_mut() {
-        Some(side) => side.run(edits, carry, audio, events),
+        Some(side) => side.run(edits, carry, automation, audio, events),
         None => false,
     }
 }
@@ -387,6 +464,24 @@ fn run_slot(slot: &mut AudioSlot, audio: &mut [&mut [f32]; 2], events: &[Event])
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_curve_inverts_linear_falling_and_stepped_parameters() {
+        let curve = |plain: Vec<f64>, stepped| Curve {
+            id: 0,
+            plain,
+            stepped,
+        };
+        let linear = curve((0..=4).map(|i| f64::from(i) * 0.5).collect(), false);
+        assert_eq!(linear.normalized(1.5), 0.75);
+        assert_eq!(linear.normalized(-1.0), 0.0);
+        assert_eq!(linear.normalized(9.0), 1.0);
+        let falling = curve(vec![10.0, 5.0, 0.0], false);
+        assert_eq!(falling.normalized(7.5), 0.25);
+        let list = curve(vec![0.0, 1.0, 2.0], true);
+        assert_eq!(list.normalized(0.8), 0.5);
+        assert_eq!(list.normalized(1.2), 0.5);
+    }
 
     #[test]
     fn edits_beyond_the_blocks_parameter_slots_wait_for_the_next_block() {

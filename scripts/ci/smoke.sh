@@ -18,6 +18,8 @@ case "$id" in
     codesign --verify --deep --strict --verbose=2 "$app"
     codesign -d --entitlements - "$app" 2>&1 | tee entitlements.txt
     grep -q 'com.apple.security.device.audio-input' entitlements.txt
+    # Third-party plugins are signed by others: without this the hardened runtime refuses them.
+    grep -q 'com.apple.security.cs.disable-library-validation' entitlements.txt
     rm -f codesign.txt entitlements.txt
     exe_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
     # Exit status only: a signing or entitlement error kills the process at load.

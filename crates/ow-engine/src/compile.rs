@@ -88,7 +88,7 @@ use ow_model::{
     BusId, Clip, ClipContent, ClipId, Device, DeviceId, InputChannels, MediaId, MixerRef,
     MonitorMode, Output, Project, Strip, StripParam, Track, TrackId, TrackKind, ValidationError,
 };
-use ow_plugin_host::{PluginCache, PluginDevice, decode_state, is_plugin_kind};
+use ow_plugin_host::{PluginCache, PluginDevice, PluginInfo, decode_state, is_plugin_kind};
 
 use ow_ipc::TelemetryBank;
 
@@ -912,46 +912,69 @@ fn mute_value(strip: &Strip) -> f64 {
     if strip.settings.mute { 1.0 } else { 0.0 }
 }
 
-/// The automated parameters of `device`: for a built-in (`info`), each descriptor's parameter
-/// that has a playing lane or a live slot, within the descriptor's range; for a hosted plugin,
-/// the parameter ids its lanes and live slots name, unbounded (the plugin clamps).
+/// The automated parameters of a built-in device: each parameter of its descriptor that has a
+/// playing lane or a live slot, within the descriptor's range.
 fn device_automation(
     auto: &ProjectAutomation<'_>,
     device: &Device,
-    info: Option<&'static DeviceInfo>,
+    info: &'static DeviceInfo,
 ) -> Vec<(u32, AutoParam)> {
-    let target = |param: u32| ow_model::AutomationTarget::Device {
+    info.params
+        .iter()
+        .filter_map(|descriptor| {
+            let value = device
+                .params
+                .get(&descriptor.id)
+                .copied()
+                .unwrap_or(descriptor.default);
+            auto.param(
+                device_target(device, descriptor.id),
+                (descriptor.min, descriptor.max),
+                value,
+                matches!(descriptor.kind, ow_dsp::ParamKind::Choice(_)),
+            )
+            .map(|param| (descriptor.id, param))
+        })
+        .collect()
+}
+
+/// The automated parameters of a hosted plugin: each parameter it lists that has a playing lane
+/// or a live slot, within the plugin's range, at the model's value or the plugin's default.
+fn hosted_automation(
+    auto: &ProjectAutomation<'_>,
+    device: &Device,
+    info: &PluginInfo,
+) -> Vec<(u32, AutoParam)> {
+    auto.device_params(device.id)
+        .into_iter()
+        .filter_map(|id| {
+            let known = info.param(id).filter(|param| !param.read_only)?;
+            let value = device.params.get(&id).copied().unwrap_or(known.default);
+            auto.param(
+                device_target(device, id),
+                (known.min, known.max),
+                value,
+                known.stepped,
+            )
+            .map(|param| (id, param))
+        })
+        .collect()
+}
+
+/// True when a lane moves `target`: its strip reads automation and it has an enabled lane
+/// with points.
+fn lane_plays(project: &Project, target: ow_model::AutomationTarget) -> bool {
+    project.automation_mode(target).reads()
+        && project
+            .automation
+            .values()
+            .any(|lane| lane.target == target && lane.enabled && !lane.points.is_empty())
+}
+
+fn device_target(device: &Device, param: u32) -> ow_model::AutomationTarget {
+    ow_model::AutomationTarget::Device {
         device: device.id,
         param,
-    };
-    match info {
-        Some(info) => info
-            .params
-            .iter()
-            .filter_map(|descriptor| {
-                let value = device
-                    .params
-                    .get(&descriptor.id)
-                    .copied()
-                    .unwrap_or(descriptor.default);
-                auto.param(
-                    target(descriptor.id),
-                    (descriptor.min, descriptor.max),
-                    value,
-                    matches!(descriptor.kind, ow_dsp::ParamKind::Choice(_)),
-                )
-                .map(|param| (descriptor.id, param))
-            })
-            .collect(),
-        None => auto
-            .device_params(device.id)
-            .into_iter()
-            .filter_map(|id| {
-                let value = device.params.get(&id).copied().unwrap_or(0.0);
-                auto.param(target(id), (-1.0e12, 1.0e12), value, false)
-                    .map(|param| (id, param))
-            })
-            .collect(),
     }
 }
 
@@ -982,16 +1005,21 @@ fn make_device(
     made
 }
 
+/// A hosted plugin for a node: the device and the automation the node applies to it.
+type Hosted = (Box<dyn ow_dsp::Device>, Vec<(u32, AutoParam)>);
+
 /// The hosted plugin for `device` as an `ow-dsp` device, creating its instance on first use.
 /// `None` when no plugin cache is set, the plugin is not installed, is not of the wanted sort
 /// (instrument or effect), or could not be instantiated.
 fn hosted_device(
     cache: Option<&PluginCache>,
+    project: &Project,
     device: &Device,
     instrument: bool,
     sample_rate: u32,
     max_block: usize,
-) -> Option<Box<dyn ow_dsp::Device>> {
+    auto: &ProjectAutomation<'_>,
+) -> Option<Hosted> {
     let cache = cache?;
     let info = cache.directory().find(&device.kind)?;
     if info.instrument != instrument {
@@ -1002,6 +1030,14 @@ fn hosted_device(
         .iter()
         .find(|chunk| chunk.format == info.format.state_tag())
         .and_then(|chunk| decode_state(&chunk.data));
+    let automation = hosted_automation(auto, device, &info);
+    let automated: Vec<u32> = automation.iter().map(|(id, _)| *id).collect();
+    // The parameters a lane drives: the others return to the model's value when no lane does.
+    let lanes: Vec<u32> = automated
+        .iter()
+        .copied()
+        .filter(|&id| lane_plays(project, device_target(device, id)))
+        .collect();
     match cache.acquire(
         device.id.0,
         &device.kind,
@@ -1010,7 +1046,10 @@ fn hosted_device(
         sample_rate,
         max_block,
     ) {
-        Ok(plugin) => Some(Box::new(PluginDevice::new(plugin.processor()))),
+        Ok(plugin) => {
+            let processor = plugin.automation_processor(&automated, &lanes, &device.params);
+            Some((Box::new(PluginDevice::new(processor)), automation))
+        }
         Err(error) => {
             eprintln!("[openwave] could not host {}: {error}", device.kind);
             None
@@ -1052,18 +1091,20 @@ fn add_instrument(
         MonitorMode::Off | MonitorMode::Auto => LiveGate::Armed(env.ctx.armed.flag(track.id)),
     };
     let node = if is_plugin_kind(&device.kind) {
-        let hosted = hosted_device(
+        let (hosted, automation) = hosted_device(
             env.ctx.plugins.as_ref(),
+            project,
             device,
             true,
             env.sample_rate,
             env.max_block,
+            auto,
         )?;
         DeviceNode::hosted_instrument(
             hosted,
             MidiClipPlayer::new(events()).with_controllers(controllers()),
         )
-        .with_automation(device_automation(auto, device, None))
+        .with_automation(automation)
     } else {
         let info = ow_dsp::find(&device.kind).filter(|info| info.instrument)?;
         let mut made = make_device(info, device, env.sample_rate, env.max_block);
@@ -1085,7 +1126,7 @@ fn add_instrument(
             made,
             MidiClipPlayer::new(events()).with_controllers(controllers()),
         )
-        .with_automation(device_automation(auto, device, Some(info)))
+        .with_automation(device_automation(auto, device, info))
     }
     .with_live_input(gate);
     Some(add(graph, NodeKey::Device(instrument), Box::new(node)))
@@ -1112,21 +1153,26 @@ fn add_insert(
     let enabled = project.devices.get(&id).filter(|d| d.enabled);
     let node: Box<dyn crate::Node> = match enabled {
         Some(device) if is_plugin_kind(&device.kind) => {
-            match hosted_device(plugins, device, false, sample_rate, max_block) {
-                Some(hosted) => Box::new(
-                    DeviceNode::hosted_effect(hosted).with_automation(device_automation(
-                        shared.auto,
-                        device,
-                        None,
-                    )),
-                ),
+            let hosted = hosted_device(
+                plugins,
+                project,
+                device,
+                false,
+                sample_rate,
+                max_block,
+                shared.auto,
+            );
+            match hosted {
+                Some((hosted, automation)) => {
+                    Box::new(DeviceNode::hosted_effect(hosted).with_automation(automation))
+                }
                 None => Box::new(GainNode::new(2, 1.0)),
             }
         }
         Some(device) => match ow_dsp::find(&device.kind).filter(|info| !info.instrument) {
             Some(info) => {
                 let made = make_device(info, device, sample_rate, max_block);
-                let automation = device_automation(shared.auto, device, Some(info));
+                let automation = device_automation(shared.auto, device, info);
                 let measured = |node: DeviceNode| {
                     let node = node.with_automation(automation);
                     if info.readout > 0 {
