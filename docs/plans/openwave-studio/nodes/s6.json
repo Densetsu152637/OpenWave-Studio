@@ -1,0 +1,58 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "S6",
+      "text": "Bit-identical renders for 1, 2 and 8 workers: `cargo test -p ow-engine --test determinism`."
+    },
+    {
+      "done": true,
+      "origin": "S6",
+      "text": "RT safety with 8 workers: `OW_TEST_WORKERS=8 cargo test -p ow-engine --test rt_safety` passes (no allocation on any worker or the callback thread)."
+    },
+    {
+      "done": true,
+      "origin": "S6",
+      "text": "PDC aligns a 512-sample-latency branch with a zero-latency branch to the sample: `cargo test -p ow-engine --test pdc`."
+    },
+    {
+      "done": true,
+      "origin": "S6",
+      "text": "macOS workgroup: on the macOS CI runner, `cargo test -p ow-engine workgroup` asserts the join call succeeds for a workgroup obtained from the default device, or is skipped with a logged reason when the runner exposes no device."
+    },
+    {
+      "done": true,
+      "origin": "S6",
+      "text": "Benchmarks run: `cargo bench -p ow-engine --bench tracks -- --quick` completes in CI (tracked, not gated)."
+    }
+  ],
+  "aliases": [
+    "Stage-6"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S5"
+  ],
+  "group": "foundation",
+  "id": "S6",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: DAG scheduler (per-node atomic dependency counters, lock-free ready queue), real-time worker pool (`audio_thread_priority`), user-set worker count, macOS audio-workgroup join for workers, PDC in plan compilation, `criterion` benchmarks including the track-count benchmark.\n- Depends on (source text): stage 5\n- Owned paths: `crates/ow-engine/src/sched/`, `crates/ow-engine/src/pdc.rs`, `crates/ow-engine/src/workgroup.rs`, `crates/ow-engine/benches/`, `crates/ow-engine/tests/determinism.rs`, `crates/ow-engine/tests/pdc.rs`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): done\n- Outcome: `experimental` `2bd3cfe` (impl `6dc60cb`). DAG scheduler with per-node atomic dependency counters and an epoch-tagged lock-free ready queue; callback thread participates and never waits for a worker wake; DSP worker pool (spin 50 µs then park; `audio_thread_priority`; `CoreBuilder::workers`; workers failing RT promotion never join RT cycles, `Telemetry::unpromoted_workers`); macOS audio-workgroup join (verified on CI runner); hazard-pointer plan reclamation; liveness-aware buffer reuse; FTZ/DAZ on every DSP thread (asm as memory barrier); abort-on-panic guards on callback and workers; PDC delay nodes at compile (`RenderPlan::output_latency`). `--test determinism`: 0/1/2/8 workers bit-identical, random-DAG stress compared bit-for-bit against serial render with per-input value checks, worker-panic abort canary; `OW_TEST_WORKERS=8 --test rt_safety` (8) incl. worker allocation canary; `--test pdc` (4) aligned to the sample; bench 200 tracks: 519 µs serial / 272 µs 1 worker per 128-frame cycle (2.667 ms budget). CI green (45030873825). Implementation-gate critic (opus): no acceptance-changing defects; 4 improvements adopted.\n- Handoff notes: from the stage 5 review: `RenderPlan::process_block` takes `&mut self`, moves buffers via `mem::take` and shares one `scratch` Vec, so parallel execution needs per-buffer interior mutability; buffer reuse is decided by serial order and adds hidden write-after-read dependencies that the DAG scheduler must make explicit (or disable reuse); keep `SumNode` summation order fixed for bit-identical renders across worker counts; set FTZ/DAZ on the callback thread and every worker; `NodeId` comes from insertion order (model-stable ids need `add_node_with_id`); PDC delay nodes can be inserted at compile like `SumNode`. coarse track-chain nodes; split only where a sidechain edge requires it.",
+  "paths": [
+    "crates/ow-engine/benches/",
+    "crates/ow-engine/src/pdc.rs",
+    "crates/ow-engine/src/sched/",
+    "crates/ow-engine/src/workgroup.rs",
+    "crates/ow-engine/tests/determinism.rs",
+    "crates/ow-engine/tests/pdc.rs"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "large",
+  "status": "done",
+  "title": "Multithreaded scheduler and delay compensation"
+}

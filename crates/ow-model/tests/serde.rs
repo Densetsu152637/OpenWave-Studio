@@ -5,7 +5,10 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::{make_command, ops, reference_project, reference_project_v3, reference_project_v4};
+use common::{
+    make_command, ops, reference_project, reference_project_v3, reference_project_v4,
+    reference_project_v5,
+};
 use ow_model::migrate::{Migration, migrate_chain};
 use ow_model::*;
 use proptest::prelude::*;
@@ -131,34 +134,86 @@ fn serde_golden_v3_loads_through_migration() {
     );
 }
 
-/// `OW_UPDATE_GOLDEN=1 cargo test -p ow-model serde_golden_v4` rewrites the fixture. Never do
-/// that for a version that has shipped: the file is what old projects look like.
+/// The v4 file is what projects looked like before stage 21: it loads through the v4 to v5
+/// migration, which writes the curve shape every earlier point had, the read mode every strip
+/// played in and an empty mapping list, and equals the v4 reference. Never rewrite it.
 #[test]
-fn serde_golden_v4_loads_and_rewrites_identically() {
-    if std::env::var_os("OW_UPDATE_GOLDEN").is_some() {
-        let path = golden_path(4);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, to_json(&reference_project_v4()).unwrap()).unwrap();
-    }
+fn serde_golden_v4_loads_through_migration() {
     let bytes = golden(4);
-    let loaded = from_json(&bytes).expect("the committed v4 file loads");
+    let doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(doc.get("midi_mappings").is_none(), "v4 has no mappings");
+    let loaded = from_json(&bytes).expect("the v4 file loads");
     assert_eq!(loaded, reference_project_v4());
     assert_eq!(loaded.settings.pan_law, PanLaw::Compromise4_5Db);
+    assert!(
+        loaded
+            .tracks
+            .iter()
+            .all(|t| t.strip.automation == AutomationMode::Read)
+    );
+    // The step itself writes the version 4 meaning explicitly.
+    let mut migrated = doc.clone();
+    migrate_chain(&mut migrated, 4, 5, 1, migrate::CHAIN).unwrap();
+    assert_eq!(migrated["format_version"], json!(5));
+    assert_eq!(migrated["midi_mappings"], json!([]));
+    assert_eq!(migrated["master"]["automation"], json!("read"));
+    for track in migrated["tracks"].as_array().unwrap() {
+        assert_eq!(track["strip"]["automation"], json!("read"));
+    }
+    let points: Vec<&Value> = migrated["automation"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|lane| lane["points"].as_array().unwrap())
+        .collect();
+    assert!(!points.is_empty());
+    assert!(points.iter().all(|p| p["shape"] == json!("curve")));
+    // Saving it writes the current version, and loads back equal.
+    let saved = to_json(&loaded).unwrap();
+    assert_eq!(from_json(&saved).unwrap(), loaded);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&saved).unwrap()["format_version"],
+        json!(FORMAT_VERSION)
+    );
+}
+
+/// `OW_UPDATE_GOLDEN=1 cargo test -p ow-model serde_golden_v5` rewrites the fixture. Never do
+/// that for a version that has shipped: the file is what old projects look like.
+#[test]
+fn serde_golden_v5_loads_and_rewrites_identically() {
+    if std::env::var_os("OW_UPDATE_GOLDEN").is_some() {
+        let path = golden_path(5);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, to_json(&reference_project_v5()).unwrap()).unwrap();
+    }
+    let bytes = golden(5);
+    let loaded = from_json(&bytes).expect("the v5 file loads");
+    assert_eq!(loaded, reference_project_v5());
+    assert_eq!(loaded.midi_mappings.len(), 2);
     assert_eq!(to_json(&loaded).unwrap(), bytes);
     // A file the next version wrote is refused, not read with fields dropped.
     let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
-    doc["format_version"] = json!(5);
+    doc["format_version"] = json!(6);
     assert!(matches!(
         from_json(doc.to_string().as_bytes()),
         Err(FormatError::TooNew {
-            found: 5,
-            supported: 4
+            found: 6,
+            supported: 5
         })
     ));
-    // An unknown pan law is refused.
-    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
-    doc["settings"]["pan_law"] = json!("minus_twelve");
-    assert!(from_json(doc.to_string().as_bytes()).is_err());
+    // Unknown modes and shapes, and out-of-range mappings, are refused.
+    let edits: [fn(&mut Value); 5] = [
+        |d| d["master"]["automation"] = json!("punch"),
+        |d| d["automation"][0]["points"][0]["shape"] = json!("spline"),
+        |d| d["midi_mappings"][0]["controller"] = json!(128),
+        |d| d["midi_mappings"][1]["channel"] = json!(16),
+        |d| d["midi_mappings"][0]["max"] = json!(1.0e13),
+    ];
+    for edit in edits {
+        let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+        edit(&mut doc);
+        assert!(from_json(doc.to_string().as_bytes()).is_err(), "{doc}");
+    }
 }
 
 /// Warp settings and detected analysis are validated like every other field.

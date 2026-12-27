@@ -1,0 +1,46 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "S8",
+      "text": "Apply-then-undo restores the model for random command sequences: `cargo test -p ow-model undo`."
+    },
+    {
+      "done": true,
+      "origin": "S8",
+      "text": "Save/load round trip and golden v1 file load: `cargo test -p ow-model serde`."
+    },
+    {
+      "done": true,
+      "origin": "S8",
+      "text": "Interrupted write leaves the previous `project.json` intact: `cargo test -p ow-model atomic_save`."
+    }
+  ],
+  "aliases": [
+    "Stage-8"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S7"
+  ],
+  "group": "foundation",
+  "id": "S8",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: `ow-model` project structure (tracks, buses, clips, patterns and instances, media pool, devices, automation, markers), `EditCommand` with inverses and transactions, undo/redo, `.owave` bundle with atomic save, autosave to `backups/`, `format_version` and migration chain, `.owz` import/export, and the model-to-plan compiler `ow-engine::compile`.\n- Depends on (source text): stage 7\n- Owned paths: `crates/ow-model/src/` (except `time/`), `crates/ow-model/tests/`, `crates/ow-engine/src/compile.rs`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): done\n- Outcome: `experimental` `0aebe01` (impl `b9e708b`). `ow-model`: project model (tracks, buses, master, sends, inserts, clips audio/MIDI/pattern, patterns, media pool, devices with state, automation lanes, markers; unique never-reused ids ≤ `MAX_ID` = 2^53−1), ~35 `EditCommand`s with exact inverses, `Editor` undo/redo with nested transactions, `project.json` `FORMAT_VERSION = 1` with migration chain, golden v1 fixture and pre-migration copies, `.owave` atomic save (unique temp names, retries, parent fsync) and bounded autosave that never prunes the file just written, `.owz` import/export with zip-slip/symlink/reserved-name protection and size/entry caps; hostile files bounded (64 MiB) and validated without panics, incl. bus and sidechain cycles. `ow-engine::compile` → `RenderPlan` + `Timeline` + keyed `NodeMap` (mute/solo/polarity/routing/pre- and post-fader sends verified by rendered audio). Tests: undo (proptest), serde, atomic_save, bundle, hardening, compile. CI green (45037460210). Implementation-gate critic: no acceptance-changing defects; 7 defects and extras fixed.\n- Handoff notes: format policy — every serialized model change (additive fields included) bumps `FORMAT_VERSION` with a `migrate::CHAIN` step and a new `tests/fixtures/vN/project.json`; older builds refuse newer files (`FormatError::TooNew`). Carry node state across recompiles by `NodeKey` via `NodeMap::diff`, never by raw `NodeId`. `alloc_id` returns `Result<_, IdExhausted>`. Note edits replace whole clips/patterns (fine-grained note commands in stage 15). Placeholders in compile: pan, clip playback, device DSP, sidechain edges. `.owz` archives with a top-level folder (Explorer/Finder zips) are rejected — UI stage may want to handle that. The model never depends on the engine.",
+  "paths": [
+    "crates/ow-engine/src/compile.rs",
+    "crates/ow-model/src/",
+    "crates/ow-model/tests/",
+    "time/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "large",
+  "status": "done",
+  "title": "Project model, edit commands, undo and serialization"
+}

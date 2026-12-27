@@ -1,0 +1,42 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "S19",
+      "text": "Feedback cycles rejected; sidechain edges compensated: `cargo test -p ow-engine --test routing`."
+    },
+    {
+      "done": true,
+      "origin": "S19",
+      "text": "Pan laws and send levels match reference values: `cargo test -p ow-engine mixer`."
+    }
+  ],
+  "aliases": [
+    "Stage-19"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S10",
+    "S16"
+  ],
+  "group": "full-editor",
+  "id": "S19",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: mixer view (insert slots, pre/post sends, pan with selectable law, fader, mute, solo, solo-safe, phase), buses and groups, sidechain inputs as graph edges, master chain, meters (peak, RMS, LUFS on master).\n- Depends on (source text): stages 10, 16\n- Owned paths: `crates/ow-engine/src/mixer/`, `crates/ow-engine/tests/routing.rs`, `crates/ow-model/src/routing/`, `src/lib/mixer/`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: sidechain is an extra input bus on a device.\n- Git re-verification 2026-12-27: merged into experimental at `7f8c3c9` (\"merge: mixer and routing (stage 19)\"); pushed, and CI and Experimental workflows succeeded on `fe1ad2c`, which contains it (`crates/ow-engine/tests/routing.rs`, `crates/ow-engine/src/mixer/tests.rs`). Later mixer layout fixes `b19715d`, `cddee7c`, `3eaedc5` (merge `96e3848`) and `dc44db7`, `0a98987`, `5ed2a91` reached experimental through `f51226d`. No gate record exists in the Markdown plan (it stopped at revision 6).",
+  "paths": [
+    "crates/ow-engine/src/mixer/",
+    "crates/ow-engine/tests/routing.rs",
+    "crates/ow-model/src/routing/",
+    "src/lib/mixer/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "large",
+  "status": "done",
+  "title": "Mixer and routing"
+}

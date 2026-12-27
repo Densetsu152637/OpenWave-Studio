@@ -26,6 +26,7 @@ fn build() -> Project {
                 color: COLORS[i % COLORS.len()],
                 kind: TrackKind::Midi,
                 strip: Strip {
+                    automation: Default::default(),
                     settings: StripSettings::default(),
                     sends: vec![],
                     inserts: vec![],

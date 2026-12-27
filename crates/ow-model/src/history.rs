@@ -12,6 +12,40 @@ struct Step {
     label: String,
     /// Applying it reverses the step (and yields the command that redoes it).
     inverse: EditCommand,
+    /// Set for a step made by [`Editor::apply_coalesced`]: later commands with the same key
+    /// merge into it while nothing else happened in between.
+    coalesce: Option<u64>,
+    /// Inverses of the commands merged into a coalesced step, oldest first. Undo applies them
+    /// newest first and then `inverse`, as one flat batch, so a long burst neither nests
+    /// batches nor costs more than a push per merge.
+    merged: Vec<EditCommand>,
+}
+
+impl Step {
+    fn new(label: String, inverse: EditCommand, coalesce: Option<u64>) -> Self {
+        Self {
+            label,
+            inverse,
+            coalesce,
+            merged: Vec::new(),
+        }
+    }
+
+    /// The command that reverses the whole step.
+    fn into_inverse(self) -> (String, EditCommand) {
+        let Self {
+            label,
+            inverse,
+            mut merged,
+            ..
+        } = self;
+        if merged.is_empty() {
+            return (label, inverse);
+        }
+        merged.reverse();
+        merged.push(inverse);
+        (label, EditCommand::Batch { commands: merged })
+    }
 }
 
 #[derive(Debug)]
@@ -36,6 +70,9 @@ pub struct Editor {
     limit: usize,
     revision: u64,
     saved_revision: u64,
+    /// The revision right after the last coalesced command; a coalesced command merges into the
+    /// top step only while the revision is still this (no other edit, undo or redo since).
+    coalesce_revision: Option<u64>,
 }
 
 impl Editor {
@@ -49,6 +86,7 @@ impl Editor {
             limit: DEFAULT_HISTORY_LIMIT,
             revision: 0,
             saved_revision: 0,
+            coalesce_revision: None,
         }
     }
 
@@ -116,11 +154,35 @@ impl Editor {
         self.revision += 1;
         match &mut self.open {
             Some(transaction) => transaction.inverses.push(inverse),
-            None => self.push_step(Step {
-                label: label.to_owned(),
-                inverse,
-            }),
+            None => self.push_step(Step::new(label.to_owned(), inverse, None)),
         }
+        Ok(())
+    }
+
+    /// Applies a command that merges into the previous undo step when that step was made by
+    /// this method with the same `key` and nothing else changed the project or the history
+    /// since (a burst of controller moves becomes one undo step). Inside a transaction it is a
+    /// plain [`apply`](Self::apply): transactions are never opened, closed or joined across
+    /// calls, so they cannot interfere. Undoing the merged step reverts the whole burst.
+    pub fn apply_coalesced(&mut self, command: EditCommand, key: u64) -> Result<(), EditError> {
+        if self.open.is_some() {
+            return self.apply(command);
+        }
+        let label = command.label();
+        let mergeable = self.coalesce_revision == Some(self.revision)
+            && self
+                .undo
+                .last()
+                .is_some_and(|step| step.coalesce == Some(key));
+        let inverse = self.project.apply(command)?;
+        self.revision += 1;
+        if mergeable && let Some(step) = self.undo.last_mut() {
+            step.merged.push(inverse);
+            self.redo.clear();
+        } else {
+            self.push_step(Step::new(label.to_owned(), inverse, Some(key)));
+        }
+        self.coalesce_revision = Some(self.revision);
         Ok(())
     }
 
@@ -154,10 +216,11 @@ impl Editor {
         } = self.open.take().expect("checked above");
         if !inverses.is_empty() {
             inverses.reverse();
-            self.push_step(Step {
+            self.push_step(Step::new(
                 label,
-                inverse: EditCommand::Batch { commands: inverses },
-            });
+                EditCommand::Batch { commands: inverses },
+                None,
+            ));
         }
         Ok(())
     }
@@ -205,14 +268,15 @@ impl Editor {
         if self.open.is_some() {
             return Err(EditError::TransactionOpen);
         }
-        let step = self.undo.pop().ok_or(EditError::NothingToUndo)?;
-        match self.project.apply(step.inverse) {
+        let (label, inverse) = self
+            .undo
+            .pop()
+            .ok_or(EditError::NothingToUndo)?
+            .into_inverse();
+        match self.project.apply(inverse) {
             Ok(redo) => {
                 self.revision += 1;
-                self.redo.push(Step {
-                    label: step.label,
-                    inverse: redo,
-                });
+                self.redo.push(Step::new(label, redo, None));
                 Ok(())
             }
             Err(error) => {
@@ -227,14 +291,15 @@ impl Editor {
         if self.open.is_some() {
             return Err(EditError::TransactionOpen);
         }
-        let step = self.redo.pop().ok_or(EditError::NothingToRedo)?;
-        match self.project.apply(step.inverse) {
+        let (label, inverse) = self
+            .redo
+            .pop()
+            .ok_or(EditError::NothingToRedo)?
+            .into_inverse();
+        match self.project.apply(inverse) {
             Ok(undo) => {
                 self.revision += 1;
-                self.undo.push(Step {
-                    label: step.label,
-                    inverse: undo,
-                });
+                self.undo.push(Step::new(label, undo, None));
                 Ok(())
             }
             Err(error) => {

@@ -16,7 +16,7 @@ id: LaneId,
  */
 target: AutomationTarget, 
 /**
- * Breakpoints ordered by position.
+ * Breakpoints ordered by position (two may share a beat: a vertical step).
  */
 points: Array<AutomationPoint>, 
 /**

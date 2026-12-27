@@ -45,6 +45,18 @@ pub enum ParamScale {
     Log,
 }
 
+/// When a parameter's control is shown: only while the choice parameter `param` holds one of
+/// `values` (option indices).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub struct ParamVisibility {
+    /// The id of the choice parameter it depends on.
+    pub param: u32,
+    /// The option indices for which the control is shown.
+    pub values: Vec<u32>,
+}
+
 /// One parameter of a device.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -72,6 +84,11 @@ pub struct ParamDescriptorDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub group: Option<String>,
+    /// Shown only while another (choice) parameter has certain values; absent: always shown.
+    /// Display only, the value applies either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub visible_when: Option<ParamVisibility>,
 }
 
 /// One device kind: a built-in device or a scanned third-party plugin.
@@ -104,6 +121,11 @@ pub struct DeviceDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub sidechain: Option<bool>,
+    /// Words of the device's readout (a tuner's pitch, an analyzer's spectrum), read with the
+    /// `device_readout` command; absent for a device that measures nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub readout: Option<u32>,
 }
 
 /// A plugin file the last scan could not use.
@@ -162,6 +184,10 @@ impl From<&ParamDescriptor> for ParamDescriptorDto {
                 ParamKind::Choice(options) => options.iter().map(|o| (*o).to_string()).collect(),
             },
             group: (!param.group.is_empty()).then(|| param.group.to_string()),
+            visible_when: param.visible_when.map(|(param, mask)| ParamVisibility {
+                param,
+                values: (0..64).filter(|bit| mask & (1 << bit) != 0).collect(),
+            }),
         }
     }
 }
@@ -177,6 +203,7 @@ impl From<&DeviceInfo> for DeviceDescriptor {
             vendor: None,
             editor: None,
             sidechain: info.sidechain.then_some(true),
+            readout: (info.readout > 0).then_some(info.readout as u32),
         }
     }
 }

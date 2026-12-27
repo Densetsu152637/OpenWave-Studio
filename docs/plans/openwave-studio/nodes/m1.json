@@ -1,0 +1,72 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "M1",
+      "text": "M-G1. A project with audio clips on two tracks plays through the engine: `cargo test -p ow-engine --test audio_clips` passes (clip placement, source offset, clip gain, clip and track mute, track volume, a media file at a rate different from the engine rate played by a clip with a non-zero source offset, missing media compiling to silence; compared with an analytic reference within 1e-5)."
+    },
+    {
+      "done": true,
+      "origin": "M1",
+      "text": "M-G2. Import, save, open and export work end to end through the app's control layer without a window: `cargo test -p openwave-studio mvp` passes (import a WAV fixture into an unsaved project, add it as a clip, save, open into a fresh control, check the peak store serves the media, check `history.dirty` is false after save and true after an edit, export; the exported WAV equals the analytic expectation of the fixture placement within 1e-5)."
+    },
+    {
+      "done": true,
+      "origin": "M1",
+      "text": "`cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` pass"
+    },
+    {
+      "done": true,
+      "origin": "M1",
+      "text": "generated bindings current"
+    },
+    {
+      "done": true,
+      "origin": "M1",
+      "text": "`pnpm test` passes"
+    }
+  ],
+  "aliases": [
+    "Slice-M1"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S10",
+    "S11"
+  ],
+  "group": "mvp",
+  "id": "M1",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: \n  - Compile: `compile_project` takes a `CompileContext { media_root: PathBuf, sources: SourceCache }` (threaded through `compile_project`, `install_project`, `Engine::set_project` and the app's `PlanTarget`). For each audio clip it builds a `ClipSourceNode` from `media_root.join(MediaItem.path)` with source offset, clip gain (dB), clip mute, track mute and track volume, replacing the placeholder tones. MVP sources are always in memory (`MemorySource`), so no `seek_hint` plumbing is needed. `SourceCache` keeps loaded PCM as `Arc` keyed by (absolute path, engine rate) so recompiles after each edit do not reload files; a file whose rate differs from the engine rate is resampled with `ow_media::resample` once, off the audio thread, and the clip's `source_offset` (stored at the media's own rate) is scaled by `engine_rate / media_rate`. Missing or unreadable media compiles to silence and is surfaced as a warning (a missing-media list in the snapshot/patches) without failing the plan swap, never as a compile failure or an `engine_error`. Existing `compile.rs` tests that relied on placeholder tones are updated.\n  - App control layer: plain functions on `Control`/`IpcState` (testable without `AppHandle`), wrapped by thin Tauri commands on the blocking pool; all edits go through `Session` so the mirror stays correct. The control holds the project's current path (`None` while unsaved) and media root (a per-session temp folder while unsaved, the bundle after save or open), exposed in `Snapshot` as `projectPath: string | null` and kept current by a patch op.\n    - `project_new() -> Snapshot`, `project_open(path) -> Snapshot`, both rebuilding through `Control::replace_project`.\n    - `project_save(path: Option<String>) -> String`: saves to the current or given `.owave` bundle, copies (never moves) media from the old root into the bundle's `audio/`, switches the media root and recompiles, then deletes the old temp folder, then calls `Session::mark_saved` and delivers its patch so `history.dirty` clears; returns the saved path.\n    - `media_import(path) -> MediaImportReply { media, frames, sampleRate, channels }`: decodes, resamples to the project rate, content-hashes into the media root's `audio/`, builds and registers peaks, and issues `AddMedia` (the backend owns `AddMedia`; the UI then issues `AddClip`).\n    - On open and save, every `MediaItem` whose `.owpk` is missing gets `spawn_build` and every item is registered with the peak store.\n    - `export_wav(path)`: compiles a separate plan from the current project (memory sources, fresh `SourceCache` entry reuse allowed), renders offline from 0 to the end of the last clip plus 1 s at the project rate to a 32-bit float stereo WAV via a named helper `ow_engine::export::render_project(project, ctx, frames) -> Vec<f32>` that sends the play message itself; never touches the realtime engine.\n  - Reply types go through `ow-ipc` ts-rs generation; typed wrappers in `src/lib/ipc/commands.ts`.\n- Depends on (source text): stages 10, 11\n- Owned paths: `crates/ow-engine/src/compile.rs`, `crates/ow-engine/src/lib.rs`, `crates/ow-engine/src/clips/`, `crates/ow-engine/src/export.rs`, `crates/ow-engine/Cargo.toml`, `crates/ow-engine/tests/audio_clips.rs`, `src-tauri/src/engine.rs`, `src-tauri/src/ipc/` (including `mod.rs`, `control.rs`, new `project.rs`, `media.rs`, `export.rs`), `src-tauri/src/lib.rs` (command registration), `src-tauri/Cargo.toml`, `src-tauri/tests/` or in-crate `mvp` tests and fixtures, `crates/ow-ipc/src/` (snapshot path field, reply types, patch op), `src/lib/ipc/` (generated bindings, typed wrappers, mirror of `projectPath`), `docs/architecture.md` (project files, media root, export)\n- Acceptance checks (source text; expanded into the items above): M-G1; M-G2; `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` pass; generated bindings current; `pnpm test` passes.\n- Status in plan revision 6 (2026-11-29, superseded by the status field): done (gate shared with M2)\n- Outcome: M-G1 (7 tests) and M-G2 (3 tests) pass locally; Rust CI jobs green on all OSes (run 45130420237; the gate was red only from a plan markdownlint error, fixed after). Deviations: `render_project` returns `Result` (`ExportError` for compile failure or over-length); the resample analytic test uses a 10 Hz sine because the stage 11 resampler has about 0.01-frame sub-sample timing error; missing media is reported in `history.missingMedia` only once a stream is open; `SourceCache` evicts only when the media root changes.\n- Handoff notes: TS wrappers `projectNew`, `projectOpen(path)`, `projectSave(path?)` (rejects when never saved and no path), `mediaImport(path)` → `{media, frames, sampleRate, channels}`, `exportWav(path)`; mirror `projectPath`, `history.dirty`, `history.missingMedia`, `history.engineError`. Importing identical content returns the existing media id without `AddMedia`. `Clip.start`/`length` are in beats; `source_offset` in media frames (project rate after import).",
+  "paths": [
+    "control.rs",
+    "crates/ow-engine/Cargo.toml",
+    "crates/ow-engine/src/clips/",
+    "crates/ow-engine/src/compile.rs",
+    "crates/ow-engine/src/export.rs",
+    "crates/ow-engine/src/lib.rs",
+    "crates/ow-engine/tests/audio_clips.rs",
+    "crates/ow-ipc/src/",
+    "docs/architecture.md",
+    "export.rs",
+    "media.rs",
+    "mod.rs",
+    "project.rs",
+    "src-tauri/Cargo.toml",
+    "src-tauri/src/engine.rs",
+    "src-tauri/src/ipc/",
+    "src-tauri/src/lib.rs",
+    "src-tauri/tests/",
+    "src/lib/ipc/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "large",
+  "status": "done",
+  "title": "Audio clip playback, project files, import and export commands"
+}

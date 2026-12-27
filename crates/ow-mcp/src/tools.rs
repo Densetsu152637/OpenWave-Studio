@@ -9,7 +9,7 @@
 //! Argument field names are snake_case, like the model's own edit commands.
 
 use ow_model::midi::{MidiEdit, MidiRecordMode};
-use ow_model::{EditCommand, MixerRef};
+use ow_model::{AutomationTarget, EditCommand, MixerRef};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -213,6 +213,58 @@ pub struct RecordArgs {
     pub midi_mode: Option<MidiRecordMode>,
 }
 
+/// What `automation` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationAction {
+    /// Touch, move or release a control (`phase`), as a hand on a fader does.
+    Touch,
+    /// Arm MIDI learn: the next control change from any MIDI input is mapped to `target`.
+    Learn,
+    /// Disarm MIDI learn.
+    LearnCancel,
+    /// Report what is being recorded and whether MIDI learn is armed.
+    Status,
+}
+
+/// The phase of a touch gesture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TouchPhase {
+    /// The control is grabbed at `value`.
+    Begin,
+    /// The control moved to `value`.
+    Move,
+    /// The control is let go.
+    End,
+}
+
+/// Arguments of `automation`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AutomationArgs {
+    /// What to do.
+    pub action: AutomationAction,
+    /// The parameter, for `touch` and `learn`: `{"type":"strip","strip":{"track":5},"param":"gain"}`
+    /// (params `gain` in dB, `pan` -1 to 1, `mute` 0 or 1, `{"send":<bus id>}` in dB) or
+    /// `{"type":"device","device":7,"param":2}`.
+    #[serde(default)]
+    pub target: Option<AutomationTarget>,
+    /// For `touch`: `begin`, `move` or `end`.
+    #[serde(default)]
+    pub phase: Option<TouchPhase>,
+    /// For `touch` `begin` and `move`: the value in the target's units.
+    #[serde(default)]
+    pub value: Option<f64>,
+    /// For `learn`: the value at controller value 0 (default: the bottom of the target's
+    /// range).
+    #[serde(default)]
+    pub min: Option<f64>,
+    /// For `learn`: the value at controller value 127 (default: the top of the range).
+    #[serde(default)]
+    pub max: Option<f64>,
+}
+
 /// Arguments of `midi_edit`.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -244,6 +296,40 @@ pub struct ImportMidiArgs {
     /// Replace the project's tempo map with the file's tempo changes (default false).
     #[serde(default)]
     pub apply_tempo: bool,
+}
+
+/// What `sampler` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SamplerAction {
+    /// Load an SFZ file (`path`); its samples are imported into the media pool.
+    LoadSfz,
+    /// Load one audio file (`path`) across the keyboard from `root_key`.
+    LoadSample,
+    /// Remove the program; the sampler is silent.
+    Clear,
+}
+
+/// Arguments of `sampler`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SamplerArgs {
+    /// The sampler device: a device of kind `builtin.sampler` (for example a MIDI track's
+    /// instrument).
+    pub device: u64,
+    /// What to do.
+    pub action: SamplerAction,
+    /// Absolute path of the `.sfz` file (`load_sfz`) or the audio file (`load_sample`).
+    #[serde(default)]
+    pub path: Option<String>,
+    /// `load_sample`: the key the sample plays at its recorded pitch (0 to 127). Omitted, the
+    /// root key stored in the file (a WAV `smpl` chunk), else 60 (middle C).
+    #[serde(default)]
+    pub root_key: Option<u8>,
+    /// `load_sample`: play to the end whatever the key does (drum hits). Otherwise the
+    /// note-off releases the sample and a loop stored in the file sustains it.
+    #[serde(default)]
+    pub one_shot: bool,
 }
 
 /// Arguments of `export_midi`.
@@ -369,6 +455,17 @@ pub struct PluginEditorArgs {
     pub device: u64,
 }
 
+/// Arguments of `read_device_readout`.
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceReadoutArgs {
+    /// The device id of a measuring device in the project (`builtin.tuner`,
+    /// `builtin.spectrum`, `builtin.eq`). Leave it out to read every measuring device the
+    /// engine runs.
+    #[serde(default)]
+    pub device: Option<u64>,
+}
+
 /// One tool as `tools/list` shows it.
 #[derive(Debug, Clone)]
 pub struct ToolSpec {
@@ -489,6 +586,12 @@ tools! {
         "Scan for third-party CLAP and VST3 plugins: the standard plugin folders of this OS, the CLAP_PATH folders and the extra plugin folders of the preferences (audio_settings set `{\"paths\":{\"pluginDirs\":[\"/absolute/folder\"]}}`). Each plugin file is loaded in a separate process, so a plugin that crashes or hangs is skipped and reported, not fatal; files that did not change are answered from the cache unless force is true. Answers the usable plugins (their `kind` is what a device's kind is set to) and the files that failed.";
     ListPlugins(NoArgs) = "list_plugins",
         "List the plugins the last scan found and the plugin files it had to skip (crashed, timed out or failed to load), without scanning again.";
+    Automation(AutomationArgs) = "automation",
+        "Automation recording and MIDI learn. Lanes themselves are edit commands: add_lane, replace_lane and remove_lane (a lane's target is a device parameter by device id and parameter id, or a strip's gain, pan, mute or the level of its sends to one bus; its points are {beat, value, curve -1..1, shape curve|s_curve|hold} in beat order), set_automation_mode on a strip (off: lanes ignored; read: lanes play, the default; touch, latch, write: lanes play and controls record while the transport plays) and set_midi_mappings. This tool does what a hand on a control does: action touch with phase begin, move (with value) and end, while playing on a strip in touch, latch or write mode, overrides the lane and records; when playback stops the recording is thinned and merged into the lane as one undo step (touch glides back to the lane on release, latch holds the last value until stop, write records the whole pass). Answers recording=false when nothing records (stopped, or a read or off strip); then set the value with an edit instead. learn arms MIDI learn for target: the next control change from a MIDI input becomes a mapping (set_midi_mappings edit), and later changes of that controller move the parameter (recorded like a touch while playing in a recording mode). learn_cancel disarms it; status reports the targets being recorded and the armed learn target.";
+    ReadDeviceReadout(DeviceReadoutArgs) = "read_device_readout",
+        "Read what a measuring device hears right now, as its panel shows it: a tuner (`builtin.tuner`: detected, frequency_hz, note, note_name such as A4, cents -50 to 50, clarity, level_db), a spectrum analyzer (`builtin.spectrum`) or the analyzer of the EQ (`builtin.eq`): `spectrum.band_hz` (64 band centres, 20 Hz to 20 kHz) and `spectrum.levels_db` (dBFS, a full-scale sine reads 0, floor -120). Values come from the live engine while audio runs (play the project, or monitor an input); `generation` grows with every update, so an unchanged value means the device is not running (bypassed, or audio stopped). A device analyses only while its readout is read; when nobody read it in the last second this tool switches it on and answers about 200 ms later, so one call returns current values. Without `device` every measuring device is read.";
+    Sampler(SamplerArgs) = "sampler",
+        "Give a sampler device (kind `builtin.sampler`, a MIDI track's instrument added with the edit tool) something to play: `load_sfz` reads an SFZ instrument file (the SFZ subset the sampler supports: key and velocity zones, round robin, loops, envelopes, choke groups) and imports every sample it names into the media pool (relative sample paths, after the file's default_path, are resolved from the folder the .sfz file is in; backslashes work); `load_sample` maps one audio file across the keyboard from `root_key` (`one_shot` for drum hits); `clear` removes the program. One undo step; the program is saved with the project, and its media cannot be removed from the pool while it uses them. Answers the count of zones that play (regions whose sample is missing are left out), the sample count, the key range, the samples that could not be found (their zones are silent) and what the SFZ reader skipped. Reads files with the user's own file access. The sampler's Attack, Decay, Sustain and Release parameters shape single samples, not SFZ programs, which carry their own envelopes.";
     PluginEditor(PluginEditorArgs) = "plugin_editor",
         "Open or close a hosted plugin's own editor window (CLAP and VST3; Windows and macOS). `device` is the id of a plugin device in the project. Changes made in the window arrive as set_device_param edits (one undo step per gesture). On Linux the answer says the editor is unavailable; set the plugin's parameters with the edit tool instead.";
 }

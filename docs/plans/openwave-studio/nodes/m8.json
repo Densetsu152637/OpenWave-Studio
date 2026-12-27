@@ -1,0 +1,56 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "M8",
+      "text": "M-G16 (CLAP part) — M-G16. Third-party plugins load, process, expose parameters, save state and report latency: `cargo test -p ow-plugin-host` passes with in-repo fixture plugins from the `ow-plugin-fixtures` crate (a CLAP and a VST3 gain-with-latency plugin with a minimal editor, plus a plugin that crashes when scanned), covering: a scan through the `ow-scan` child binary that survives the crashing plugin; a parameter edit keeps the same plugin instance (no re-instantiation); state round-trips; latency reaches PDC; on Windows and macOS, creating, attaching and closing the editor window, and an editor-side parameter change arriving as a host parameter event. `cargo test -p openwave-studio plugin_state` passes: set a fixture parameter, save, reopen, the parameter and state match. `cargo build -p ow-plugin-fixtures --release` writes the fixture bundles to `target/plugin-fixtures/` (documented in `docs/plugins.md`); the tests build or locate the fixtures (and `ow-scan`) on demand, so a fresh checkout passes without a prior build step."
+    },
+    {
+      "done": true,
+      "origin": "M8",
+      "text": "M-G15. Tool parity: `cargo test -p openwave-studio mcp_parity` passes; it fails if any registered Tauri command or any `EditCommand`/`UiCommand` variant has no MCP route. Commands come from one `const COMMANDS: &[&str]` that `generate_handler!` registration is checked against (a test fails if they differ); variants come from a derived variant list (`strum::VariantNames` or an equivalent derive on the ow-model/ow-ipc enums). Exclusions (updater, window and telemetry-stream plumbing) are an explicit list in the test, each with a reason."
+    },
+    {
+      "done": true,
+      "origin": "M8",
+      "text": "`cargo test --workspace`, clippy, fmt, `cargo deny check licenses`, `pnpm typecheck`, `pnpm test`"
+    }
+  ],
+  "aliases": [
+    "Slice-M8"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "M7"
+  ],
+  "group": "editor",
+  "id": "M8",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: new crate `ow-plugin-host` with the `HostedPlugin` trait adapting a plugin to the engine's device node (stereo audio in and out, note events for instruments, parameters with descriptors, state save and restore into `Device.state` chunks, latency into PDC). Plugin instances live in a `PluginCache` keyed by `DeviceId` (like `SourceCache`) and survive recompiles; a plugin is re-instantiated only when its kind changes or it is removed. Parameter edits on hosted plugins (`SetDeviceParam` from UI or MCP) update the model and reach the running instance as parameter events through a node-owned lock-free queue, without a recompile. On save, autosave and export, the app collects each hosted plugin's state through the `MainThreadExecutor` and writes it into `Device.state` before serialising (no undo entry, no dirty flag change). CLAP hosting via `clack-host` (audio ports, note ports, params, state, latency); main-thread calls go through the `MainThreadExecutor` from the architecture record (the Tauri main thread on Windows and macOS, a dedicated thread on Linux). A scanner runs each candidate in a child process (the `ow-scan` binary in `ow-plugin-host`, path configurable so tests use the built binary; the app bundles it as a Tauri sidecar or invokes the same code with `openwave-studio --scan-plugin <path>`, matching the architecture record; 10 s timeout) so a crashing plugin cannot take down the app, caching results by path and modification time in the app data dir; default scan paths per OS plus user paths in preferences. Device kinds `clap:<id>` resolve through the cache. Plugins appear in the insert and instrument pickers and in MCP `list_plugins` and `get_device_types`; their parameters work in the generic panel and through MCP `edit`. `src-tauri/entitlements.plist` gains `com.apple.security.cs.disable-library-validation`.\n- Depends on (source text): M7\n- Owned paths: `crates/ow-plugin-host/` (including the `ow-scan` binary), `crates/ow-plugin-fixtures/` (new crate: fixture plugins via `clack-plugin` and the `vst3` crate, CLAP part here), `crates/ow-engine/src/device.rs`, `crates/ow-engine/src/graph/` (parameter queue), `crates/ow-engine/src/compile.rs` (plugin kinds), `crates/ow-engine/Cargo.toml`, `src-tauri/src/` (scan command, plugin registry wiring, CLI subcommand, MCP routes), `src-tauri/entitlements.plist`, `src/lib/devices/` and `src/routes/settings/` (scan paths), `Cargo.lock`, `docs/plugins.md`, `docs/mcp.md`, `docs/architecture.md`\n- Acceptance checks (source text; expanded into the items above): M-G16 (CLAP part); M-G15 still passes; `cargo test --workspace`, clippy, fmt, `cargo deny check licenses`, `pnpm typecheck`, `pnpm test`.\n- Status in plan revision 6 (2026-11-29, superseded by the status field): done (implementation gate runs over M6–M9 together)\n- Outcome: `experimental` `3be403a`, CI fixes `f4e26a4`, `0372bee`; CI push run 45177497305 success on all OSes. `clack-host`/`clack-plugin`/`clack-extensions` `=0.2.0` (MIT OR Apache-2.0). New crate `ow-plugin-host`: `HostedPlugin` (control side) and `PluginProcessor` (audio side), run as an `ow-dsp` `Device` (`PluginDevice`) inside `DeviceNode` (`hosted_instrument`, `hosted_effect`); `PluginCache` keyed by `DeviceId` in `CompileContext.plugins`, pruned after compile, `fork()` for offline renders, cleared on open/new. Parameter edits (including undo/redo) that only change plugin params skip the recompile and push changed values through a per-instance `rtrb` ring (1024). Audio side behind a mutex the audio thread only `try_lock`s (passes through or outputs silence on contention); plugin calls wrapped in `permit_alloc`; the mutex is pre-locked on the control thread because macOS std mutexes allocate on first lock. `MainThreadExecutor` trait with `ThreadExecutor`, `InlineExecutor` and the app's `TauriExecutor` (30 s limit). Scanner: `ow-scan` child and `openwave-studio --scan-plugin` share `scan::run_child`; one `OW-SCAN-RESULT` line; 10 s timeout; versioned `plugin-cache.json` keyed by path, size and mtime, caching crashed/timed-out/failed entries; folders from OS defaults, `CLAP_PATH` and `paths.pluginDirs` (Scan button in Settings › Folders); background scan at startup. State embedded into a serialised clone on save, export and analysis (no undo or dirty change), restored before activation. Fixtures `ow-plugin-fixtures` (nested cdylib build in `build.rs`): `com.openwave.fixture.gain` (64-frame latency, Gain id 1, Polarity id 2, state), `com.openwave.fixture.tone` (instrument), `com.openwave.fixture.crash` (abort, or hang with `OW_FIXTURE_CRASH_MODE=hang`). MCP `scan_plugins`, `list_plugins`, `get_device_types` live. Tests: `ow-plugin-host` 20, `plugin_state` 3, `mcp_parity` 4, new MCP plugin test, `pnpm test` 172.\n- Handoff notes: not done: undo of a plugin removal restores the last saved state, not the state at removal; no autosave exists yet; only fixtures exercised (no real third-party plugin on this machine). M9: add `Format::Vst3` arm in `PluginCache::acquire`, `.vst3` in `scan::candidates`/`default_paths`, dispatch `run_child` by extension; editor methods on `HostedPlugin` on the executor; plugin output events are discarded today (`ClapProcessor::run`); `Requests.state_dirty`/`params_rescanned` noted but not acted on. Fixtures for M10: `cargo build -p ow-plugin-fixtures --release` → `target/plugin-fixtures/`; set `paths.pluginDirs` through MCP `audio_settings`, then `scan_plugins`.",
+  "paths": [
+    "Cargo.lock",
+    "crates/ow-engine/Cargo.toml",
+    "crates/ow-engine/src/compile.rs",
+    "crates/ow-engine/src/device.rs",
+    "crates/ow-engine/src/graph/",
+    "crates/ow-plugin-fixtures/",
+    "crates/ow-plugin-host/",
+    "docs/architecture.md",
+    "docs/mcp.md",
+    "docs/plugins.md",
+    "src-tauri/entitlements.plist",
+    "src-tauri/src/",
+    "src/lib/devices/",
+    "src/routes/settings/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "large",
+  "status": "done",
+  "title": "Plugin hosting I: CLAP, scanner, parameters and state"
+}

@@ -8,8 +8,8 @@
 
 use ow_model::ids::{BusId, ClipId, DeviceId, LaneId, MarkerId, MediaId, PatternId, TrackId};
 use ow_model::{
-    AutomationLane, Bus, Clip, Device, EditCommand, KeyInfo, Marker, MediaItem, Pattern, Project,
-    ProjectSettings, Strip, Track,
+    AutomationLane, AutomationTarget, Bus, Clip, Device, EditCommand, KeyInfo, Marker, MediaItem,
+    MidiMapping, Pattern, Project, ProjectSettings, Strip, Track,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -222,6 +222,11 @@ pub enum PatchOp {
         /// The marker.
         id: MarkerId,
     },
+    /// Replaces the MIDI learn mappings.
+    SetMidiMappings {
+        /// Every mapping, in order.
+        mappings: Vec<MidiMapping>,
+    },
 }
 
 /// An ordered change set. `seq` is 1 for the first patch after a snapshot with `seq` 0 and grows
@@ -276,6 +281,53 @@ pub struct MediaImportReply {
     pub key: Option<KeyInfo>,
 }
 
+/// What `sampler_load` puts into a sampler device (a device whose kind plays sample programs,
+/// `builtin.sampler`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SamplerLoad {
+    /// An SFZ file: its samples (resolved next to the file) are imported into the media pool.
+    Sfz {
+        /// Absolute path of the `.sfz` file.
+        path: String,
+    },
+    /// One audio file across the keyboard.
+    Sample {
+        /// Absolute path of the audio file.
+        path: String,
+        /// The key it plays at its recorded pitch; omitted, the root key stored in the file
+        /// (a WAV `smpl` chunk), else 60 (middle C).
+        #[serde(default)]
+        root_key: Option<u8>,
+        /// Plays to its end whatever the key does (drum hits); otherwise the note-off releases
+        /// it and a loop stored in the file sustains it.
+        #[serde(default)]
+        one_shot: bool,
+    },
+    /// Removes the program: the sampler is silent.
+    Clear,
+}
+
+/// What `sampler_load` answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub struct SamplerLoadReply {
+    /// Display name of the program (the file name); empty after `clear`.
+    pub name: String,
+    /// Zones that play: the SFZ regions whose sample was imported (regions of missing samples
+    /// are left out; silent choke regions count).
+    pub zones: u32,
+    /// Samples imported into the media pool (or found there).
+    pub samples: u32,
+    /// Lowest and highest key the zones cover.
+    pub keys: Option<[u8; 2]>,
+    /// Sample paths the SFZ names that could not be found or imported (their zones are silent).
+    pub missing: Vec<String>,
+    /// What the SFZ reader and the import skipped, one line each.
+    pub warnings: Vec<String>,
+}
+
 /// What `midi_import` answers: what the file became in the project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -316,6 +368,24 @@ pub struct MidiEditReply {
     pub notes_before: u32,
     /// Notes in the clip after it (fewer when a transpose moved notes out of range).
     pub notes_after: u32,
+}
+
+/// What `automation_touch` answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TouchReply {
+    /// The touch was recorded (and its value overrides the lane). False when nothing records:
+    /// the transport is stopped or the strip's mode is off or read; the caller then changes the
+    /// value with an ordinary edit.
+    pub recording: bool,
+}
+
+/// Automation recording and MIDI learn state (`midi_learn` answers it).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct AutomationStatus {
+    /// Targets recorded in the current pass of the transport, in target order.
+    pub recording: Vec<AutomationTarget>,
+    /// The target MIDI learn maps the next control change to, when armed.
+    pub learning: Option<AutomationTarget>,
 }
 
 /// What a command answers: the sequence number after it (unchanged when the command did not

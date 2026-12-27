@@ -30,6 +30,13 @@ export function resetDescriptors(): void {
 export const instrumentDescriptors = (descriptors: readonly DeviceDescriptor[]): DeviceDescriptor[] =>
   descriptors.filter((d) => d.instrument);
 
+/**
+ * The instruments a new MIDI track can get instead of the default synth: the other built-in ones
+ * (FM synth, sampler), then the scanned plugin instruments.
+ */
+export const otherInstruments = (descriptors: readonly DeviceDescriptor[]): DeviceDescriptor[] =>
+  instrumentDescriptors(descriptors).filter((d) => d.kind !== SYNTH_KIND);
+
 /** The descriptors of scanned plugins: those with a format. */
 export const pluginDescriptors = (descriptors: readonly DeviceDescriptor[]): DeviceDescriptor[] =>
   descriptors.filter((d) => d.format !== undefined);

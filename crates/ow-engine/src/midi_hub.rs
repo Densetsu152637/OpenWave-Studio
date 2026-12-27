@@ -11,8 +11,15 @@
 //! [`Message::MidiIn`](crate::graph::Message): the audio core places it on the block by its
 //! timestamp and hands it to the armed tracks' instruments and to the MIDI recorder. Overflow
 //! drops the newest message and is counted.
+//!
+//! Control changes from every input are also offered to a control-thread listener
+//! ([`MidiHub::set_control_listener`]): automation's MIDI learn and controller mappings run on
+//! the control thread, where they become model edits or held automation values. The handler
+//! hands them over with a non-blocking `try_send` on a bounded channel; a full channel drops
+//! the change (the next one carries the controller's newer value).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use ow_io::{MidiBackend, MidiEvent, MidiInputConnection};
@@ -54,6 +61,20 @@ pub struct MidiStatus {
     pub last: Option<[u8; 3]>,
 }
 
+/// A control change from a MIDI input, for the control thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlChange {
+    /// MIDI channel, 0 to 15.
+    pub channel: u8,
+    /// Controller number, 0 to 127.
+    pub controller: u8,
+    /// Value, 0 to 127.
+    pub value: u8,
+}
+
+/// Where control changes go, if anywhere.
+type ControlListener = Arc<Mutex<Option<SyncSender<ControlChange>>>>;
+
 /// A ring that one connection owns.
 struct Slot {
     sender: Mutex<RingSender<Message>>,
@@ -90,6 +111,7 @@ pub struct MidiHub {
     backend: Arc<dyn MidiBackend>,
     state: Mutex<State>,
     counters: Arc<Counters>,
+    listener: ControlListener,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -111,7 +133,14 @@ impl MidiHub {
                 ports: Vec::new(),
             }),
             counters: Arc::new(Counters::default()),
+            listener: Arc::default(),
         }
+    }
+
+    /// Sends every control change from every input to `listener` from now on (`None` stops).
+    /// Inputs connected earlier follow at once.
+    pub fn set_control_listener(&self, listener: Option<SyncSender<ControlChange>>) {
+        *lock(&self.listener) = listener;
     }
 
     pub fn backend(&self) -> &Arc<dyn MidiBackend> {
@@ -213,6 +242,7 @@ impl MidiHub {
         target: NodeId,
     ) -> Result<Box<dyn MidiInputConnection>, ow_io::IoError> {
         let counters = Arc::clone(&self.counters);
+        let listener = Arc::clone(&self.listener);
         let slot = Arc::clone(slot);
         let control_surface = wanted.control_surface;
         let handler = move |event: MidiEvent| {
@@ -229,6 +259,16 @@ impl MidiHub {
                 data1: event.data1(),
                 data2: event.data2(),
             };
+            if message.status & 0xF0 == 0xB0
+                && let Some(sender) = lock(&listener).as_ref()
+            {
+                // A full channel drops the change; the controller's next one follows.
+                let _ = sender.try_send(ControlChange {
+                    channel: message.status & 0x0F,
+                    controller: message.data1 & 0x7F,
+                    value: message.data2 & 0x7F,
+                });
+            }
             let pushed = lock(&slot.sender).push(if control_surface {
                 // A control surface's messages go to one node and apply at the next cycle.
                 Message::Midi {

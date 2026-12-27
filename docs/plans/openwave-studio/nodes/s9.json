@@ -1,0 +1,54 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "S9",
+      "text": "Default build has no ASIO: `cargo tree -p ow-io -e features` shows no `asio`; `cargo deny check licenses` passes."
+    },
+    {
+      "done": true,
+      "origin": "S9",
+      "text": "`cargo build -p ow-io --features asio` succeeds on the Windows CI runner (build only, not published)."
+    },
+    {
+      "done": true,
+      "origin": "S9",
+      "text": "Mock backend drives a plan through 10 000 callbacks at 64 frames with no allocation, and MIDI from two producer threads arrives with no loss: `cargo test -p ow-io mock`."
+    },
+    {
+      "done": false,
+      "origin": "S9",
+      "text": "Device switch (manual, Windows shared and exclusive, macOS, Linux): change device and buffer size while playing; audio resumes within 1 s with no crash. Record in Outcome."
+    }
+  ],
+  "aliases": [
+    "Stage-9"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S6"
+  ],
+  "group": "foundation",
+  "id": "S9",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: `ow-io` `AudioBackend` trait; cpal hosts (WASAPI, CoreAudio, ALSA, PipeWire, JACK); WASAPI exclusive backend via `wasapi`; off-by-default `asio` feature; the **mock backend** (thread- or test-driven callback, fixed buffer size, injected input, timestamped MIDI, loopback with set latency); MIDI I/O via `midir` with one SPSC ring per MIDI input callback thread and one for control-surface input; device-loss recovery; preferences (audio, MIDI, paths, theme, shortcuts); `docs/audio-devices.md` (ASIO GPLv3 note for self-builds).\n- Depends on (source text): stage 6\n- Owned paths: `crates/ow-io/src/` (incl. `mock.rs`), `crates/ow-io/tests/`, `src-tauri/src/prefs.rs`, `src/routes/settings/` (except `update/`), `docs/audio-devices.md`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): done (implementation gate passed; owner checks pending: macOS/Linux device switch, UI device switch on Windows, real device unplug, real MIDI hardware)\n- Outcome: `experimental` `a802ad5` (impl `73da7ab`). `ow-io`: `AudioBackend`/`AudioStream` traits, cpal hosts (JACK/PipeWire opt-in features), WASAPI exclusive via `wasapi` (output only), off-by-default `asio` feature (Windows CI build-only step; default build has none), mock backend (manual/thread drive, injected input, loopback latency, capture, timestamped MIDI, failure injection), midir MIDI on own threads, `Supervisor` with bounded device-loss recovery (6 attempts, default-device fallback) and live reconfigure with restore. `ow-engine`: Engine on the supervisor; `MidiHub` with a ring per MIDI input plus a control-surface ring. App: versioned, validated, atomic preferences; Settings tabs Audio/MIDI/Folders/Appearance/Shortcuts/About; `docs/audio-devices.md` with the ASIO GPLv3 note. `cargo test -p ow-io mock`: 10 000 callbacks at 64 frames allocation-free; 2×5000 MIDI events, no loss. Windows 11 real WASAPI device switch via `examples/device_switch`: shared and exclusive, buffer changes, audio resumed in 130–262 ms, no crash. CI green (45040876367). Implementation gate (3 rounds, 6 findings: 5 fixed in `4a5b6a6`, F4 plan ownership table fixed by root; 0 rejected, 0 open): recovery status race, non-UTF-8 prefs quarantine, `pipewire` feature added, save-before-reconfigure with rollback, input dropped on default-device fallback. Improvements in `ee061ce`: deterministic recovery race test (`#[cfg(test)]` hook), \"input is off\" notice on fallback, clean error strings. Declined: async first device open at startup (driver opens fail fast in practice; moderate risk), separate notice field (status bar keys on `running`, not `error`), fallback flag after a restored reconfigure (cosmetic, rare). CI green (45049351869).\n- Handoff notes: every stream reopen builds a new `AudioCore`, so later stages swap their plan in on the open path (`make_callback`/`Live` in `ow-engine/src/lib.rs`). MIDI goes to the test-tone node until stage 15 routes it (`MidiRings.target`/`attach`). `Message::Midi.offset` is still cycle-start. Shared WASAPI ignores buffer requests (480 frames); exclusive is output-only. `ow-io` has a dev-dependency cycle with `ow-engine` for integration tests. Preferences `paths.projectsDir`, `pluginDirs`, `shortcuts` are stored but not yet consumed. The mock backend is the realtime path for all later CI tests.\nOwner checks pending: macOS/Linux device switch and UI device switch on Windows (check 4); also real device unplug and real MIDI hardware (not separate checks). Status done: the work is merged into experimental (git re-verified 2026-12-27); the unticked checks are still open.",
+  "paths": [
+    "crates/ow-io/src/",
+    "crates/ow-io/tests/",
+    "docs/audio-devices.md",
+    "mock.rs",
+    "src-tauri/src/prefs.rs",
+    "src/routes/settings/",
+    "update/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "large",
+  "status": "done",
+  "title": "Audio and MIDI device layer, mock backend and preferences"
+}

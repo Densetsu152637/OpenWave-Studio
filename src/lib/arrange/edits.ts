@@ -133,6 +133,7 @@ export function newAudioTrack(id: number, name: string, color: number): Owned<Tr
         },
         sends: [],
         inserts: [],
+        automation: "read",
       },
       instrument: null,
       input: null,

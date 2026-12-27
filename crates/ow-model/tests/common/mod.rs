@@ -19,7 +19,7 @@ pub struct Op {
 }
 
 pub fn op() -> impl Strategy<Value = Op> {
-    (0_u8..40, any::<u16>(), any::<u16>(), any::<u16>()).prop_map(|(kind, a, b, c)| Op {
+    (0_u8..43, any::<u16>(), any::<u16>(), any::<u16>()).prop_map(|(kind, a, b, c)| Op {
         kind,
         a,
         b,
@@ -181,6 +181,7 @@ pub fn make_command(ed: &mut Editor, op: Op) -> Option<EditCommand> {
                 color: u32::from(op.c) * 100,
                 kind,
                 strip: Strip {
+                    automation: Default::default(),
                     settings: strip_settings(op.c),
                     sends: vec![],
                     inserts: vec![],
@@ -276,11 +277,13 @@ pub fn make_command(ed: &mut Editor, op: Op) -> Option<EditCommand> {
                     },
                     points: vec![
                         AutomationPoint {
+                            shape: Default::default(),
                             beat: 0.0,
                             value: 0.0,
                             curve: 0.0,
                         },
                         AutomationPoint {
+                            shape: Default::default(),
                             beat: beats(op.c),
                             value: 1.0,
                             curve: 0.5,
@@ -423,6 +426,7 @@ pub fn make_command(ed: &mut Editor, op: Op) -> Option<EditCommand> {
                     id,
                     target,
                     points: vec![AutomationPoint {
+                        shape: Default::default(),
                         beat: beats(op.b),
                         value: f64::from(op.c),
                         curve: 0.0,
@@ -437,6 +441,7 @@ pub fn make_command(ed: &mut Editor, op: Op) -> Option<EditCommand> {
         27 => {
             let mut lane = p.automation.get(&pick(&lanes, op.a)?)?.clone();
             lane.points.push(AutomationPoint {
+                shape: Default::default(),
                 beat: lane.points.last().map_or(0.0, |q| q.beat) + len_beats(op.b),
                 value: f64::from(op.c),
                 curve: -0.5,
@@ -594,6 +599,31 @@ pub fn make_command(ed: &mut Editor, op: Op) -> Option<EditCommand> {
                 ..StripSettings::default()
             },
         },
+        40 => EditCommand::SetAutomationMode {
+            target: pick(&strips, op.a)?,
+            mode: [
+                AutomationMode::Off,
+                AutomationMode::Read,
+                AutomationMode::Touch,
+                AutomationMode::Latch,
+                AutomationMode::Write,
+            ][usize::from(op.b % 5)],
+        },
+        41 => EditCommand::SetMidiMappings {
+            mappings: (0..op.b % 4)
+                .map(|i| MidiMapping {
+                    channel: (i % 2 == 0).then_some((op.a % 17) as u8),
+                    // 128 and 129 are refused, like a channel of 16.
+                    controller: ((op.c + i) % 130) as u8,
+                    target: AutomationTarget::Strip {
+                        strip: MixerRef::Master,
+                        param: StripParam::Pan,
+                    },
+                    min: -1.0,
+                    max: 1.0,
+                })
+                .collect(),
+        },
         _ => EditCommand::RemoveTrack {
             id: TrackId(u64::from(op.a) + 1_000_000),
         },
@@ -655,6 +685,91 @@ pub fn reference_project_v4() -> Project {
     project
 }
 
+/// The v4 reference with version 5's automation: curve shapes, a strip in touch mode, mute and
+/// send lanes and MIDI learn mappings (the v5 golden file).
+pub fn reference_project_v5() -> Project {
+    let mut project = reference_project_v4();
+    let sender = project
+        .tracks
+        .iter()
+        .find(|t| !t.strip.sends.is_empty())
+        .expect("a track with a send");
+    let (track, bus) = (sender.id, sender.strip.sends[0].target);
+    let strip = MixerRef::Track(track);
+    project
+        .tracks
+        .iter_mut()
+        .find(|t| t.id == track)
+        .unwrap()
+        .strip
+        .automation = AutomationMode::Touch;
+    project.master.automation = AutomationMode::Latch;
+    let point = |beat: f64, value: f64, curve: f64, shape: CurveShape| AutomationPoint {
+        beat,
+        value,
+        curve,
+        shape,
+    };
+    let lanes = [
+        (
+            StripParam::Gain,
+            vec![
+                point(0.0, -6.0, 0.5, CurveShape::SCurve),
+                point(4.0, 0.0, -0.25, CurveShape::Curve),
+                point(8.0, -3.0, 0.0, CurveShape::Curve),
+            ],
+        ),
+        (
+            StripParam::Mute,
+            vec![
+                point(2.0, 1.0, 0.0, CurveShape::Hold),
+                point(3.0, 0.0, 0.0, CurveShape::Hold),
+            ],
+        ),
+        (
+            StripParam::Send(bus),
+            vec![
+                point(0.0, -12.0, 0.0, CurveShape::Curve),
+                point(8.0, 0.0, 0.0, CurveShape::Curve),
+            ],
+        ),
+    ];
+    for (param, points) in lanes {
+        let id: LaneId = project.alloc_id().unwrap();
+        project.automation.insert(
+            id,
+            AutomationLane {
+                id,
+                target: AutomationTarget::Strip { strip, param },
+                points,
+                enabled: true,
+            },
+        );
+    }
+    let device = *project.devices.keys().next().unwrap();
+    project.midi_mappings = vec![
+        MidiMapping {
+            channel: None,
+            controller: 7,
+            target: AutomationTarget::Strip {
+                strip,
+                param: StripParam::Gain,
+            },
+            min: -60.0,
+            max: 12.0,
+        },
+        MidiMapping {
+            channel: Some(3),
+            controller: 74,
+            target: AutomationTarget::Device { device, param: 1 },
+            min: 0.0,
+            max: 1.0,
+        },
+    ];
+    project.validate().expect("the v5 reference is valid");
+    project
+}
+
 /// A project that uses every entity kind, with fixed ids (the committed golden file).
 pub fn reference_project() -> Project {
     let mut ed = Editor::new(Project::new("Reference song"));
@@ -709,6 +824,7 @@ pub fn reference_project() -> Project {
                     name: "Drums".into(),
                     color: 0xFF8800,
                     strip: Strip {
+                        automation: Default::default(),
                         settings: StripSettings::default(),
                         sends: vec![],
                         inserts: vec![fx],
@@ -756,6 +872,7 @@ pub fn reference_project() -> Project {
                 color: 0x3366FF,
                 kind: TrackKind::Audio,
                 strip: Strip {
+                    automation: Default::default(),
                     settings: StripSettings {
                         gain_db: -3.5,
                         pan: -0.25,
@@ -811,6 +928,7 @@ pub fn reference_project() -> Project {
                     color: 0x00CC66,
                     kind: TrackKind::Midi,
                     strip: Strip {
+                        automation: Default::default(),
                         settings: StripSettings {
                             output: Output::Bus(bus),
                             ..StripSettings::default()
@@ -843,11 +961,13 @@ pub fn reference_project() -> Project {
                     },
                     points: vec![
                         AutomationPoint {
+                            shape: Default::default(),
                             beat: 0.0,
                             value: 0.1,
                             curve: 0.0,
                         },
                         AutomationPoint {
+                            shape: Default::default(),
                             beat: 8.0,
                             value: 0.9,
                             curve: -0.5,
@@ -939,6 +1059,7 @@ pub fn reference_project() -> Project {
                     param: StripParam::Gain,
                 },
                 points: vec![AutomationPoint {
+                    shape: Default::default(),
                     beat: 4.0,
                     value: -6.0,
                     curve: 0.0,

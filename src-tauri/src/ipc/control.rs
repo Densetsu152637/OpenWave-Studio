@@ -29,6 +29,12 @@ pub trait PlanTarget {
     /// Compiles and swaps in the plan for `project`, loading its media through `ctx`. Returns
     /// the ids of the media items whose files could not be loaded (their clips are silent).
     fn apply_project(&self, project: &Project, ctx: &CompileContext) -> Result<Vec<u64>, String>;
+
+    /// The sample rate plans are compiled for, when known ahead of a compile (lets work such as
+    /// building a sampler's program happen before the control lock is taken).
+    fn sample_rate(&self) -> Option<u32> {
+        None
+    }
 }
 
 impl PlanTarget for Engine {
@@ -36,6 +42,10 @@ impl PlanTarget for Engine {
         self.set_project(project.clone(), ctx.clone())
             .map(|swap| swap.missing_media.iter().map(|id| id.0).collect())
             .map_err(|error| error.to_string())
+    }
+
+    fn sample_rate(&self) -> Option<u32> {
+        Engine::sample_rate(self)
     }
 }
 
@@ -341,13 +351,39 @@ impl Control {
         self.run(command, target, true)
     }
 
+    /// Applies `edit` as part of the coalescing burst `key` (see
+    /// [`Session::edit_coalesced`]): consecutive edits of one burst undo as one step.
+    pub fn edit_coalesced(
+        &mut self,
+        edit: ow_ipc::EditCommand,
+        key: u64,
+        target: &dyn PlanTarget,
+    ) -> Result<CommandReply, String> {
+        let outcome = self.session.edit_coalesced(edit, key);
+        self.finish(outcome, target, false).0
+    }
+
     fn run(
         &mut self,
         command: UiCommand,
         target: &dyn PlanTarget,
         keep_patch: bool,
     ) -> (Result<CommandReply, String>, Option<ModelPatch>) {
+        if let UiCommand::Edit { edit } = &command
+            && let Some(reason) = super::sampler::media_still_used(self.session.project(), edit)
+        {
+            return (Err(reason), None);
+        }
         let outcome = self.session.handle(command);
+        self.finish(outcome, target, keep_patch)
+    }
+
+    fn finish(
+        &mut self,
+        outcome: ow_ipc::Outcome,
+        target: &dyn PlanTarget,
+        keep_patch: bool,
+    ) -> (Result<CommandReply, String>, Option<ModelPatch>) {
         // A hosted plugin's parameter edit goes straight to the running instance; anything else
         // that changes the sound recompiles.
         let changed = match &outcome.patch {

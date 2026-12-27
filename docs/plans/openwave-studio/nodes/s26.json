@@ -1,0 +1,69 @@
+{
+  "acceptance": [
+    {
+      "done": false,
+      "origin": "S26",
+      "text": "CI builds the VST3 SDK examples AGain, ADelay, Note Expression Synth and HostChecker (the non-zero latency case) from a pin by full SHA and, on all three OSes, runs `OW_VST3_SDK_PLUGINS=<dir> cargo test -p ow-plugin-host --test vst3 sdk_ -- --nocapture`; with the variable set a missing example fails the test; the log shows each named plugin loaded, processed, state round-tripped and its reported latency equal to the value the test states (non-zero for the latency case); the step fails if fewer than 4 `sdk_` tests run."
+    },
+    {
+      "done": false,
+      "origin": "S26",
+      "text": "Linux `IRunLoop`: the `runloop_vst3` test plugin's event handler fires after a pipe write and its 10 ms timer fires at least 9 times in 100 ms, on the plugin main thread: `cargo test -p ow-plugin-host --test vst3_runloop` passes (Xvfb)."
+    },
+    {
+      "done": false,
+      "origin": "S26",
+      "text": "Third-party VST3 (manual, per OS): the Surge XT 1.3.4 VST3 (or the newest release at test time, exact version recorded) on Windows 11, macOS and Ubuntu 22.04 in both an X11 and a Wayland session opens its editor within 3 s, a MIDI note produces audible output and a non-zero track meter, and restores its state after reload. Record pass or fail per system in Outcome."
+    },
+    {
+      "done": false,
+      "origin": "S26",
+      "text": "Linux VST3 editors: the fixture VST3 gain editor is created, attached, resized and closed, and its edit reaches the host: `cargo test -p ow-plugin-host --test editor` passes on Linux CI under Xvfb with the VST3 case run; the test fails (does not skip) if the VST3 editor is unavailable there."
+    },
+    {
+      "done": false,
+      "origin": "S26",
+      "text": "`docs/plugins/linux-vst3.md` describes Linux VST3 editors and the run loop and how to run the SDK-example tests locally, and is linked from `docs/plugins.md`: `rg -n 'IRunLoop' docs/plugins/linux-vst3.md` and `rg -n 'linux-vst3.md' docs/plugins.md` each match; CI docs job green."
+    }
+  ],
+  "aliases": [
+    "Stage-26"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S25"
+  ],
+  "forest": "F-S26",
+  "group": "plugins",
+  "id": "S26",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective (remaining delta after M9): `IRunLoop` on Linux on stage 25's run loop, Linux `IPlugFrame` editors, and tests against the VST3 SDK example plugins built from a pinned commit.\n- Depends on (source text): stage 25\n- Owned paths: see the paths field.\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: switch fixtures to OpenWave's own VST3s after stage 27.\nAlready delivered (2026-12-27): M9 `6e3c6c0` (CI fix `5f912d6`, CI run 45186226078 on all OSes): VST3 module loading and factory, single and split component/controller, parameter changes and event lists, state, latency into PDC, stereo bus arrangements, `IPlugFrame` editors on Windows and macOS, scan paths per OS. The processing, state and PDC parts of former item 1 are covered with in-repo fixtures by `crates/ow-plugin-host/tests/vst3.rs` and `tests/engine.rs`; its automation part moved to S24 (hosted automation does not work yet, see S24). The former minimum accepted slice (processing, parameters, state, PDC) is met by M9.\nThe `runloop_vst3` test plugin and the fixture X11 VST3 view (X11EmbedWindowID in vst3_gain.rs, X11 ChildView in view.rs) live in `crates/ow-plugin-fixtures`. Install SDK build packages inline in ci.yml. Whether HostChecker reports non-zero latency at the chosen pin is not verified: if it cannot, substitute an SDK example that does and record it.\nhooks: docs/plugins.md (correct the VST3 line of the support list and the Linux editor statements, link plugins/linux-vst3.md)",
+  "paths": [
+    ".github/workflows/ci.yml",
+    "Cargo.lock",
+    "crates/ow-plugin-fixtures",
+    "crates/ow-plugin-host/Cargo.toml",
+    "crates/ow-plugin-host/src/clap.rs",
+    "crates/ow-plugin-host/src/editor",
+    "crates/ow-plugin-host/src/executor.rs",
+    "crates/ow-plugin-host/src/lib.rs",
+    "crates/ow-plugin-host/src/scan.rs",
+    "crates/ow-plugin-host/src/vst3",
+    "crates/ow-plugin-host/tests/editor.rs",
+    "crates/ow-plugin-host/tests/vst3.rs",
+    "crates/ow-plugin-host/tests/vst3_runloop.rs",
+    "docs/plugins/linux-vst3.md",
+    "src-tauri/src/plugins.rs"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": true,
+  "securityReason": "Loads third-party VST3 binaries, restores their state and hosts their editors; CI builds external SDK sources.",
+  "size": "large",
+  "status": "pending",
+  "title": "Plugin hosting III: VST3",
+  "tree": "S26"
+}

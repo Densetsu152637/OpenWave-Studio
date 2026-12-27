@@ -7,7 +7,7 @@
 //! sees a gap (or just attached) asks for a [`snapshot`](Session::snapshot) and continues from
 //! its `seq`.
 
-use ow_model::{EditError, Editor, Project};
+use ow_model::{EditCommand, EditError, Editor, Project};
 
 use crate::dto::{HistoryState, MAX_ALLOC_IDS, ModelPatch, PatchOp, Snapshot, UiCommand};
 use crate::mirror::diff;
@@ -169,21 +169,36 @@ impl Session {
     /// Runs one command.
     pub fn handle(&mut self, command: UiCommand) -> Outcome {
         let mutates = !matches!(command, UiCommand::Begin { .. } | UiCommand::End);
+        self.run(mutates, |session, ids| match command {
+            UiCommand::Edit { edit } => session.editor.apply(edit),
+            UiCommand::Undo => session.editor.undo(),
+            UiCommand::Redo => session.editor.redo(),
+            UiCommand::Begin { label } => {
+                session.editor.begin(label);
+                Ok(())
+            }
+            UiCommand::End => session.editor.end(),
+            UiCommand::Cancel => session.editor.cancel(),
+            UiCommand::AllocIds { count } => session.alloc_ids(count, ids),
+        })
+    }
+
+    /// Applies an edit that merges into the previous undo step when that step came from the same
+    /// burst (`key`) with nothing in between ([`Editor::apply_coalesced`]): a controller's moves
+    /// undo as one step without a transaction spanning calls.
+    pub fn edit_coalesced(&mut self, edit: EditCommand, key: u64) -> Outcome {
+        self.run(true, |session, _| session.editor.apply_coalesced(edit, key))
+    }
+
+    fn run(
+        &mut self,
+        mutates: bool,
+        op: impl FnOnce(&mut Self, &mut Vec<u64>) -> Result<(), EditError>,
+    ) -> Outcome {
         let mut ids = Vec::new();
         let before = mutates.then(|| self.editor.project().clone());
         let revision = self.editor.revision();
-        let result = match command {
-            UiCommand::Edit { edit } => self.editor.apply(edit),
-            UiCommand::Undo => self.editor.undo(),
-            UiCommand::Redo => self.editor.redo(),
-            UiCommand::Begin { label } => {
-                self.editor.begin(label);
-                Ok(())
-            }
-            UiCommand::End => self.editor.end(),
-            UiCommand::Cancel => self.editor.cancel(),
-            UiCommand::AllocIds { count } => self.alloc_ids(count, &mut ids),
-        };
+        let result = op(self, &mut ids);
         // A refused command normally changes nothing; `cancel` and a corrupt history can change
         // the project before failing, so the diff is taken either way.
         let ops = match &before {

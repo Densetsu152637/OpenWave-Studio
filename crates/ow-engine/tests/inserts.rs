@@ -431,3 +431,86 @@ fn inserts_survive_non_finite_input_and_recover_on_the_next_finite_block() {
         );
     }
 }
+
+/// FNV-1a over the bit patterns of an interleaved render.
+fn fingerprint(signal: &[f32]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for sample in signal {
+        for byte in sample.to_bits().to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    hash
+}
+
+/// The project of the three-band EQ golden: the tone through an EQ with all nine three-band
+/// parameters set.
+fn legacy_eq_project() -> Project {
+    audio_project(&[insert(
+        EQ,
+        &[
+            (0, 150.0),
+            (1, 6.0),
+            (2, 0.9),
+            (3, 440.0),
+            (4, -8.0),
+            (5, 2.5),
+            (6, 6_000.0),
+            (7, 4.0),
+            (8, 0.6),
+        ],
+    )])
+    .0
+}
+
+/// Writes `tests/fixtures/legacy_eq_insert.txt` (every 511th interleaved sample and a
+/// fingerprint of the whole render). It must come from the three-band EQ: run it on a checkout
+/// of fe1ad2c with this file copied into `crates/ow-engine/tests/`,
+/// `OW_WRITE_LEGACY_EQ=1 cargo test -p ow-engine --test inserts write_legacy_eq_insert_fixture
+/// -- --ignored`, and copy the fixture back. Without the variable it does nothing.
+#[test]
+#[ignore = "fixture generator; run on fe1ad2c, see the doc comment"]
+fn write_legacy_eq_insert_fixture() {
+    if std::env::var_os("OW_WRITE_LEGACY_EQ").is_none() {
+        return;
+    }
+    let out = render(&Fixture::new(), &legacy_eq_project());
+    let mut text = format!("hash {}\n", fingerprint(&out));
+    for (i, s) in out.iter().enumerate().step_by(511) {
+        text.push_str(&format!("{i} {s:?}\n"));
+    }
+    std::fs::write("tests/fixtures/legacy_eq_insert.txt", text).unwrap();
+}
+
+/// A project saved with the three-band EQ (parameters 0 to 8 only) renders what it rendered
+/// before the EQ grew to eight bands (stage 20b), to within 1e-6 per sample against
+/// `fixtures/legacy_eq_insert.txt` (made with the three-band code by
+/// [`write_legacy_eq_insert_fixture`]). The whole-render fingerprint is compared and a mismatch
+/// reported, not asserted, because the maths library can differ by platform.
+#[test]
+fn inserts_an_eq_saved_with_three_bands_renders_as_before() {
+    let fixture = Fixture::new();
+    let project = legacy_eq_project();
+    let out = render(&fixture, &project);
+    let golden = include_str!("fixtures/legacy_eq_insert.txt");
+    let mut checked = 0;
+    for line in golden.lines() {
+        let (key, value) = line.split_once(' ').unwrap();
+        if key == "hash" {
+            if value.parse::<u64>().unwrap() != fingerprint(&out) {
+                eprintln!("fingerprint differs from the fixture's (samples within 1e-6)");
+            }
+            continue;
+        }
+        let index: usize = key.parse().unwrap();
+        let expected: f32 = value.parse().unwrap();
+        assert!(
+            (out[index] - expected).abs() <= 1.0e-6,
+            "sample {index}: {} vs {expected}",
+            out[index]
+        );
+        checked += 1;
+    }
+    assert!(checked > 150);
+}

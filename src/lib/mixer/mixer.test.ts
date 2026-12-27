@@ -54,6 +54,7 @@ const strip = (change: Partial<StripSettings> = {}, sends: Strip["sends"] = [], 
   settings: settings(change),
   sends,
   inserts,
+  automation: "read",
 });
 
 const track = (id: number, s: Strip = strip()): Track => ({
@@ -488,5 +489,16 @@ describe("mixer view", () => {
     expect(holdPeak(0.5, 0.8)).toBe(0.8);
     expect(holdPeak(0.5, 0.1)).toBeCloseTo(0.45);
     expect(holdPeak(0.5, Number.NaN)).toBeCloseTo(0.45);
+  });
+
+  it("lets a stopped meter fall to silence instead of absurd dB", () => {
+    let held = 1;
+    for (let frame = 0; frame < 400; frame += 1) held = holdPeak(held, 0);
+    expect(held).toBe(0);
+    expect(readout(levelDb(held), "pk")).toBe("-inf pk");
+    expect(holdPeak(1.5e-6, 0)).toBeCloseTo(1.35e-6);
+    expect(holdPeak(1e-6, 0)).toBe(0);
+    expect(readout(-119.9, "pk")).toBe("-119.9 pk");
+    expect(readout(-1405, "pk")).toBe("-inf pk");
   });
 });

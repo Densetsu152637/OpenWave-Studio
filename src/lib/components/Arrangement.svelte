@@ -26,6 +26,12 @@
   import { bpmLabel } from "../browser/library";
   import { warpOutOfRange } from "../browser/markers";
   import TrackHeader from "./TrackHeader.svelte";
+  import AutomationLane from "./AutomationLane.svelte";
+  import { AUTOMATION_LANE_PX, rowAt, rowOffsets, trackRowHeight, visibleRange } from "../automation/layout";
+  import { addLaneCommand, enableLaneCommand, modeCommand, removeLaneCommand, replacePointsCommand } from "../automation/points";
+  import { modeOf, modeRecords, targetKey, trackLanes, trackTargets, type TargetOption } from "../automation/targets";
+  import { TouchRouter } from "../automation/touch";
+  import { automationTouch, midiLearn } from "../ipc/commands";
   import BusHeader from "./BusHeader.svelte";
   import SendsPanel from "./SendsPanel.svelte";
   import DeviceChain from "./DeviceChain.svelte";
@@ -56,9 +62,8 @@
   } from "../mixer/mixer";
   import {
     deviceLabel,
-    instrumentDescriptors,
+    otherInstruments,
     loadDescriptors,
-    pluginDescriptors,
     resetDescriptors,
     watchPlugins,
   } from "../devices/descriptors";
@@ -142,7 +147,6 @@
     projectEndBeat,
     rulerMarks,
     visibleClips,
-    visibleRows,
     scrollBy,
     xToBeat,
     zoomAt,
@@ -151,6 +155,7 @@
   import type { MirrorState } from "../stores";
   import type { Strip } from "../ipc/types";
   import type {
+    AutomationTarget,
     BeatRange,
     Bus,
     Clip,
@@ -166,6 +171,7 @@
   let {
     mirror,
     playheadBeat,
+    playing = false,
     recording,
     inputChannels = null,
     onLocate,
@@ -178,6 +184,8 @@
     recording: boolean;
     /** Playhead position in beats. */
     playheadBeat: number;
+    /** The transport is playing (controls of strips in a recording mode then record automation). */
+    playing?: boolean;
     onLocate: (beat: number) => void;
     onError: (message: string) => void;
   } = $props();
@@ -246,13 +254,24 @@
   const signatures = $derived(new SignatureMap(project?.time_signature_map ?? []));
   const trackIds = $derived(tracks.map((t) => t.id));
   const busIds = $derived(buses.map((b) => b.id));
+  /** Tracks whose automation lanes are shown under them. */
+  let automationShown = $state.raw<ReadonlySet<number>>(new Set());
+  /** The lane target MIDI learn is armed for (its key). */
+  let learning = $state<string | null>(null);
+  const touchRouter = new TouchRouter({ touch: (target, phase, value) => automationTouch(target, phase, value) });
+  const lanesByTrack = $derived(
+    new Map(project ? tracks.map((track) => [track.id, trackLanes(project, track)] as const) : []),
+  );
+  // A shown track is as tall as its lane plus one row per automation lane and the add row.
+  const rowHeights = $derived(
+    tracks.map((track) =>
+      trackRowHeight(LANE_PX, automationShown.has(track.id), (lanesByTrack.get(track.id)?.length ?? 0) + 1),
+    ),
+  );
+  const offsets = $derived(rowOffsets(rowHeights));
   // Only the tracks in (or near) the viewport are rendered; spacers keep the scroll height.
-  const firstRow = $derived(
-    visibleRows(scrollTop - TOP_PX - 2, scrollHeight, LANE_PX, tracks.length).first,
-  );
-  const lastRow = $derived(
-    visibleRows(scrollTop - TOP_PX - 2, scrollHeight, LANE_PX, tracks.length).last,
-  );
+  const firstRow = $derived(visibleRange(offsets, scrollTop - TOP_PX - 2, scrollHeight).first);
+  const lastRow = $derived(visibleRange(offsets, scrollTop - TOP_PX - 2, scrollHeight).last);
   const visibleTracks = $derived(tracks.slice(firstRow, lastRow));
   const marks = $derived(rulerMarks(view, width, signatures));
   const clockMarks = $derived(rulerMode === "time" ? timeMarks(view, width, tempo) : []);
@@ -746,8 +765,11 @@
       selection = new Set([result.clipId]);
     });
 
-  /** Plugin instruments, which the instrument picker offers next to the built-in synth. */
-  const pluginInstruments = $derived(instrumentDescriptors(pluginDescriptors(descriptors)));
+  /**
+   * The other built-in instruments (FM synth, sampler) and the plugin instruments, which the
+   * instrument picker offers next to the default synth.
+   */
+  const pluginInstruments = $derived(otherInstruments(descriptors));
 
   const addInstrumentTrack = (instrument?: DeviceDescriptor) =>
     run(async () => {
@@ -893,6 +915,7 @@
         headerPx: HEADER_PX,
         topPx: TOP_PX,
         lanePx: LANE_PX,
+        rowAt: (y) => rowAt(offsets, y),
       },
       view,
       tracks,
@@ -915,6 +938,62 @@
       selection = new Set(result.clipIds);
     });
   }
+
+  /** Shows or hides a track's automation lanes. */
+  function toggleAutomation(id: number) {
+    const next = new Set(automationShown);
+    if (!next.delete(id)) next.add(id);
+    automationShown = next;
+  }
+
+  /** Adds a lane for `option` (one undo step). */
+  async function createLane(option: TargetOption) {
+    const [id] = await commandsApi.allocIds(1);
+    await commandsApi.edit(addLaneCommand(id, option.target));
+  }
+
+  /** Arms MIDI learn for a lane's target, or disarms it when it is armed for that target. */
+  async function toggleLearn(target: AutomationTarget, option: TargetOption | null) {
+    const key = targetKey(target);
+    const status = await midiLearn(learning === key ? null : target, option ? { min: option.min, max: option.max } : {});
+    learning = status.learning ? targetKey(status.learning) : null;
+  }
+
+  // A learned mapping arrives as a patch that replaces the mapping list (even when the count
+  // stays the same, as when a controller is learned again): learning is over.
+  let seenMappings: unknown = undefined;
+  $effect(() => {
+    const mappings = project?.midi_mappings;
+    if (mappings !== seenMappings) {
+      seenMappings = mappings;
+      learning = null;
+    }
+  });
+
+  /**
+   * A track fader moved: while playing on a strip whose mode records, it is a touch that records
+   * (released after a pause); otherwise `edit` changes the value.
+   */
+  async function controlChange(
+    strip: MixerRef,
+    param: "gain" | "pan",
+    value: number,
+    edit: () => Promise<void>,
+  ) {
+    if (!project) return;
+    const target: AutomationTarget = { type: "strip", strip, param };
+    await touchRouter.change(target, value, playing && modeRecords(modeOf(project, target)), edit);
+  }
+
+  /** A bus or master fader or pan moved: a recording touch, or the edit. */
+  const stripControl = (ref: MixerRef, param: "gain" | "pan", value: number) =>
+    run(() =>
+      controlChange(ref, param, value, async () => {
+        const strip = project ? stripOf(project, ref) : undefined;
+        const change = param === "gain" ? { gain_db: value } : { pan: value };
+        if (strip) await commandsApi.edit(setStripCommand(ref, strip.settings, change));
+      }),
+    );
 
   function selectTrack(id: number) {
     if (selectedTrack !== id || selectedBus !== null) selectedDevice = null;
@@ -949,7 +1028,7 @@
     </button>
     {#if pluginInstruments.length > 0}
       <select
-        aria-label="Add MIDI track with a plugin instrument"
+        aria-label="Add MIDI track with another instrument"
         value=""
         disabled={!project}
         onchange={(event) => {
@@ -959,7 +1038,7 @@
           if (instrument) addInstrumentTrack(instrument);
         }}
       >
-        <option value="" disabled>MIDI track with plugin&hellip;</option>
+        <option value="" disabled>MIDI track with&hellip;</option>
         {#each pluginInstruments as instrument (instrument.kind)}
           <option value={instrument.kind}>{deviceLabel(instrument)}</option>
         {/each}
@@ -1212,7 +1291,7 @@
         </div>
 
         {#if firstRow > 0}
-          <div style:height="{firstRow * LANE_PX}px" aria-hidden="true"></div>
+          <div style:height="{offsets[firstRow]}px" aria-hidden="true"></div>
         {/if}
         {#each visibleTracks as track (track.id)}
           <div class="row">
@@ -1232,8 +1311,16 @@
                 destinations={routeTargets(project, { track: track.id })}
                 onMute={(mute) => run(() => setTrackStrip(commandsApi, track, { mute }))}
                 onSolo={(solo) => run(() => setTrackStrip(commandsApi, track, { solo }))}
-                onVolume={(gain_db) => run(() => setTrackStrip(commandsApi, track, { gain_db }))}
-                onPan={(pan) => run(() => setTrackStrip(commandsApi, track, { pan }))}
+                onVolume={(gain_db) =>
+                  run(() =>
+                    controlChange({ track: track.id }, "gain", gain_db, () =>
+                      setTrackStrip(commandsApi, track, { gain_db }),
+                    ),
+                  )}
+                onPan={(pan) =>
+                  run(() =>
+                    controlChange({ track: track.id }, "pan", pan, () => setTrackStrip(commandsApi, track, { pan })),
+                  )}
                 onOutput={(output) => run(() => setTrackStrip(commandsApi, track, { output }))}
                 onDelete={() => run(async () => project && (await removeTrack(commandsApi, project, track.id)))}
                 onColor={(color) => run(() => setTrackColor(commandsApi, track, color))}
@@ -1241,6 +1328,9 @@
                 canMoveDown={reorderTarget(trackIds, track.id, 1) !== null}
                 onMoveUp={() => moveBy(trackIds, track.id, -1, moveTrack)}
                 onMoveDown={() => moveBy(trackIds, track.id, 1, moveTrack)}
+                automationShown={automationShown.has(track.id)}
+                onToggleAutomation={() => toggleAutomation(track.id)}
+                onAutomationMode={(mode) => run(() => commandsApi.edit(modeCommand({ track: track.id }, mode)))}
               />
             </div>
             <div class="lane-cell">
@@ -1273,9 +1363,46 @@
               />
             </div>
           </div>
+          {#if automationShown.has(track.id) && project}
+            {@const options = trackTargets(project, track, descriptors)}
+            {@const lanes = lanesByTrack.get(track.id) ?? []}
+            {#each lanes as lane (lane.id)}
+              {@const option = options.find((o) => o.key === targetKey(lane.target)) ?? null}
+              <AutomationLane
+                {lane}
+                {option}
+                options={[]}
+                {view}
+                {width}
+                height={AUTOMATION_LANE_PX}
+                headerPx={HEADER_PX}
+                learning={learning === targetKey(lane.target)}
+                onCreate={() => {}}
+                onCommit={(points) => run(() => commandsApi.edit(replacePointsCommand(lane, points)))}
+                onRemove={() => run(() => commandsApi.edit(removeLaneCommand(lane.id)))}
+                onEnable={(enabled) => run(() => commandsApi.edit(enableLaneCommand(lane, enabled)))}
+                onLearn={() => run(() => toggleLearn(lane.target, option))}
+              />
+            {/each}
+            <AutomationLane
+              lane={null}
+              option={null}
+              options={options.filter((o) => !lanes.some((lane) => targetKey(lane.target) === o.key))}
+              {view}
+              {width}
+              height={AUTOMATION_LANE_PX}
+              headerPx={HEADER_PX}
+              learning={false}
+              onCreate={(option) => run(() => createLane(option))}
+              onCommit={() => {}}
+              onRemove={() => {}}
+              onEnable={() => {}}
+              onLearn={() => {}}
+            />
+          {/if}
         {/each}
         {#if tracks.length > lastRow}
-          <div style:height="{(tracks.length - lastRow) * LANE_PX}px" aria-hidden="true"></div>
+          <div style:height="{offsets[tracks.length] - offsets[lastRow]}px" aria-hidden="true"></div>
         {/if}
 
         {#each buses as bus (bus.id)}
@@ -1292,8 +1419,8 @@
                 onSelect={() => selectBus(bus.id)}
                 onRename={(name) => run(() => renameBus(commandsApi, bus, name))}
                 onMute={(mute) => setStrip({ bus: bus.id }, { mute })}
-                onVolume={(gain_db) => setStrip({ bus: bus.id }, { gain_db })}
-                onPan={(pan) => setStrip({ bus: bus.id }, { pan })}
+                onVolume={(gain_db) => stripControl({ bus: bus.id }, "gain", gain_db)}
+                onPan={(pan) => stripControl({ bus: bus.id }, "pan", pan)}
                 onOutput={(output) => setStrip({ bus: bus.id }, { output })}
                 onDelete={() => deleteBus(bus)}
                 onColor={(color) => run(() => setBusColor(commandsApi, bus, color))}
@@ -1320,8 +1447,8 @@
               onSelect={() => selectBus("master")}
               onRename={() => {}}
               onMute={(mute) => setStrip("master", { mute })}
-              onVolume={(gain_db) => setStrip("master", { gain_db })}
-              onPan={(pan) => setStrip("master", { pan })}
+              onVolume={(gain_db) => stripControl("master", "gain", gain_db)}
+              onPan={(pan) => stripControl("master", "pan", pan)}
               onOutput={() => {}}
               onDelete={() => {}}
             />
@@ -1431,6 +1558,7 @@
           <DevicePanel
             device={dockDevice}
             descriptor={dockDescriptor}
+            missingMedia={missing}
             onParam={(param, value) => setParam(dockDevice, param, value)}
             onEditor={() => run(() => pluginEditorOpen(dockDevice.id))}
           />

@@ -24,14 +24,21 @@
 //!   `ow-dsp`, for the generic device panel. MIDI tracks and their synth are plain model edits
 //!   (`insert_track` with an instrument device, `add_clip` with MIDI notes, `set_device_param`),
 //!   so they need no command of their own; the engine plays them after each recompile.
+//! * `device_readout` (in this module): what a measuring device (tuner, spectrum analyzer, EQ
+//!   analyzer) hears, from the engine's readout slots ([`ow_engine::readout`]), decoded by
+//!   [`ow_ipc::readout`]. The panels poll it while they are open; it takes no control lock.
 //! * `record_set_arm` / `record_start` ([`record`]): arming audio tracks (session state shown in
 //!   the mirror) and recording on them; `transport_stop` ends a recording and adds the takes.
+//! * `automation_touch` / `midi_learn` ([`automation`]): touching a control while recording
+//!   automation, and MIDI learn; `transport_play` starts an automation pass and
+//!   `transport_stop` merges what it recorded into the lanes.
 //!
 //! What is not wired yet: fine-grained updates that skip the recompile (fader and mute changes
 //! could travel as `Message::SetParam` using `ow_engine::fader_gain`) and telemetry for strips
 //! beyond the 256 meter slots.
 
 pub mod analysis;
+pub mod automation;
 pub mod bridge;
 pub mod control;
 pub mod export;
@@ -41,6 +48,7 @@ pub mod midi;
 pub mod peaks;
 pub mod project;
 pub mod record;
+pub mod sampler;
 
 #[cfg(test)]
 mod mix;
@@ -84,6 +92,12 @@ pub struct IpcState {
     recording: Mutex<Option<record::ActiveRecording>>,
     /// The loop library: the last index, the running scan (see [`library`]).
     library: Arc<Mutex<library::LibraryState>>,
+    /// Automation passes, MIDI learn and controller gestures (see [`automation`]); locked after
+    /// `control`.
+    automation: Mutex<automation::AutomationState>,
+    /// The readout slots of the live compile context (shared with it), read without the
+    /// control lock.
+    readouts: ow_engine::ReadoutBank,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -104,7 +118,9 @@ impl IpcState {
     }
 
     fn from_control(control: Control) -> Self {
+        let readouts = control.ctx.readouts.clone();
         Self {
+            readouts,
             control: Mutex::new(control),
             subscriptions: Arc::new(Subscriptions::new()),
             bridge: Mutex::new(None),
@@ -112,6 +128,7 @@ impl IpcState {
             builds: Mutex::new(Vec::new()),
             recording: Mutex::new(None),
             library: Arc::default(),
+            automation: Mutex::default(),
         }
     }
 }
@@ -149,6 +166,45 @@ impl IpcState {
         if let Some(plugins) = plugins {
             plugins.clear();
         }
+    }
+
+    /// The latest readout of measuring device `device`, or of every measuring device the
+    /// engine runs (ascending ids) when `device` is `None`. A device that is not measuring (or
+    /// not running) is left out.
+    pub fn device_readouts(&self, device: Option<u64>) -> Vec<ow_ipc::DeviceReadout> {
+        let devices = match device {
+            Some(device) => vec![device],
+            None => self.readouts.devices(),
+        };
+        devices
+            .into_iter()
+            .filter_map(|device| {
+                let read = self.readouts.read(device)?;
+                Some(ow_ipc::readout::decode(
+                    device,
+                    read.kind,
+                    read.generation,
+                    read.values,
+                ))
+            })
+            .collect()
+    }
+
+    /// Like [`device_readouts`](Self::device_readouts) for a one-off reader (MCP): a device
+    /// nobody has read in the last second is switched on and read about 200 ms later, so the
+    /// answer holds current values. Blocks for that long when it has to.
+    pub fn device_readouts_warm(&self, device: Option<u64>) -> Vec<ow_ipc::DeviceReadout> {
+        let devices = match device {
+            Some(device) => vec![device],
+            None => self.readouts.devices(),
+        };
+        self.readouts
+            .read_warm(&devices, ow_engine::readout::WARM_UP)
+            .into_iter()
+            .map(|(device, read)| {
+                ow_ipc::readout::decode(device, read.kind, read.generation, read.values)
+            })
+            .collect()
     }
 
     /// Runs `work` with the control locked: every command inside is ordered after the previous
@@ -215,6 +271,16 @@ pub async fn ipc_alloc_ids(app: AppHandle, count: u32) -> Result<CommandReply, S
 pub fn device_descriptors(app: AppHandle) -> Vec<ow_ipc::DeviceDescriptor> {
     let plugins = app.try_state::<crate::plugins::Plugins>();
     crate::plugins::all_descriptors(plugins.as_deref())
+}
+
+/// The latest readout of the measuring device `device` (tuner, spectrum analyzer, EQ
+/// analyzer); `null` when it is not a measuring device the engine runs. Needs no control lock.
+#[tauri::command]
+pub fn device_readout(app: AppHandle, device: u64) -> Option<ow_ipc::DeviceReadout> {
+    app.state::<IpcState>()
+        .device_readouts(Some(device))
+        .into_iter()
+        .next()
 }
 
 /// Starts a new, empty project and returns it as a snapshot (the patch channel gets a reset).

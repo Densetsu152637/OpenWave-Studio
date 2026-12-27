@@ -15,8 +15,10 @@ use ow_ipc::{
     AnalysisReport, AnalysisRequest, CommandReply, DeviceDescriptor, ExportOptions, ExportResult,
     HistoryState, LibraryEntryInfo, LibraryPreviewReply, LibraryQuery, LibraryScanAction,
     LibraryScanStatus, LibrarySearchReply, MediaImportReply, MidiEditReply, MidiExportReply,
-    MidiImportReply, ModelPatch, PatchOp, PluginScanSummary, Project, Session, Snapshot, UiCommand,
+    MidiImportReply, ModelPatch, PatchOp, PluginScanSummary, Project, SamplerLoad,
+    SamplerLoadReply, Session, Snapshot, UiCommand,
 };
+use ow_ipc::{AutomationStatus, TouchReply};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
@@ -48,6 +50,8 @@ fn export_bindings() {
     CommandReply::export_all(&cfg).unwrap();
     MediaImportReply::export_all(&cfg).unwrap();
     MidiImportReply::export_all(&cfg).unwrap();
+    SamplerLoad::export_all(&cfg).unwrap();
+    SamplerLoadReply::export_all(&cfg).unwrap();
     MidiExportReply::export_all(&cfg).unwrap();
     MidiEditReply::export_all(&cfg).unwrap();
     ow_model::midi::MidiEdit::export_all(&cfg).unwrap();
@@ -64,6 +68,9 @@ fn export_bindings() {
     LibraryScanAction::export_all(&cfg).unwrap();
     LibraryScanStatus::export_all(&cfg).unwrap();
     LibraryPreviewReply::export_all(&cfg).unwrap();
+    TouchReply::export_all(&cfg).unwrap();
+    AutomationStatus::export_all(&cfg).unwrap();
+    ow_ipc::DeviceReadout::export_all(&cfg).unwrap();
 }
 
 #[derive(Serialize)]

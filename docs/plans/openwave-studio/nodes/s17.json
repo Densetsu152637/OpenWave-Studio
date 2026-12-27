@@ -1,0 +1,39 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "S17",
+      "text": "Zone mapping, round-robin and velocity layers: `cargo test -p ow-dsp sampler`."
+    },
+    {
+      "done": true,
+      "origin": "S17",
+      "text": "SFZ subset fixture maps zones correctly: `cargo test -p ow-dsp sfz`."
+    }
+  ],
+  "aliases": [
+    "Stage-17"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S16"
+  ],
+  "group": "full-editor",
+  "id": "S17",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: sampler instrument (one-shot and multisample zones, round-robin, velocity layers, loop points, envelopes) and an SFZ subset importer.\n- Depends on (source text): stage 16\n- Owned paths: `crates/ow-dsp/src/instruments/sampler/`, `src/lib/devices/sampler/`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: document the supported SFZ opcodes in rustdoc.\n- Git re-verification 2026-12-27: stage 17a merged into experimental at `70670a2` (\"merge: sampler and SFZ subset parser (stage 17a)\"); CI and Experimental workflows succeeded on `70670a2` (`crates/ow-dsp/tests/sampler.rs`, `crates/ow-dsp/tests/sfz.rs` present). Stage 17b (SFZ and single-sample loading end to end, sampler panel): `473d48a`, `e039be8`, review fixes `a406f99`, `dd8d869`, `43a901e` on worktree-agent-a5ab6c6b5aef7c005, merged by `e9bbc6d` into the stage 20b line (`bf33556`) and into experimental with `f51226d`. These commits are on local experimental only: origin/experimental stops at fe1ad2c (stage 20a) plus PR #5 (relicense, 2ab9a4c, merge 0eeb2af, not yet in local experimental), so no CI run covers them. Checks 1 and 2 ticked on the 17a CI evidence; 17b has no source check of its own.",
+  "paths": [
+    "crates/ow-dsp/src/instruments/sampler/",
+    "src/lib/devices/sampler/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "few-medium",
+  "status": "done",
+  "title": "Sampler and SFZ import"
+}

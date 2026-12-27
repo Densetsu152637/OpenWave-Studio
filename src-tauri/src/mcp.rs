@@ -28,23 +28,24 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ow_engine::{Engine, TransportCommand};
+use ow_engine::Engine;
 use ow_ipc::{
     AnalysisRequest, CommandReply, EditCommand, ExportOptions, ModelPatch, NormalizeOptions,
     PatchOp, PluginScanSummary, Snapshot, UiCommand,
 };
 use ow_mcp::listener::{McpListener, announce_disabled};
 use ow_mcp::tools::{
-    AnalyzeArgs, AudioAction, AudioSettingsArgs, EditArgs, EditorAction, ExportMidiArgs,
-    ExportWavArgs, ImportAudioArgs, ImportMidiArgs, LibraryPreviewAction, LibraryPreviewArgs,
-    LibraryScanAction, LibraryScanArgs, LibrarySearchArgs, MidiEditArgs, PluginEditorArgs,
-    ProjectAction, ProjectArgs, RecordAction, RecordArgs, TransportAction, TransportArgs,
+    AnalyzeArgs, AudioAction, AudioSettingsArgs, AutomationAction, AutomationArgs, EditArgs,
+    EditorAction, ExportMidiArgs, ExportWavArgs, ImportAudioArgs, ImportMidiArgs,
+    LibraryPreviewAction, LibraryPreviewArgs, LibraryScanAction, LibraryScanArgs,
+    LibrarySearchArgs, MidiEditArgs, PluginEditorArgs, ProjectAction, ProjectArgs, RecordAction,
+    RecordArgs, SamplerAction, SamplerArgs, TouchPhase, TransportAction, TransportArgs,
 };
 use ow_mcp::{Server, ToolBackend, ToolCall, ToolError, ToolOutput, endpoint};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
-use crate::engine::{EngineState, send_transport};
+use crate::engine::EngineState;
 use crate::ipc::IpcState;
 use crate::ipc::control::Control;
 use crate::ipc::export::wav_path;
@@ -147,6 +148,7 @@ impl ToolBackend for AppBackend {
             ToolCall::LibrarySearch(args) => self.library_search(&args),
             ToolCall::LibraryPreview(args) => self.library_preview(&args),
             ToolCall::Record(args) => self.record(&args),
+            ToolCall::Automation(args) => self.automation(&args),
             ToolCall::MidiEdit(args) => self.midi_edit(&args),
             ToolCall::ImportMidi(args) => self.import_midi(&args),
             ToolCall::ExportMidi(args) => self.export_midi(&args),
@@ -156,6 +158,8 @@ impl ToolBackend for AppBackend {
             ToolCall::ScanPlugins(args) => Ok(self.scan_plugins(args.force)),
             ToolCall::ListPlugins(_) => Ok(self.list_plugins()),
             ToolCall::PluginEditor(args) => self.plugin_editor(&args),
+            ToolCall::ReadDeviceReadout(args) => Ok(self.read_device_readout(args.device)),
+            ToolCall::Sampler(args) => self.sampler(&args),
         };
         output.map_err(ToolError)
     }
@@ -293,6 +297,46 @@ impl AppBackend {
         ToolOutput::new(to_json(&summary).unwrap_or(Value::Null), text)
     }
 
+    /// What the measuring devices hear (tuner, spectrum analyzer, EQ analyzer).
+    fn read_device_readout(&self, device: Option<u64>) -> ToolOutput {
+        // A device nobody looked at lately is switched on and read ~200 ms later.
+        let readouts = self.ipc().device_readouts_warm(device);
+        let lines: Vec<String> = readouts
+            .iter()
+            .map(|readout| match (&readout.tuner, &readout.spectrum) {
+                (Some(tuner), _) if tuner.detected => format!(
+                    "device {} (tuner): {} {:+.1} cents, {:.2} Hz",
+                    readout.device, tuner.note_name, tuner.cents, tuner.frequency_hz
+                ),
+                (Some(_), _) => format!("device {} (tuner): no pitch", readout.device),
+                (None, Some(spectrum)) => {
+                    let (index, level) = spectrum.levels_db.iter().enumerate().fold(
+                        (0, f32::MIN),
+                        |best, (i, db)| {
+                            if *db > best.1 { (i, *db) } else { best }
+                        },
+                    );
+                    format!(
+                        "device {} ({}): loudest band {:.0} Hz at {:.1} dBFS",
+                        readout.device,
+                        readout.kind,
+                        spectrum.band_hz.get(index).copied().unwrap_or(0.0),
+                        level
+                    )
+                }
+                (None, None) => format!("device {} ({})", readout.device, readout.kind),
+            })
+            .collect();
+        let summary = match (device, lines.is_empty()) {
+            (Some(device), true) => format!(
+                "Device {device} has no readout: it is not a tuner, spectrum or EQ, or the engine does not run it (disabled, or no project plan yet)."
+            ),
+            (None, true) => "No measuring device is running (add a builtin.tuner, builtin.spectrum or builtin.eq insert).".to_string(),
+            _ => lines.join("\n"),
+        };
+        ToolOutput::new(json!({"readouts": readouts}), summary)
+    }
+
     /// Opens or closes the editor window of a hosted plugin.
     fn plugin_editor(&self, args: &PluginEditorArgs) -> Result<ToolOutput, String> {
         if !ow_plugin_host::editor::AVAILABLE {
@@ -386,14 +430,14 @@ impl AppBackend {
     fn transport(&self, args: &TransportArgs) -> Result<ToolOutput, String> {
         let engine_state = self.engine_state();
         match args.action {
-            TransportAction::Play => send_transport(engine_state, TransportCommand::Play)?,
+            TransportAction::Play => self.ipc().transport_play(engine_state.engine())?,
             TransportAction::Stop => self.ipc().transport_stop(engine_state.engine())?,
             TransportAction::Locate => {
                 let beats = args
                     .beats
                     .filter(|beats| beats.is_finite() && *beats >= 0.0)
                     .ok_or("locate needs `beats`, a number of 0 or more")?;
-                send_transport(engine_state, TransportCommand::LocateBeats(beats))?;
+                self.ipc().transport_locate(engine_state.engine(), beats)?;
             }
             TransportAction::Status => {}
         }
@@ -540,6 +584,52 @@ impl AppBackend {
         }
     }
 
+    fn sampler(&self, args: &SamplerArgs) -> Result<ToolOutput, String> {
+        let path = || {
+            args.path
+                .clone()
+                .ok_or_else(|| "this action needs `path`".to_owned())
+        };
+        let load = match args.action {
+            SamplerAction::LoadSfz => ow_ipc::SamplerLoad::Sfz { path: path()? },
+            SamplerAction::LoadSample => ow_ipc::SamplerLoad::Sample {
+                path: path()?,
+                root_key: args.root_key,
+                one_shot: args.one_shot,
+            },
+            SamplerAction::Clear => ow_ipc::SamplerLoad::Clear,
+        };
+        let engine = self.engine_state().engine();
+        let reply = self.ipc().sampler_load(args.device, &load, engine)?;
+        let summary = if args.action == SamplerAction::Clear {
+            format!(
+                "Cleared the program of sampler {}; it is silent.",
+                args.device
+            )
+        } else {
+            let keys = reply
+                .keys
+                .map_or_else(String::new, |[lo, hi]| format!(" over keys {lo} to {hi}"));
+            let mut line = format!(
+                "Loaded {} into sampler {}: {} zones{keys}, {} samples.",
+                reply.name, args.device, reply.zones, reply.samples
+            );
+            if !reply.missing.is_empty() {
+                let listed: Vec<String> = reply.missing.iter().take(5).cloned().collect();
+                line.push_str(&format!(
+                    " {} samples were not found and their zones are silent: {}.",
+                    reply.missing.len(),
+                    listed.join(", ")
+                ));
+            }
+            if !reply.warnings.is_empty() {
+                line.push_str(&format!(" {} warnings.", reply.warnings.len()));
+            }
+            line
+        };
+        Ok(ToolOutput::new(to_json(&reply)?, summary))
+    }
+
     fn import_audio(&self, args: &ImportAudioArgs) -> Result<ToolOutput, String> {
         let engine = self.engine_state().engine();
         let reply = self.ipc().media_import(Path::new(&args.path), engine)?;
@@ -654,6 +744,54 @@ impl AppBackend {
                     json!({"playing": false}),
                     "Preview stopped.",
                 ))
+            }
+        }
+    }
+
+    fn automation(&self, args: &AutomationArgs) -> Result<ToolOutput, String> {
+        let engine = self.engine_state().engine();
+        let ipc = self.ipc();
+        match args.action {
+            AutomationAction::Touch => {
+                let target = args.target.ok_or("touch needs `target`")?;
+                let phase = args
+                    .phase
+                    .ok_or("touch needs `phase`: begin, move or end")?;
+                let reply = ipc.automation_touch(engine, engine, target, phase, args.value)?;
+                let summary = match (reply.recording, phase) {
+                    (false, _) => {
+                        "Not recorded: the transport is stopped or the strip's automation mode is \
+                         off or read; set the value with an edit instead."
+                    }
+                    (true, TouchPhase::End) => "Released; the recording continues until stop.",
+                    (true, _) => "Recording; stop the transport to write the lane.",
+                };
+                Ok(ToolOutput::new(to_json(&reply)?, summary))
+            }
+            AutomationAction::Learn => {
+                let target = args.target.ok_or("learn needs `target`")?;
+                let status = ipc.midi_learn(Some(target), args.min, args.max)?;
+                Ok(ToolOutput::new(
+                    to_json(&status)?,
+                    "MIDI learn armed: move a controller to map it.",
+                ))
+            }
+            AutomationAction::LearnCancel => {
+                let status = ipc.midi_learn(None, None, None)?;
+                Ok(ToolOutput::new(to_json(&status)?, "MIDI learn disarmed."))
+            }
+            AutomationAction::Status => {
+                let status = ipc.automation_status();
+                let summary = format!(
+                    "{} target(s) recording; MIDI learn {}.",
+                    status.recording.len(),
+                    if status.learning.is_some() {
+                        "armed"
+                    } else {
+                        "off"
+                    }
+                );
+                Ok(ToolOutput::new(to_json(&status)?, summary))
             }
         }
     }
@@ -973,6 +1111,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("ipc_command", "edit"),
     ("ipc_alloc_ids", "alloc_ids"),
     ("device_descriptors", "get_device_types"),
+    ("device_readout", "read_device_readout"),
     ("plugins_scan", "scan_plugins"),
     ("plugins_list", "list_plugins"),
     ("plugin_editor_open", "plugin_editor"),
@@ -995,6 +1134,9 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("midi_edit", "midi_edit"),
     ("midi_import", "import_midi"),
     ("midi_export", "export_midi"),
+    ("automation_touch", "automation"),
+    ("midi_learn", "automation"),
+    ("sampler_load", "sampler"),
 ];
 
 /// The tool that does what each `UiCommand` variant does. `begin`, `end` and `cancel` are the
@@ -2112,6 +2254,99 @@ mod tests {
             assert_eq!(
                 project.devices[&ow_model::DeviceId(nested)].params[&0],
                 70.0
+            );
+        });
+    }
+
+    #[test]
+    fn mcp_sampler_loads_an_sfz_and_a_sample_reports_missing_samples_and_clears() {
+        let fixture = Fixture::start();
+        let sfz = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../crates/ow-media/tests/fixtures/sampler/tones.sfz");
+        block_on(async {
+            let mut client = fixture.client().await;
+            let ids = client.call("alloc_ids", json!({"count": 3})).await["ids"]
+                .as_array()
+                .unwrap()
+                .clone();
+            let (track, sampler, eq) = (
+                ids[0].as_u64().unwrap(),
+                ids[1].as_u64().unwrap(),
+                ids[2].as_u64().unwrap(),
+            );
+            let mut bundle = insert_track(track);
+            bundle["bundle"]["item"]["kind"] = json!("midi");
+            bundle["bundle"]["item"]["instrument"] = json!(sampler);
+            bundle["bundle"]["item"]["strip"]["inserts"] = json!([eq]);
+            bundle["bundle"]["devices"] = json!([
+                {"id": sampler, "kind": "builtin.sampler", "name": "Sampler", "enabled": true,
+                 "params": {}, "state": [], "sidechain": null},
+                device_json(eq),
+            ]);
+            client.call("edit", json!({"commands": [bundle]})).await;
+
+            let loaded = client
+                .call(
+                    "sampler",
+                    json!({"device": sampler, "action": "load_sfz", "path": sfz.to_string_lossy()}),
+                )
+                .await;
+            assert_eq!(
+                loaded["zones"], 3,
+                "the zone of the missing sample does not count"
+            );
+            assert_eq!(loaded["samples"], 3);
+            assert_eq!(loaded["missing"], json!(["samples/not_here.wav"]));
+            assert_eq!(loaded["keys"], json!([0, 127]));
+            let project = fixture.host.ipc.snapshot().project;
+            assert_eq!(project.media_pool.len(), 3);
+            let state = &project.devices[&ow_model::DeviceId(sampler)].state;
+            assert_eq!(state[0].format, "builtin.sampler");
+
+            let wav = sfz.with_file_name("samples").join("click.wav");
+            let one = client
+                .call(
+                    "sampler",
+                    json!({"device": sampler, "action": "load_sample",
+                           "path": wav.to_string_lossy(), "root_key": 36, "one_shot": true}),
+                )
+                .await;
+            assert_eq!(
+                (one["zones"].as_u64(), one["samples"].as_u64()),
+                (Some(1), Some(1))
+            );
+
+            // Only samplers take programs; a path is needed to load.
+            let refused = client
+                .call_error(
+                    "sampler",
+                    json!({"device": eq, "action": "load_sfz", "path": sfz.to_string_lossy()}),
+                )
+                .await;
+            assert!(
+                refused.contains("does not play sample programs"),
+                "{refused}"
+            );
+            let no_path = client
+                .call_error("sampler", json!({"device": sampler, "action": "load_sfz"}))
+                .await;
+            assert!(no_path.contains("path"), "{no_path}");
+
+            client
+                .call("sampler", json!({"device": sampler, "action": "clear"}))
+                .await;
+            let project = fixture.host.ipc.snapshot().project;
+            assert!(
+                project.devices[&ow_model::DeviceId(sampler)]
+                    .state
+                    .is_empty()
+            );
+            client.call("undo", json!({})).await;
+            let project = fixture.host.ipc.snapshot().project;
+            assert_eq!(
+                project.devices[&ow_model::DeviceId(sampler)].state.len(),
+                1,
+                "undo brings the program back"
             );
         });
     }

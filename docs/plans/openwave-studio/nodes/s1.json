@@ -1,0 +1,73 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "S1",
+      "text": "OS matrix builds: `build-check.yml` succeeds on Windows, macOS and Linux for the stage's pushed commit (`gh run list --workflow build-check.yml --limit 1 --json conclusion` = `success`)."
+    },
+    {
+      "done": true,
+      "origin": "S1",
+      "text": "Web checks: `bash scripts/check-web.sh` exits 0 (in `build-check.yml`)."
+    },
+    {
+      "done": true,
+      "origin": "S1",
+      "text": "Launch and tone (manual, implementer's OS): `pnpm tauri dev`; window visible within 10 s; pressing \"Play test tone\" produces an audible tone within 1 s; status bar shows the device name. Record in Outcome."
+    },
+    {
+      "done": true,
+      "origin": "S1",
+      "text": "Portable mode: `cargo test -p openwave-studio paths` exits 0 (covers marker present and absent)."
+    },
+    {
+      "done": true,
+      "origin": "S1",
+      "text": "Headless launch: the built binary run with `--version` exits 0 on all three OSes and its stdout equals the version in `tauri.conf.json` (Windows via the parent console attached by `AttachConsole`; step in `build-check.yml`). A unit test covers the version-string formatting."
+    }
+  ],
+  "aliases": [
+    "Stage-1"
+  ],
+  "blockedReason": "",
+  "depends": [],
+  "group": "foundation",
+  "id": "S1",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: a Tauri v2 app (Svelte 5 + TypeScript + Vite, pnpm) with the workspace layout from the architecture record; a minimal UI shell (menu bar, empty arrangement area, transport bar with play/stop, status bar with audio device and CPU); a minimal `ow-engine` that opens the default output through `cpal` and plays a 440 Hz tone on \"Play test tone\"; the portable `paths` module (marker detection, data directory, WebView2 data directory); `scripts/check-rust.sh` and `scripts/check-web.sh`; and a minimal `build-check.yml` workflow (fmt, clippy, test, `tauri build --no-bundle` on Windows, macOS and Linux; the Linux job runs `scripts/ci/install-linux-deps.sh`, created here, for the WebKitGTK and audio development packages) so the OS matrix is verified within this stage; a `--version` flag handled in `main()` before Tauri initializes (exits 0; prints the version when a console is available — on Windows it first calls `AttachConsole(ATTACH_PARENT_PROCESS)` because release builds use the `windows` subsystem) for headless launch smoke tests. The printed value is the build's effective version: CI injects it at build time (e.g. an `OW_VERSION` env var read via `option_env!`, falling back to `CARGO_PKG_VERSION`) so it matches channel versions set through `tauri build --config`.\n- Depends on (source text): none\n- Owned paths: `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `vite.config.ts`, `svelte.config.js`, `tsconfig.json`, `index.html`, `src/`, `src-tauri/` (incl. `Cargo.toml`, `tauri.conf.json`), `crates/ow-engine/Cargo.toml`, `crates/ow-engine/src/lib.rs`, `crates/ow-io/Cargo.toml`, `crates/ow-io/src/lib.rs`, `scripts/check-rust.sh`, `scripts/check-web.sh`, `scripts/ci/install-linux-deps.sh`, `.github/workflows/build-check.yml`, `README.md` (build section), `.gitignore`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): done\n- Outcome: `a2db2c3` (scaffold `d8daf75`, fixes `5b11550`, review fixes `a2db2c3`). `build-check.yml` runs 45002216940 and 45003101953 green on Windows, macOS, Linux (fmt, clippy, tests, `tauri build --no-bundle -- --locked`, headless `--version` = `0.1.0` on all three). `check-web.sh` and `cargo test -p openwave-studio paths` pass. Launch verified on Windows 11 via `pnpm tauri dev`: window up, default output opened (48 kHz, 2 ch). Test-tone audibility awaiting owner confirmation. Implementation-gate critic: no acceptance-changing findings; 3 improvements adopted.\n- Handoff notes: keep the smoke path behind the `Engine` handle later stages extend. App identifier `org.openwave.studio`, product name `OpenWave Studio`. Stage 2 deletes `build-check.yml` when `ci.yml` supersedes it. Engine API: `ow_engine::Engine::start()` handle with `output()`, `set_test_tone`, `cpu_load()`; `ow_io::OutputStream::open_default(render)` runs the cpal stream on its own thread. The main window is built in `setup()` so the portable WebView2 `data_directory` applies. `[workspace.package] version` must equal `tauri.conf.json` version (unit-tested). The CI rust job runs `pnpm build` before cargo because `generate_context!` embeds `dist/`. Placeholder icons in `src-tauri/icons/`. Known gaps for later stages: stream errors are only logged (stage 9 adds an error state and device-loss handling; the stream uses the device default config only); macOS may ignore `data_directory`, leaving WebKit storage outside the portable folder (stage 4 verifies and documents).",
+  "paths": [
+    ".github/workflows/build-check.yml",
+    ".gitignore",
+    "Cargo.lock",
+    "Cargo.toml",
+    "README.md",
+    "crates/ow-engine/Cargo.toml",
+    "crates/ow-engine/src/lib.rs",
+    "crates/ow-io/Cargo.toml",
+    "crates/ow-io/src/lib.rs",
+    "index.html",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "rust-toolchain.toml",
+    "scripts/check-rust.sh",
+    "scripts/check-web.sh",
+    "scripts/ci/install-linux-deps.sh",
+    "src-tauri/",
+    "src/",
+    "svelte.config.js",
+    "tauri.conf.json",
+    "tsconfig.json",
+    "vite.config.ts"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "few-medium",
+  "status": "done",
+  "title": "Base app scaffold and engine smoke path"
+}

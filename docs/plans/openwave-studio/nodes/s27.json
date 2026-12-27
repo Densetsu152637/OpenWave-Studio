@@ -1,0 +1,88 @@
+{
+  "acceptance": [
+    {
+      "done": false,
+      "origin": "S27",
+      "text": "No GPL VST3 path: `cargo tree -p ow-plugins -e normal,build --prefix none` exits 0 and its output contains no `vst3-sys` line, and `cargo deny check licenses` passes."
+    },
+    {
+      "done": false,
+      "origin": "S27",
+      "text": "`clap-validator` and the VST3 SDK `validator`, each pinned to an exact version or commit SHA in `.github/workflows/ci.yml`, pass for every exported plugin (every kind the parity test exports) on linux-x64, windows-x64 and macos: the validator job is green and its log names each plugin; on macOS the job also runs `codesign --verify --deep --strict` on each bundle and it exits 0."
+    },
+    {
+      "done": false,
+      "origin": "S27",
+      "text": "(post-merge) The Experimental workflow run for the merge commit succeeds and `gh release view <that run's tag> --json assets --jq .assets[].name` lists exactly one `OpenWave-Plugins-*.zip` for each of linux-x64, linux-arm64, windows-x64, windows-arm64 and macos-universal; `unzip -l` of each shows the `.clap` and `.vst3` bundle of every exported plugin and LICENSE."
+    },
+    {
+      "done": false,
+      "origin": "S27",
+      "text": "The in-app device and the exported plugin render identically: `cargo test -p ow-plugins --test parity` passes; it iterates `ow_dsp::registry::all()` and fails if a kind is neither exported nor in an explicit exclusion list with a reason; for every exported kind it renders the in-app Device and the plugin adapter with the same input, notes and non-default parameters (compressor with a sidechain, sampler and drum with loaded samples) and requires sample-equal output, or a tolerance stated in the test."
+    },
+    {
+      "done": false,
+      "origin": "S27",
+      "text": "The exported synth loads and plays, as both `.clap` and `.vst3`, in OpenWave and in REAPER (versions and OS recorded); a sample or SFZ loaded in the exported sampler still plays after saving the REAPER project and reopening it (manual). Record pass or fail in Outcome."
+    },
+    {
+      "done": false,
+      "origin": "S27",
+      "text": "Editors (manual): in REAPER on Windows or macOS, open the editor of the exported synth and of one effect: every descriptor of the device has a control, and moving one changes the sound and the host parameter. Record pass or fail in Outcome."
+    },
+    {
+      "done": false,
+      "origin": "S27",
+      "text": "`cargo test -p ow-plugins --test state` passes: for every exported plugin, saved state restored into a new instance renders the same output; sampler and drum machine reload their loaded samples (the rule, embedded or referenced by path, is stated in `docs/plugins/export.md`); a missing sample file leaves those zones silent; truncated, garbage and over-limit state returns an error without a panic."
+    },
+    {
+      "done": false,
+      "origin": "S27",
+      "text": "`grep -n \"com.apple.quarantine\" docs/plugins/export.md` matches, the page lists every exported plugin and the install folders per OS, and the CI docs job is green."
+    }
+  ],
+  "aliases": [
+    "Stage-27"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "M9",
+    "S18",
+    "S20"
+  ],
+  "forest": "F-S27",
+  "group": "plugins",
+  "id": "S27",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: `plugins/ow-plugins` exporting every built-in instrument and effect through nice-plug (`vst3` feature on the MIT `vst3` crate) as `.clap` and `.vst3`; `nice-plug-egui` editors generated from descriptors; `xtask bundle-plugins`; CI validator job (`clap-validator`, VST3 `validator`); `build.yml` packages `OpenWave-Plugins-<version>-<platform>.zip` (macOS bundles ad-hoc signed) and both `publish-release.sh` and `publish-experimental.sh` attach it; the export page `docs/plugins/export.md`, including the note that unnotarized macOS plugin bundles may need `xattr -dr com.apple.quarantine` before a DAW loads them.\n- Depends on (source text): stages 20, 26\n- Owned paths: `plugins/ow-plugins/`, `xtask/`, `.github/workflows/ci.yml` (validator job), `.github/workflows/build.yml` (plugin packaging), `scripts/ci/bundle-plugins.sh`, `scripts/ci/publish-release.sh` and `publish-experimental.sh` (plugin zip attach lines), `docs/plugins/export.md`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: Every built-in kind is exported unless the parity test excludes it with a reason. Use \"VST3\" as text only; no VST logo; check Steinberg's trademark guidelines before the first release with plugins.\nCritic review 2026-12-27: `docs/plugins.md` is owned by S25 and was dropped from this node's paths; this node creates `docs/plugins/export.md` (S28 edits it after). The root path `publish-experimental.sh` was wrong (it is under `scripts/ci/`). Dependencies: S18 added (drum machine export); S26 replaced by M9, because OpenWave already loads VST3 since M9 and no item needs the S26 remainder.\nRelease-time check for the owner (not a node item, since a stable tag needs a main merge): the stable release also lists the five plugin zips (release.yml uses the same build.yml and publish-release.sh).\nhooks: docs/plugins.md (one link line to plugins/export.md)",
+  "paths": [
+    ".cargo/config.toml",
+    ".github/workflows/build.yml",
+    ".github/workflows/ci.yml",
+    "Cargo.lock",
+    "Cargo.toml",
+    "bundler.toml",
+    "crates/ow-dsp",
+    "deny.toml",
+    "docs/plugins/export.md",
+    "docs/releasing.md",
+    "plugins/ow-plugins",
+    "scripts/ci/bundle-plugins.sh",
+    "scripts/ci/collect-dist.sh",
+    "scripts/ci/install-linux-deps.sh",
+    "scripts/ci/publish-experimental.sh",
+    "scripts/ci/publish-release.sh",
+    "xtask"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": true,
+  "securityReason": "Exported plugins restore state from host projects; changes release scripts and downloads validator tools in CI.",
+  "size": "large",
+  "status": "pending",
+  "title": "Plugin export: CLAP and VST3",
+  "tree": "S27"
+}

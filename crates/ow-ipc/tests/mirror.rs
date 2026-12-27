@@ -348,6 +348,8 @@ fn mirror_every_command_variant_through_undo_and_redo() {
         (ReplaceLane { pick: 0, value: 3 }, true),
         (AddMarker(4), true),
         (ReplaceMarker { pick: 0, beat: 9 }, true),
+        (SetAutomationMode { pick: 0, mode: 3 }, true),
+        (SetMidiMappings(3), true),
         (Batch, true),
         (FailingBatch, false),
         (RemoveTrack(0), true),
@@ -363,10 +365,12 @@ fn mirror_every_command_variant_through_undo_and_redo() {
         produced
     }
     for (action, changes) in &script {
+        let before = session.project().clone();
         let produced = step(&mut session, &mut mirror, action);
-        // One id reservation patch comes with every run; a real change adds at least one more.
+        // Patches alone do not tell: a run also reserves ids and sometimes reports a save or
+        // armed tracks, depending on the ids, without changing the model.
         assert_eq!(
-            produced > 1,
+            !session.project().same_content(&before),
             *changes,
             "{action:?} produced {produced} patches"
         );

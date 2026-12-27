@@ -47,8 +47,8 @@ const PARAMS: &[ParamDescriptor] = &[
     ParamDescriptor::linear(PARAM_DRIVE, "Drive", 0.0, 24.0, 0.0, Unit::Decibels)
         .group("Filter")
         .smoothed(20.0),
-    ParamDescriptor::log(PARAM_LFO_RATE, "LFO rate", 0.05, 20.0, 1.0, Unit::Hertz).group("LFO"),
-    ParamDescriptor::linear(PARAM_LFO_DEPTH, "LFO depth", 0.0, 100.0, 0.0, Unit::Percent)
+    ParamDescriptor::log(PARAM_LFO_RATE, "Rate", 0.05, 20.0, 1.0, Unit::Hertz).group("LFO"),
+    ParamDescriptor::linear(PARAM_LFO_DEPTH, "Depth", 0.0, 100.0, 0.0, Unit::Percent)
         .group("LFO")
         .smoothed(20.0),
 ];

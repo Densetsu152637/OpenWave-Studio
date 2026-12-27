@@ -1,0 +1,93 @@
+{
+  "acceptance": [
+    {
+      "done": false,
+      "origin": "S29",
+      "text": "Processing, parameters and state round trip with Apple's built-in AUs (AULowpass), and notes with AUSampler: `cargo test -p ow-plugin-host --test au` passes and at least 1 test runs (macOS CI)."
+    },
+    {
+      "done": false,
+      "origin": "S29",
+      "text": "(manual) On macOS (version recorded): insert AUSampler as an instrument, open its editor, play a MIDI note, close the editor. Pass = the window shows the AU view within 3 s, the note is audible and close leaves the app running. Record in Outcome."
+    },
+    {
+      "done": false,
+      "origin": "S29",
+      "text": "A lane ramp on a hosted AU parameter changes the output in realtime and offline: `cargo test -p ow-plugin-host --test au automation` passes and at least 1 test runs (macOS CI)."
+    },
+    {
+      "done": false,
+      "origin": "S29",
+      "text": "The scanner lists the built-in AUs, and a crashing or hanging scan target is blacklisted without crashing the host: `cargo test -p ow-plugin-host --test au scan` passes and at least 1 test runs (macOS CI)."
+    },
+    {
+      "done": false,
+      "origin": "S29",
+      "text": "The AUv3 (v3 API) path: an in-process AUAudioUnit subclass registered by the test instantiates, processes and round-trips fullState: `cargo test -p ow-plugin-host --test au auv3` passes and at least 1 test runs (macOS CI)."
+    },
+    {
+      "done": false,
+      "origin": "S29",
+      "text": "Latency reaches PDC with a fixture AU that reports a known non-zero latency (built in the repo; AUDelay is not relied on to report one): `cargo test -p ow-plugin-host --test au latency` passes and at least 1 test runs (macOS CI)."
+    },
+    {
+      "done": false,
+      "origin": "S29",
+      "text": "A real AUv3 app extension (manual): on macOS (version recorded) scan, insert, hear processing, save and reopen a named third-party AUv3 app extension (name and version recorded). Pass = all steps succeed. Record in Outcome."
+    },
+    {
+      "done": false,
+      "origin": "S29",
+      "text": "An AU device survives save and reopen in the app (kind, state tag, parameters): a macOS test with an Apple AU in `src-tauri/src/ipc/plugin_state.rs` passes under `cargo test -p openwave-studio plugin_state_au`, at least 1 test runs, and the macOS CI log shows it."
+    },
+    {
+      "done": false,
+      "origin": "S29",
+      "text": "`docs/plugins/au.md` documents AU discovery, the `au:` kind and the AUv3 limits, and `docs/plugins.md` links it and no longer lists AU as unsupported: `grep -n 'au:' docs/plugins/au.md` and `grep -nF 'plugins/au.md' docs/plugins.md` each match (the link may be written relative, `](plugins/au.md)`) and `grep -c 'Not supported: AU' docs/plugins.md` prints 0."
+    }
+  ],
+  "aliases": [
+    "Stage-29"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "M9",
+    "S24",
+    "S25"
+  ],
+  "forest": "F-S29",
+  "group": "plugins",
+  "id": "S29",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: AU (v2 and v3) hosting with `objc2-audio-toolbox`/`objc2-avf-audio`: `AUAudioUnit` instantiation, processing through its render block with our pull-input block, parameter tree (automation), full state, latency (PDC), view controllers in the AppKit editor windows delivered by M9.\n- Depends on (source text): stage 25\n- Owned paths: `crates/ow-plugin-host/src/au/`, `crates/ow-plugin-host/tests/au.rs`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: AUv3 out-of-process units render through the same block API.\nCritic review 2026-12-27: S25 replaced by M9 (the macOS windows and the scanner exist since M8 `3be403a` and M9 `6e3c6c0`); S24 added because hosted automation does not work until S24 fixes it.\nS25 added as a dependency (docs/plugins.md, tool descriptions). AU fixtures (latency, crash, hang) with bundle build, registration and cleanup live in `crates/ow-plugin-fixtures`. The scan child finds AUs through the component registry, so the test installs the crash and hang bundles into the user Components folder, fails (does not skip) if the scanner cannot see them, and removes them afterwards.\nhooks: docs/plugins.md (replace the AU line of the support list, link plugins/au.md)",
+  "paths": [
+    "Cargo.lock",
+    "crates/ow-engine/src/compile.rs",
+    "crates/ow-ipc/src/devices.rs",
+    "crates/ow-mcp/src/tools.rs",
+    "crates/ow-plugin-fixtures",
+    "crates/ow-plugin-host/Cargo.toml",
+    "crates/ow-plugin-host/src/au",
+    "crates/ow-plugin-host/src/cache.rs",
+    "crates/ow-plugin-host/src/editor/macos.rs",
+    "crates/ow-plugin-host/src/info.rs",
+    "crates/ow-plugin-host/src/lib.rs",
+    "crates/ow-plugin-host/src/scan.rs",
+    "crates/ow-plugin-host/tests/au.rs",
+    "docs/plugins/au.md",
+    "src-tauri/src/ipc/plugin_state.rs",
+    "src-tauri/src/plugins.rs",
+    "src/lib/ipc/generated"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": true,
+  "securityReason": "Loads and runs third-party Audio Units and restores their state.",
+  "size": "large",
+  "status": "pending",
+  "title": "Plugin hosting IV: Audio Units on macOS",
+  "tree": "S29"
+}

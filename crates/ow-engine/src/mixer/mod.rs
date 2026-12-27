@@ -54,6 +54,11 @@ impl<'a> MixState<'a> {
             .is_some_and(|s| !s.settings.mute && self.cleared.contains(&strip))
     }
 
+    /// False when the strip is silenced by another strip's solo (its own mute aside).
+    pub fn solo_cleared(&self, strip: MixerRef) -> bool {
+        self.cleared.contains(&strip)
+    }
+
     /// Linear gain of a strip's fader: level and polarity, zero when not audible.
     pub fn fader_gain(&self, strip: MixerRef) -> f32 {
         let Some(s) = self.project.strip(strip) else {

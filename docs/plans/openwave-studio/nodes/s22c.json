@@ -1,0 +1,35 @@
+{
+  "acceptance": [
+    {
+      "done": false,
+      "origin": "S22c",
+      "text": "Content-pack download and install works for the content source the owner chooses in open question 1 (taken from the stage 22 objective; the source plan gives this part no separate check, so refine this item when open question 1 is answered)."
+    }
+  ],
+  "aliases": [
+    "Stage-22c"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "Q1",
+    "S22"
+  ],
+  "group": "full-editor",
+  "id": "S22c",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective (from stage 22): content-pack download and install. Stage 22 status in plan revision 6: \"done for the minimum accepted slice (stretch, tempo/key detection, local-folder browser); content-pack download waits for open question 1\". Stage 22 handoff notes: \"content-pack download may follow in a second session. Content source is open question 3.\" (the plan lists only one open question; it is open question 1).\n- Owned paths: as stage 22 (`crates/ow-media/src/library/`, `src/lib/browser/`).\nOwner decision 2026-12-27 (Q1): content packs are deferred past 1.0.\nCritic review 2026-12-27, for when the node returns (not acceptance items yet): security: network download and archive extraction. Suggested items: HTTPS only; hash or signature checked before extraction; path-traversal and size-bomb fixtures rejected; an interrupted download leaves nothing behind; the pack licence is shown before install. Deps Q1 and S22 are fine. Add crates/ow-media/Cargo.toml to the paths.",
+  "paths": [
+    "crates/ow-media/src/library/",
+    "src/lib/browser/"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": true,
+  "securityReason": "Downloads content from the network and extracts archives onto the user's disk.",
+  "size": "minor-set",
+  "status": "owner-deferred",
+  "title": "Content-pack download and install (rest of stage 22)"
+}

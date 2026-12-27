@@ -16,5 +16,7 @@ pub mod limiter;
 pub mod phaser;
 pub mod reverb;
 pub mod saturation;
+pub mod spectrum;
+pub mod tuner;
 mod util;
 pub mod utility;

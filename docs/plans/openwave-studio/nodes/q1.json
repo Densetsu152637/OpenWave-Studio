@@ -1,0 +1,29 @@
+{
+  "acceptance": [
+    {
+      "done": false,
+      "origin": "Q1",
+      "text": "The owner answers open question 1 (content source; content packs in or out of scope for 1.0), recorded in this node's notes with its date."
+    }
+  ],
+  "aliases": [
+    "Open-question-1"
+  ],
+  "blockedReason": "",
+  "depends": [],
+  "group": "full-editor",
+  "id": "Q1",
+  "issues": [],
+  "kind": "decision",
+  "notes": "- Open question for the owner (plan revision 6): 1. Source of loop and instrument content, and whether content packs are in scope for 1.0 (affects stage 22; does not block it).\n- Only the content-pack part of stage 22 (S22c) waits for it.\nOwner decision 2026-12-27: content packs are out of scope for 1.0; S22c is owner-deferred.",
+  "paths": [],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": null,
+  "status": "done",
+  "title": "Owner decision: source of loop and instrument content, and whether content packs are in scope for 1.0"
+}

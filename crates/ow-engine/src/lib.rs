@@ -9,6 +9,7 @@
 //! tempo map and sample-accurate block timing live in [`transport`]. [`compile`] turns an
 //! `ow-model` project into a plan and timeline.
 
+pub mod automation;
 pub mod clips;
 pub mod compile;
 pub mod device;
@@ -20,8 +21,10 @@ pub mod offline;
 pub mod pdc;
 pub mod plan;
 pub mod preview;
+pub mod readout;
 pub mod record;
 pub mod rings;
+pub mod sampler;
 pub mod sched;
 pub mod transport;
 pub mod workgroup;
@@ -42,6 +45,7 @@ use ow_model::{MediaId, Project, TrackId};
 
 use crate::midi_hub::MidiRings;
 
+pub use automation::{AutomationControls, ControlsFull};
 pub use clips::{LoadedMedia, SourceCache};
 pub use compile::{
     Carry, CompileContext, CompileError, Compiled, NodeDiff, NodeKey, NodeMap, compile_project,
@@ -57,7 +61,8 @@ pub use graph::{
     RecordSwapError, SwapError, Telemetry, default_worker_count,
 };
 pub use midi_hub::{
-    MIDI_RING_CAPACITY, MIDI_RINGS, MidiHub, MidiInputSelection, MidiPortState, MidiStatus,
+    ControlChange, MIDI_RING_CAPACITY, MIDI_RINGS, MidiHub, MidiInputSelection, MidiPortState,
+    MidiStatus,
 };
 pub use mixer::{
     LoudnessMeter, LoudnessNode, LoudnessState, MixState, balance_gains, fader_gain, pan_gains,
@@ -67,12 +72,14 @@ pub use offline::OfflineRenderer;
 pub use pdc::DelayNode;
 pub use plan::RenderPlan;
 pub use preview::{Preview, PreviewHandle};
+pub use readout::{Readout, ReadoutBank, ReadoutValues};
 pub use record::{
     FinishedTake, MAX_LOOP_TAKES, MIDI_RECORD_CAPACITY, MidiPass, MidiTakes, RecordError,
     RecordPlan, RecordSet, RecordShared, RecordTrack, RecordedMidi, Recording, Stopped,
     TakeFailure, TrackTakes,
 };
 pub use rings::{ProducerRing, RingSender, producer_ring};
+pub use sampler::{ProgramCache, ProgramReport};
 pub use transport::{
     BlockTiming, Click, MetronomeNode, Span, Spans, Timeline, TimelineSwapError, Transport,
     TransportCommand,
@@ -425,6 +432,21 @@ impl Engine {
         }
     }
 
+    /// Where the transport is, in beats of the playing project's tempo map, and whether it is
+    /// moving, as of the last audio cycle. `None` while no stream is open or no project plays.
+    pub fn transport_beats(&self) -> Option<(f64, bool)> {
+        let rate = lock(&self.live).as_ref()?.sample_rate;
+        let project = self.current_project()?;
+        let position = self.bank.position();
+        let playing = self.bank.transport_flags() & ow_ipc::TRANSPORT_PLAYING != 0;
+        Some((
+            project
+                .tempo_map
+                .samples_to_beats(position as f64, rate.max(1)),
+            playing,
+        ))
+    }
+
     /// The project the engine plays (or will play once a stream opens).
     pub fn current_project(&self) -> Option<Arc<Project>> {
         lock(&self.project)
@@ -515,16 +537,19 @@ impl Engine {
         send_message(live, Message::Transport(command))
     }
 
+    /// The sample rate of the open stream, which the live plans are compiled for; `None` when no
+    /// stream is open.
+    pub fn sample_rate(&self) -> Option<u32> {
+        lock(&self.live).as_ref().map(|live| live.sample_rate)
+    }
+
     /// Plays `pcm` once, through the output, on top of whatever the project plays (the loop
     /// browser's audition); a preview that is still playing is replaced. The audio is converted
     /// to the stream's sample rate here, on the calling (control) thread, and at most
     /// [`MAX_PREVIEW_FRAMES`] frames are used. Fails when no stream is open. Returns the handle
     /// that tells how far it is and ends it.
     pub fn start_preview(&self, pcm: ow_media::Pcm) -> Result<Arc<PreviewHandle>, String> {
-        let rate = lock(&self.live)
-            .as_ref()
-            .map(|live| live.sample_rate)
-            .ok_or("no audio output is open")?;
+        let rate = self.sample_rate().ok_or("no audio output is open")?;
         let mut pcm = if pcm.sample_rate == rate {
             pcm
         } else {

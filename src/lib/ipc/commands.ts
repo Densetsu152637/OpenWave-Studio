@@ -3,8 +3,11 @@ import { tauriTransport } from "./transport";
 import type {
   AnalysisReport,
   AnalysisRequest,
+  AutomationStatus,
+  AutomationTarget,
   CommandReply,
   DeviceDescriptor,
+  DeviceReadout,
   EditCommand,
   ExportOptions,
   ExportResult,
@@ -13,11 +16,14 @@ import type {
   LibraryScanStatus,
   LibrarySearchReply,
   MediaImportReply,
+  SamplerLoad,
+  SamplerLoadReply,
   MidiEdit,
   MidiEditReply,
   ModelPatch,
   PluginScanSummary,
   Snapshot,
+  TouchReply,
   UiCommand,
 } from "./types";
 
@@ -151,6 +157,19 @@ export function mediaImport(
 }
 
 /**
+ * Loads an SFZ file or a single sample into the sampler `device`, or clears it (`kind: "clear"`).
+ * The backend imports the samples into the media pool and sets the device's state as one undo
+ * step; the answer lists the zones, the samples that could not be found and the warnings.
+ */
+export function samplerLoad(
+  device: number,
+  load: SamplerLoad,
+  transport: IpcTransport = tauriTransport,
+): Promise<SamplerLoadReply> {
+  return queued(transport, () => transport.invoke<SamplerLoadReply>("sampler_load", { device, load }));
+}
+
+/**
  * Scans the library folders of the settings (`paths.libraryDirs`) for loops and samples and
  * resolves with the result when the scan is done or stopped. Unchanged files come from the
  * cache unless `force`. Not queued behind edits: poll `libraryScanStatus` for progress.
@@ -244,6 +263,39 @@ export function recordSetArm(
 }
 
 /**
+ * A touch gesture on a control while the transport plays: `begin` and `move` with the value,
+ * `end`. While the control's strip is in touch, latch or write mode the value overrides the lane
+ * and is recorded into it when playback stops; otherwise `recording` is false and the caller makes
+ * an ordinary edit. Queued behind edits so it sees the mode they set.
+ */
+export function automationTouch(
+  target: AutomationTarget,
+  phase: "begin" | "move" | "end",
+  value: number | null,
+  transport: IpcTransport = tauriTransport,
+): Promise<TouchReply> {
+  return queued(transport, () =>
+    transport.invoke<TouchReply>("automation_touch", { target, phase, value }),
+  );
+}
+
+/**
+ * Arms MIDI learn for `target` (the next control change from a MIDI input maps to it, over
+ * `min..max`, by default the target's range), or disarms it with null.
+ */
+export function midiLearn(
+  target: AutomationTarget | null,
+  range: { min?: number; max?: number } = {},
+  transport: IpcTransport = tauriTransport,
+): Promise<AutomationStatus> {
+  return transport.invoke<AutomationStatus>("midi_learn", {
+    target,
+    min: range.min ?? null,
+    max: range.max ?? null,
+  });
+}
+
+/**
  * Starts recording on the armed tracks from the playhead. Stop with `transportStop`, which adds
  * the takes to the project as clips (one undo step). Rejects when no track is armed or no audio
  * input is open.
@@ -302,4 +354,16 @@ export function deviceDescriptors(
   transport: IpcTransport = tauriTransport,
 ): Promise<DeviceDescriptor[]> {
   return transport.invoke<DeviceDescriptor[]>("device_descriptors");
+}
+
+/**
+ * The latest readout of a measuring device (tuner, spectrum analyzer, EQ analyzer): the raw words
+ * and their decoded form; `null` when the engine runs no such device with that id. Panels poll it
+ * while they are open. It does not go through the command queue (it changes nothing).
+ */
+export function deviceReadout(
+  device: number,
+  transport: IpcTransport = tauriTransport,
+): Promise<DeviceReadout | null> {
+  return transport.invoke<DeviceReadout | null>("device_readout", { device });
 }

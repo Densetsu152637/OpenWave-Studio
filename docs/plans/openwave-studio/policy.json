@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "bases": {
+    "Densetsu152637/OpenWave-Studio": [
+      "main",
+      "experimental"
+    ]
+  },
+  "forests": {
+    "maxNodes": 4,
+    "hardMax": 6,
+    "pairs": 40,
+    "shareLimit": 3,
+    "appendOnly": [
+      "Cargo.lock",
+      "pnpm-lock.yaml",
+      "docs",
+      "README.md",
+      "mod.rs",
+      "lib.rs"
+    ]
+  }
+}

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
 
-use ow_engine::{Engine, EngineConfig, MidiInputSelection, TransportCommand};
+use ow_engine::{Engine, EngineConfig, MidiInputSelection};
 use ow_io::{AudioSelection, AudioState, DEFAULT_DEVICE, DeviceInfo, StreamRequest};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -365,19 +365,14 @@ pub fn set_test_tone(state: State<'_, EngineState>, on: bool) -> EngineStatus {
     state.test_tone(on)
 }
 
-/// Sends a transport command to the audio thread.
-pub(crate) fn send_transport(state: &EngineState, command: TransportCommand) -> Result<(), String> {
-    if state.engine.send_transport(command) {
-        Ok(())
-    } else {
-        Err("the audio engine is not running".to_string())
-    }
-}
-
 /// Starts playback from the current position.
 #[tauri::command]
 pub async fn transport_play(app: AppHandle) -> Result<(), String> {
-    blocking(move || send_transport(&app.state::<EngineState>(), TransportCommand::Play)).await
+    blocking(move || {
+        let engine = app.state::<EngineState>();
+        app.state::<IpcState>().transport_play(engine.engine())
+    })
+    .await
 }
 
 /// Stops playback; the position holds. While recording, also ends the recording and adds the
@@ -395,10 +390,9 @@ pub async fn transport_stop(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn transport_locate(app: AppHandle, beats: f64) -> Result<(), String> {
     blocking(move || {
-        send_transport(
-            &app.state::<EngineState>(),
-            TransportCommand::LocateBeats(beats),
-        )
+        let engine = app.state::<EngineState>();
+        app.state::<IpcState>()
+            .transport_locate(engine.engine(), beats)
     })
     .await
 }

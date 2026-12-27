@@ -1,0 +1,90 @@
+{
+  "acceptance": [
+    {
+      "done": true,
+      "origin": "S2",
+      "text": "CI green on a PR: `gh pr checks <pr>` shows `CI gate` passing, with rust jobs on Windows, macOS and Linux."
+    },
+    {
+      "done": true,
+      "origin": "S2",
+      "text": "Source-branch rule: a PR from a feature branch into `main` fails `source branch` (observed once, then closed)."
+    },
+    {
+      "done": true,
+      "origin": "S2",
+      "text": "Ancestry rule: pushing tag `v0.0.0-ancestry-test` on a commit not on `main` makes `release.yml`'s `prepare` fail (`gh run view <id>` shows prepare failed); the tag is then deleted."
+    },
+    {
+      "done": true,
+      "origin": "S2",
+      "text": "Experimental release: a push to `experimental` produces pre-release `vX.Y.N-experimental` with installers, portable zips and `SHA256SUMS` for all five matrix targets (`gh release view vX.Y.N-experimental --json assets`)."
+    },
+    {
+      "done": true,
+      "origin": "S2",
+      "text": "Stable release: tag `v0.1.0` on `main` produces a release marked latest with the same asset set."
+    },
+    {
+      "done": true,
+      "origin": "S2",
+      "text": "Ad-hoc signature: in the macOS build job, `codesign -dv \"OpenWave Studio.app\"` reports `Signature=adhoc`."
+    },
+    {
+      "done": true,
+      "origin": "S2",
+      "text": "macOS launch smoke: the macOS build job runs `\"OpenWave Studio.app/Contents/MacOS/OpenWave Studio\" --version` on the signed bundle and it exits 0; this check asserts the exit code only, not the printed version (catches signing or entitlement errors that kill the process at load)."
+    },
+    {
+      "done": false,
+      "origin": "S2",
+      "text": "G1 launch procedure: download the `v0.1.0` NSIS installer, the `.dmg` and the AppImage through a browser on machines without dev tools, launch (on macOS using the documented right-click › Open workaround); window visible within 10 s and test tone audible on each. Record per OS in Outcome."
+    },
+    {
+      "done": true,
+      "origin": "S2",
+      "text": "`actionlint` and `cargo deny check licenses` pass in CI."
+    }
+  ],
+  "aliases": [
+    "Stage-2"
+  ],
+  "blockedReason": "",
+  "depends": [
+    "S1"
+  ],
+  "group": "foundation",
+  "id": "S2",
+  "issues": [],
+  "kind": "pr",
+  "notes": "- Objective: CI and release workflows mirroring Imperium-AI as tabled above: `ci.yml`, `build.yml`, `release.yml`, `experimental.yml`, and `scripts/ci/{detect,install-linux-deps,release-prepare,experimental-prepare,collect-dist,publish-release,publish-experimental,prune-releases}.sh` plus `check-links.py`; `deny.toml`; `.markdownlint-cli2.jsonc`; create the `experimental` branch. Prepare jobs check out with `fetch-depth: 0` and enforce branch ancestry (`git merge-base --is-ancestor \"$GITHUB_SHA\" origin/main` for stable tags, `origin/experimental` for experimental builds). Resolve and pin by SHA every action, including the commit of tauri-action's chosen `action-v1.x.y` release tag (its tags are named `action-vX.Y.Z`). Portable artifacts without updater signatures at this stage: Windows plain-exe zip with `portable` marker, macOS `.app` zip with marker, Linux AppImage. macOS bundles are ad-hoc signed (`bundle.macOS.signingIdentity: \"-\"`); the Developer ID/notarization path is wired but runs only when `APPLE_*` secrets are present. README and `docs/releasing.md` document the Gatekeeper workaround (right-click › Open, or `xattr -dr com.apple.quarantine`). macOS bundle config gains `NSMicrophoneUsageDescription` and an entitlements file with `com.apple.security.device.audio-input` (checked in stage 14). `docs/releasing.md` also documents the manual `force_feed` override for an intentional version reset. Delete `build-check.yml`.\n- Depends on (source text): stage 1\n- Owned paths: `.github/workflows/` (creates `ci.yml`, `build.yml`, `release.yml`, `experimental.yml`; deletes `build-check.yml`), `scripts/ci/`, `deny.toml`, `.markdownlint-cli2.jsonc`, `docs/releasing.md`, `src-tauri/tauri.conf.json` (`bundle.macOS.signingIdentity`, `bundle.macOS.infoPlist`, `bundle.macOS.entitlements`), `src-tauri/Info.plist` (`NSMicrophoneUsageDescription`), `src-tauri/entitlements.plist` (creates, with `com.apple.security.device.audio-input`), `README.md` (install section)\n- Status in plan revision 6 (2026-11-29, superseded by the status field): done (G1 manual launch on owner machines pending)\n- Outcome: `experimental` `77161e7` (impl `348943d` after stage-2 commits up to `a5d82a8`); `main` `5817c8c` with stable `v0.1.0` (Latest, 13 assets incl. rpm); experimental `v0.1.6-experimental` (11 assets, no rpm by design). `ci.yml` green on push and PR #3 (rust on 3 OSes, docs, actionlint, `cargo deny` licenses, web, source branch, CI gate). Source-branch rule observed (PR #2); ancestry rule observed (run 45004395451, tag deleted). macOS: `Signature=adhoc`, flags `adhoc,runtime`, audio-input entitlement embedded, `--version` on signed bundle exits 0; `--version` equals channel version on all other targets. x64 NSIS SHA256 verified against `SHA256SUMS`. Implementation-gate critic: no acceptance-changing defects; adopted fixes B1–B6 (skip-if-superseded publish + prune-older-only, verified by re-running an older publish; shared `release` concurrency; PR `edited` trigger; portable zip content asserts; secrets scoped to the build step with explicit `workflow_call` secrets; experimental ref check). Repo ruleset \"main protection\" (id 27835871) requires PR + `CI gate`, blocks force-push/deletion, no bypass.\n- Handoff notes: findings — Tauri 2.12 keys `bundle.macOS.signingIdentity|entitlements|infoPlist` are strings (`infoPlist` is a file path; `src-tauri/Info.plist` auto-merges); hardened runtime applies under ad-hoc signing, so stage 24's library-validation entitlement is needed from the first plugin release. Releases stage in `release-dist/`. `prepare-build.sh` hardcodes `createUpdaterArtifacts=false` (stage 3 flips it); secrets reach Tauri only via `scripts/ci/tauri.sh` on the tauri-action step. `SHA256SUMS` excludes feed `latest.json`. Open for stage 3: whether `main` pre-releases (e.g. `v0.2.0-rc.1`) feed the stable channel. Original notes: no signing key yet, so `createUpdaterArtifacts` is false and no feed is written. `docs/releasing.md` documents tag format, channels, ancestry rule and required secrets. Before wiring the macOS config, verify the exact key names (`bundle.macOS.infoPlist`, `bundle.macOS.entitlements`, `bundle.macOS.signingIdentity`) against the Tauri v2 config schema for the pinned Tauri version, and whether Tauri applies the hardened runtime under ad-hoc signing (it affects whether the library-validation entitlement matters before Developer ID signing); record both findings in Outcome.\nOwner check pending: G1 manual launch on owner machines (check 8). Status done: the work is merged into experimental (git re-verified 2026-12-27); the unticked checks are still open.",
+  "paths": [
+    ".github/workflows/",
+    ".markdownlint-cli2.jsonc",
+    "README.md",
+    "build-check.yml",
+    "build.yml",
+    "bundle.macOS.entitlements",
+    "bundle.macOS.infoPlist",
+    "bundle.macOS.signingIdentity",
+    "ci.yml",
+    "com.apple.security.device.audio-input",
+    "deny.toml",
+    "docs/releasing.md",
+    "experimental.yml",
+    "release.yml",
+    "scripts/ci/",
+    "src-tauri/Info.plist",
+    "src-tauri/entitlements.plist",
+    "src-tauri/tauri.conf.json"
+  ],
+  "prs": [],
+  "repos": [
+    "Densetsu152637/OpenWave-Studio"
+  ],
+  "security": false,
+  "securityReason": "",
+  "size": "few-medium",
+  "status": "done",
+  "title": "Release CI"
+}

@@ -107,6 +107,21 @@ impl IpcState {
         engine: &Engine,
         midi_mode: Option<MidiRecordMode>,
     ) -> Result<(), String> {
+        // Recording plays the transport, so an automation pass starts with it (write mode
+        // records while audio and MIDI do); a recording that fails to start drops it.
+        self.automation_begin_pass(engine, engine);
+        let started = self.record_start_inner(engine, midi_mode);
+        if started.is_err() {
+            self.automation_abandon_pass();
+        }
+        started
+    }
+
+    fn record_start_inner(
+        &self,
+        engine: &Engine,
+        midi_mode: Option<MidiRecordMode>,
+    ) -> Result<(), String> {
         let mut slot = lock(&self.recording);
         if slot.is_some() {
             return Err("already recording".into());
@@ -188,13 +203,19 @@ impl IpcState {
     /// Stops the transport. When recording, also finishes the takes and adds them to the
     /// project (see the module documentation); a problem with the takes is reported after the
     /// ones that could be added were.
+    ///
+    /// An automation pass ends too: what it recorded is merged into the lanes
+    /// ([`IpcState::automation_finish`]), at the position the transport stopped at.
     pub fn transport_stop(&self, engine: &Engine) -> Result<(), String> {
+        let end = engine.transport_beats().map(|(beat, _)| beat);
         let active = lock(&self.recording).take();
-        match active {
+        let stopped = match active {
             None if engine.send_transport(TransportCommand::Stop) => Ok(()),
             None => Err("the audio engine is not running".into()),
             Some(active) => self.finish_recording(active, engine),
-        }
+        };
+        let automation = self.automation_finish(engine, end);
+        stopped.and(automation)
     }
 
     fn finish_recording(&self, active: ActiveRecording, engine: &Engine) -> Result<(), String> {

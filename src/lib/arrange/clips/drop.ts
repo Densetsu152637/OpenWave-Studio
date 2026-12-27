@@ -34,6 +34,11 @@ export interface DropGeometry {
   topPx: number;
   /** Height of one track row. */
   lanePx: number;
+  /**
+   * The row under a y measured from the first row's top, when rows differ in height (automation
+   * lanes shown); without it every row is `lanePx` tall.
+   */
+  rowAt?: (y: number) => number;
 }
 
 /** What a drop lands on: a track (null: a new audio track below all tracks) at a beat. */
@@ -57,9 +62,8 @@ export function dropTarget(
   snap: SnapResolution,
   bypass = false,
 ): DropTarget | "midi" | null {
-  const row = Math.floor(
-    (y - geometry.top + geometry.scrollTop - geometry.topPx) / geometry.lanePx,
-  );
+  const fromTop = y - geometry.top + geometry.scrollTop - geometry.topPx;
+  const row = geometry.rowAt ? geometry.rowAt(fromTop) : Math.floor(fromTop / geometry.lanePx);
   if (
     row < 0 ||
     x < geometry.left + geometry.headerPx ||

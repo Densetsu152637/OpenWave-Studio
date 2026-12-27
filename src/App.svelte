@@ -299,9 +299,9 @@
     onLoop={toggleLoop}
   />
   {#if view === "mixer" && mirror.project}
-    <MixerView project={mirror.project} onError={fail} />
+    <MixerView project={mirror.project} {playing} onError={fail} />
   {:else}
-    <Arrangement {mirror} {playheadBeat} {recording} {inputChannels} onLocate={locate} onError={fail} />
+    <Arrangement {mirror} {playheadBeat} {playing} {recording} {inputChannels} onLocate={locate} onError={fail} />
   {/if}
   <StatusBar {status} engineError={mirror.history?.engineError ?? null} />
 </div>
