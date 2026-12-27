@@ -178,6 +178,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends cmake libx11-xcb-dev libxcb-util-dev
           libxcb-cursor-dev libxcb-keysyms1-dev libxcb-xkb-dev libxkbcommon-dev
           libxkbcommon-x11-dev libfontconfig1-dev libcairo2-dev libfreetype-dev libpango1.0-dev
+          libgtkmm-3.0-dev libsqlite3-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build the VST3 SDK examples
         timeout-minutes: 25
