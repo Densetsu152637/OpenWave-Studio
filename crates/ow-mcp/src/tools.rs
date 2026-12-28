@@ -658,7 +658,7 @@ tools! {
     Sampler(SamplerArgs) = "sampler",
         "Give a sampler device (kind `builtin.sampler`, a MIDI track's instrument added with the edit tool) something to play: `load_sfz` reads an SFZ instrument file (the SFZ subset the sampler supports: key and velocity zones, round robin, loops, envelopes, choke groups) and imports every sample it names into the media pool (relative sample paths, after the file's default_path, are resolved from the folder the .sfz file is in; backslashes work); `load_sample` maps one audio file across the keyboard from `root_key` (`one_shot` for drum hits); `clear` removes the program. A drum machine (kind `builtin.drum`: 16 pads on keys 36 to 51, each pad's level, pan, tune and choke group are device parameters 100 + 4 * pad + 0..3) loads one pad at a time: `load_pad` puts one audio file on `pad` (one-shot unless `one_shot` is false) and keeps the other pads, `clear_pad` empties one. Patterns and their step grids, which a drum machine plays, are edit commands (add_pattern, replace_pattern, make_unique and pattern clips). One undo step; the program is saved with the project, and its media cannot be removed from the pool while it uses them. Answers the count of zones that play (regions whose sample is missing are left out), the sample count, the key range, the samples that could not be found (their zones are silent) and what the SFZ reader skipped. Reads files with the user's own file access. The sampler's Attack, Decay, Sustain and Release parameters shape single samples, not SFZ programs, which carry their own envelopes.";
     PluginEditor(PluginEditorArgs) = "plugin_editor",
-        "Open or close a hosted plugin's own editor window (CLAP and VST3 on Windows, macOS and Linux; Audio Units on macOS). `device` is the id of a plugin device in the project. Changes made in the window arrive as set_device_param edits (one undo step per gesture). Where this platform cannot show plugin editors the answer says it is unavailable. LV2 plugin windows are not shown, so opening one is an error. In both cases set the plugin's parameters with the edit tool instead.";
+        "Open or close a hosted plugin's own editor window (CLAP and VST3 on Windows, macOS and Linux; Audio Units on macOS). `device` is the id of a plugin device in the project. Changes made in the window arrive as set_device_param edits (one undo step per gesture). Where this platform cannot show plugin editors the answer says it is unavailable. LV2 plugin windows are not shown, so an LV2 device also answers unavailable. In both cases set the plugin's parameters with the edit tool instead.";
 }
 
 #[cfg(test)]
@@ -692,6 +692,28 @@ mod tests {
                 "plugin_editor still says `{stale}`: {}",
                 tool.description
             );
+        }
+    }
+
+    #[test]
+    fn the_scan_and_editor_descriptions_name_audio_units() {
+        for tool in catalog() {
+            if ["scan_plugins", "plugin_editor"].contains(&tool.name) {
+                assert!(
+                    tool.description.contains("Audio Unit"),
+                    "{}: {}",
+                    tool.name,
+                    tool.description
+                );
+            }
+        }
+        let docs = include_str!("../../../docs/plugins.md");
+        let automation = docs
+            .lines()
+            .find(|line| line.starts_with("- **Automation.**"))
+            .expect("the automation line");
+        for format in ["CLAP", "VST3", "Audio Unit", "LV2"] {
+            assert!(automation.contains(format), "{format}: {automation}");
         }
     }
 

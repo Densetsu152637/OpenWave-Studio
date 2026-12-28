@@ -2,7 +2,7 @@
 
 #![allow(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -33,6 +33,12 @@ pub struct Vst3Plugin {
     releases: Arc<Releases>,
     /// (sample rate, max block) the instance is activated for.
     config: Mutex<(u32, usize)>,
+    /// Cleared while `configure` activates for `config` and left so when that fails: the same
+    /// pair is then tried again instead of being taken for done.
+    configured: AtomicBool,
+    /// The conversions last sampled for automated parameters, by id: what a compile uses when
+    /// the main thread cannot sample them again.
+    curves: Mutex<HashMap<u32, Curve>>,
     editor_open: Arc<AtomicBool>,
     destroyed: AtomicBool,
 }
@@ -98,6 +104,8 @@ impl Vst3Plugin {
             latency: Arc::new(AtomicU32::new(latency)),
             releases: Releases::new(),
             config: Mutex::new((sample_rate, max_block)),
+            configured: AtomicBool::new(true),
+            curves: Mutex::new(HashMap::new()),
             editor_open: Arc::new(AtomicBool::new(false)),
             destroyed: AtomicBool::new(false),
         }))
@@ -164,6 +172,7 @@ impl HostedPlugin for Vst3Plugin {
         let info = self.info.clone();
         let (automated, lanes) = (automated.to_vec(), lanes.to_vec());
         let params = params.clone();
+        let wanted = automated.clone();
         // The conversions and the controller belong to the main thread.
         let made = self.call(move || {
             with_main(key, |main| {
@@ -172,7 +181,7 @@ impl HostedPlugin for Vst3Plugin {
                     .iter()
                     .filter_map(|&id| info.param(id).filter(|param| !param.read_only))
                     .map(|param| curve(&shared, controller, param))
-                    .collect();
+                    .collect::<Vec<Curve>>();
                 let mut applied = lock(&shared.applied);
                 let generation = releases.begin(&automated, &lanes, |id| {
                     let param = info.param(id).filter(|param| !param.read_only)?;
@@ -190,9 +199,28 @@ impl HostedPlugin for Vst3Plugin {
                 (curves, generation)
             })
         });
-        match made {
-            Ok(Ok((curves, generation))) => self.vst3_processor(curves, generation),
-            _ => self.processor(),
+        match made.and_then(|made| made) {
+            Ok((curves, generation)) => {
+                lock(&self.curves).extend(curves.iter().map(|curve| (curve.id, curve.clone())));
+                self.vst3_processor(curves, generation)
+            }
+            // The main thread is busy (a modal dialog, say): automate with the conversions of
+            // an earlier compile rather than drop the lanes without a word.
+            Err(error) => {
+                let known = lock(&self.curves);
+                let curves: Vec<Curve> = wanted
+                    .iter()
+                    .filter_map(|id| known.get(id).cloned())
+                    .collect();
+                eprintln!(
+                    "[openwave] {}: could not prepare automation ({error}); {} of {} \
+                     automated parameters keep playing",
+                    self.info.name,
+                    curves.len(),
+                    wanted.len()
+                );
+                self.vst3_processor(curves, self.releases.generation())
+            }
         }
     }
 
@@ -326,15 +354,16 @@ impl HostedPlugin for Vst3Plugin {
     fn configure(&self, sample_rate: u32, max_block: usize) -> Result<(), PluginError> {
         {
             let mut config = lock(&self.config);
-            if *config == (sample_rate, max_block) {
+            if *config == (sample_rate, max_block) && self.configured.load(Ordering::Acquire) {
                 return Ok(());
             }
             *config = (sample_rate, max_block);
+            self.configured.store(false, Ordering::Release);
         }
         let key = self.key;
         let slot = Arc::clone(&self.slot);
         let latency = Arc::clone(&self.latency);
-        self.call(move || {
+        let done = self.call(move || {
             with_main(key, |main| {
                 let mut guard = lock(&slot);
                 reactivate(main, &mut guard, (sample_rate, max_block))
@@ -343,7 +372,9 @@ impl HostedPlugin for Vst3Plugin {
                 latency.store(main.latency(), Ordering::Release);
                 Ok(())
             })?
-        })?
+        })?;
+        self.configured.store(done.is_ok(), Ordering::Release);
+        done
     }
 
     fn note_applied(&self, param: u32, value: f64) {
@@ -563,6 +594,50 @@ fn describe_class(path: &Path, class: &ClassInfo) -> Result<PluginInfo, String> 
 mod tests {
     use super::*;
     use crate::executor::{SlowExecutor, ThreadExecutor};
+
+    /// A main thread that takes no more jobs: each call fails at once.
+    struct Stalling {
+        inner: ThreadExecutor,
+        stalled: AtomicBool,
+    }
+
+    impl MainThreadExecutor for Stalling {
+        fn dispatch(&self, job: executor::Job) -> Result<(), crate::executor::ExecutorError> {
+            if self.stalled.load(Ordering::Relaxed) {
+                return Ok(()); // The job is dropped, and the caller's wait ends with it.
+            }
+            self.inner.dispatch(job)
+        }
+
+        fn is_main_thread(&self) -> bool {
+            self.inner.is_main_thread()
+        }
+    }
+
+    /// A recompile while the main thread cannot answer must not lose the automation lanes.
+    #[test]
+    fn automation_keeps_playing_when_the_main_thread_cannot_be_reached() {
+        let infos = crate::scan::scan_in_process(&ow_plugin_fixtures::vst3_path()).unwrap();
+        let info = infos.into_iter().find(|i| !i.instrument).unwrap();
+        let executor = Arc::new(Stalling {
+            inner: ThreadExecutor::new(),
+            stalled: AtomicBool::new(false),
+        });
+        let shared_executor: Arc<dyn MainThreadExecutor> = Arc::clone(&executor) as _;
+        let plugin = Vst3Plugin::create(shared_executor, info, 48_000, 256, None).unwrap();
+        let automated = [ow_plugin_fixtures::PARAM_GAIN];
+        let params = BTreeMap::new();
+        drop(plugin.automation_processor(&automated, &automated, &params));
+
+        executor.stalled.store(true, Ordering::Relaxed);
+        let mut processor = plugin.automation_processor(&automated, &automated, &params);
+        executor.stalled.store(false, Ordering::Relaxed);
+        // Plain gain 0.5.
+        processor.set_param(ow_plugin_fixtures::PARAM_GAIN, 0.5);
+        let (mut left, mut right) = (vec![1.0_f32; 256], vec![1.0_f32; 256]);
+        processor.process(&mut [&mut left, &mut right], &[]);
+        assert_eq!(left[ow_plugin_fixtures::GAIN_LATENCY as usize], 0.5);
+    }
 
     /// Creation that outlasts the caller's patience leaves no instance behind.
     #[test]

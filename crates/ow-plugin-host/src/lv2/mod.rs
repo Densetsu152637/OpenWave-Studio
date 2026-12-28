@@ -115,6 +115,13 @@ impl Audio {
             _plugin: plugin,
             world,
         };
+        // `livi` starts a port that declares no `lv2:default` at 0, which may be out of its
+        // bounds: give every control the default the host shows. A state restores over this.
+        for &(_, index, default) in &ports.controls {
+            audio
+                .instance
+                .set_control_input(PortIndex(index), default as f32);
+        }
         if let Some(state) = state {
             audio.restore(state)?;
         }

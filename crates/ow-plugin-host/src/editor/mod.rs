@@ -43,10 +43,10 @@ use none as platform;
 /// True when this platform can show plugin editor windows.
 pub const AVAILABLE: bool = cfg!(any(windows, target_os = "macos", target_os = "linux"));
 
-/// True when this platform can show the editors of plugins of `format`. Both formats OpenWave
-/// hosts are shown wherever editor windows exist.
-pub fn available_for(_format: Format) -> bool {
-    AVAILABLE
+/// True when this platform can show the editors of plugins of `format`: every format OpenWave
+/// hosts wherever editor windows exist, except LV2, whose plugin windows are not shown.
+pub fn available_for(format: Format) -> bool {
+    AVAILABLE && format != Format::Lv2
 }
 
 /// What happened to an editor window since the last [`EditorWindow::poll`].
@@ -126,5 +126,17 @@ impl EditorWindow {
     /// and the fixture host call it where nothing else does.
     pub fn pump_messages() {
         platform::pump_messages();
+    }
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+
+    #[test]
+    fn editors_are_offered_for_every_format_but_lv2() {
+        assert!(!available_for(Format::Lv2));
+        assert_eq!(available_for(Format::Clap), AVAILABLE);
+        assert_eq!(available_for(Format::Vst3), AVAILABLE);
     }
 }

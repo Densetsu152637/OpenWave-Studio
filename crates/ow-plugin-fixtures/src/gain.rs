@@ -16,7 +16,7 @@ use std::ffi::CStr;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
 use clack_extensions::audio_ports::{
     AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts,
@@ -175,6 +175,8 @@ pub struct GainShared<'a> {
     gain_bits: AtomicU64,
     inverted: AtomicU32,
     initialised: AtomicU32,
+    /// Set once the activation at [`REFUSED_ONCE_RATE`](crate::REFUSED_ONCE_RATE) was refused.
+    refused: AtomicBool,
 }
 
 impl GainShared<'_> {
@@ -304,9 +306,14 @@ impl<'a> PluginAudioProcessor<'a, GainShared<'a>, GainMain<'a>> for GainAudio<'a
         host: HostAudioProcessorHandle<'a>,
         _main_thread: &GainMain<'a>,
         shared: &'a GainShared<'a>,
-        _audio_config: PluginAudioConfiguration,
+        audio_config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
         shared.check(CONTEXT_MAIN);
+        if audio_config.sample_rate == f64::from(crate::REFUSED_ONCE_RATE)
+            && !shared.refused.swap(true, Ordering::Relaxed)
+        {
+            return Err(PluginError::Message("refused once"));
+        }
         Ok(Self {
             host,
             shared,

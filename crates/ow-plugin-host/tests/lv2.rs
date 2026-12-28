@@ -33,6 +33,8 @@ struct Bundles {
     per_rate: PathBuf,
     /// A plugin whose latency is its sample rate over 750.
     rate_latency: PathBuf,
+    /// The gain and a tone whose level declares no default and a minimum of 0.2.
+    no_default: PathBuf,
 }
 
 /// Builds the fixture library once and lays out the bundles.
@@ -97,7 +99,17 @@ fn bundles() -> &'static Bundles {
             lv2:portProperty lv2:reportsLatency, lv2:integer ], [\n\
             a lv2:InputPort, atom:AtomPort ; lv2:index 6 ; lv2:symbol \"midi\" ;\n\
             lv2:name \"MIDI\" ; atom:bufferType atom:Sequence ] .\n";
+        let no_default = bundle("no_default.lv2", manifest.clone());
+        let plugins = std::fs::read_to_string(source.join("ttl/plugins.ttl")).unwrap();
+        let without = plugins.replace(
+            "lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0",
+            "lv2:minimum 0.2 ; lv2:maximum 1.0",
+        );
+        assert_ne!(without, plugins, "the tone's level declaration moved");
+        std::fs::write(no_default.join("plugins.ttl"), without).unwrap();
+
         Bundles {
+            no_default,
             good: bundle("good.lv2", manifest.clone()),
             crashing: bundle("crashing.lv2", crashing.into()),
             malformed: bundle(
@@ -311,4 +323,20 @@ fn midi_and_automation() {
     assert!((at(5 * BEAT / 2) / unit - 1.8).abs() < 1e-3);
     let middle = at(3 * BEAT / 2) / unit;
     assert!((0.9..1.1).contains(&middle), "{middle}");
+}
+
+/// `livi` starts a port without `lv2:default` at 0, outside its bounds; the panel shows the
+/// host's default, so the plugin gets it too.
+#[test]
+fn a_control_without_a_declared_default_starts_at_the_host_default() {
+    let cache = PluginCache::new(std::sync::Arc::new(ThreadExecutor::new()));
+    let report = scanner().scan(&[bundles().no_default.clone()], true);
+    assert!(report.failures().is_empty(), "{:?}", report.files);
+    cache.directory().set(report.plugins());
+    let level = param(&cache, TONE, "Level");
+    let tone = cache
+        .acquire(1, TONE, &BTreeMap::new(), None, RATE, BLOCK)
+        .unwrap();
+    let value = tone.param_value(level).unwrap().expect("a control value");
+    assert!((value - 0.2).abs() < 1e-6, "{value}");
 }

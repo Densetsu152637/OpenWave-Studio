@@ -409,6 +409,9 @@ impl PoolJob {
 }
 
 /// Worker threads that share a request's tasks with the audio thread that made it.
+///
+/// Limit: the workers keep the normal scheduling class. The audio thread waits for every task it
+/// did not claim itself, so under load a preempted worker can delay the callback.
 struct ThreadPool {
     /// Set while one request uses the workers.
     busy: AtomicBool,
@@ -1289,6 +1292,9 @@ pub struct ClapPlugin {
     releases: Arc<Releases>,
     /// (sample rate, max block) the instance is activated for.
     config: Mutex<(u32, usize)>,
+    /// Cleared while `configure` activates for `config` and left so when that fails: the same
+    /// pair is then tried again instead of being taken for done.
+    configured: AtomicBool,
     destroyed: AtomicBool,
 }
 
@@ -1361,6 +1367,7 @@ impl ClapPlugin {
             latency: Arc::new(AtomicU32::new(latency)),
             releases: Releases::new(),
             config: Mutex::new((sample_rate, max_block)),
+            configured: AtomicBool::new(true),
             destroyed: AtomicBool::new(false),
         }))
     }
@@ -1637,15 +1644,16 @@ impl HostedPlugin for ClapPlugin {
     fn configure(&self, sample_rate: u32, max_block: usize) -> Result<(), PluginError> {
         {
             let mut config = lock(&self.config);
-            if *config == (sample_rate, max_block) {
+            if *config == (sample_rate, max_block) && self.configured.load(Ordering::Acquire) {
                 return Ok(());
             }
             *config = (sample_rate, max_block);
+            self.configured.store(false, Ordering::Release);
         }
         let key = self.key;
         let slot = Arc::clone(&self.slot);
         let latency = Arc::clone(&self.latency);
-        self.call(move || {
+        let done = self.call(move || {
             with_main(key, |main| {
                 let mut guard = lock(&slot);
                 if let Some(old) = guard.side.take() {
@@ -1659,7 +1667,9 @@ impl HostedPlugin for ClapPlugin {
                 latency.store(main.latency(), Ordering::Release);
                 Ok(())
             })?
-        })?
+        })?;
+        self.configured.store(done.is_ok(), Ordering::Release);
+        done
     }
 
     fn note_applied(&self, param: u32, value: f64) {

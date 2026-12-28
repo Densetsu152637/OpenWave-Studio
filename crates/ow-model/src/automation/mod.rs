@@ -3,7 +3,7 @@
 //! `src/lib/automation/`) the UI.
 //!
 //! * A lane ([`AutomationLane`]) drives one [`AutomationTarget`]: a device parameter, addressed
-//!   by device id and parameter id (the same address a hosted CLAP or VST3 plugin's parameter
+//!   by device id and parameter id (the same address a hosted plugin's parameter
 //!   uses), or a strip parameter (fader gain, pan, mute, the level of the sends to one bus).
 //! * Its breakpoints ([`AutomationPoint`]) are ordered by beat; between two of them the value
 //!   follows the first point's [`CurveShape`] bent by its `curve` tension ([`shape_value`]).

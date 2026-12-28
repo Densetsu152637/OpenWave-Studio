@@ -22,7 +22,7 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
@@ -143,6 +143,8 @@ struct GainProcessor {
     inverted: AtomicU32,
     delay: RefCell<[Vec<f32>; 2]>,
     position: Cell<usize>,
+    /// Set once the setup at [`REFUSED_ONCE_RATE`](crate::REFUSED_ONCE_RATE) was refused.
+    refused: AtomicBool,
 }
 
 impl Class for GainProcessor {
@@ -156,6 +158,7 @@ impl GainProcessor {
             inverted: AtomicU32::new(0),
             delay: RefCell::new([vec![0.0; LATENCY], vec![0.0; LATENCY]]),
             position: Cell::new(0),
+            refused: AtomicBool::new(false),
         }
     }
 
@@ -315,7 +318,14 @@ impl IAudioProcessorTrait for GainProcessor {
         crate::reported_latency()
     }
 
-    unsafe fn setupProcessing(&self, _setup: *mut ProcessSetup) -> tresult {
+    unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
+        // SAFETY: the host passes a setup that lives for the call, or null.
+        let rate = unsafe { setup.as_ref() }.map(|setup| setup.sampleRate);
+        if rate == Some(f64::from(crate::REFUSED_ONCE_RATE))
+            && !self.refused.swap(true, Ordering::Relaxed)
+        {
+            return kResultFalse;
+        }
         kResultOk
     }
 

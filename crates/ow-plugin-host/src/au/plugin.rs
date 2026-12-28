@@ -196,6 +196,9 @@ pub struct AuPlugin {
     releases: Arc<Releases>,
     /// (sample rate, max block) the unit is activated for.
     config: Mutex<(u32, usize)>,
+    /// Cleared while `configure` activates for `config` and left so when that fails: the same
+    /// pair is then tried again instead of being taken for done.
+    configured: AtomicBool,
 }
 
 fn create_instance(
@@ -268,6 +271,7 @@ impl AuPlugin {
             latency: Arc::new(AtomicU32::new(created.latency)),
             releases: Releases::new(),
             config: Mutex::new((sample_rate, max_block)),
+            configured: AtomicBool::new(true),
         }))
     }
 
@@ -440,32 +444,36 @@ impl HostedPlugin for AuPlugin {
     fn configure(&self, sample_rate: u32, max_block: usize) -> Result<(), PluginError> {
         {
             let mut config = lock(&self.config);
-            if *config == (sample_rate, max_block) {
+            if *config == (sample_rate, max_block) && self.configured.load(Ordering::Acquire) {
                 return Ok(());
             }
             *config = (sample_rate, max_block);
+            self.configured.store(false, Ordering::Release);
         }
         let slot = Arc::clone(&self.slot);
         let latency = Arc::clone(&self.latency);
         let instrument = self.info.instrument;
-        self.call(move |instance| {
-            let mut side = lock(&slot);
-            *side = None;
-            let channels = unit::activate(&instance.unit, sample_rate, max_block, instrument)?;
-            *side = Some(AudioSide::new(
-                instance.unit.clone(),
-                channels,
-                max_block,
-                instance.addresses(),
-            )?);
-            drop(side);
-            latency.store(
-                unit::latency_frames(&instance.unit, sample_rate),
-                Ordering::Release,
-            );
-            Ok(())
-        })?
-        .map_err(PluginError::Plugin)
+        let done = self
+            .call(move |instance| {
+                let mut side = lock(&slot);
+                *side = None;
+                let channels = unit::activate(&instance.unit, sample_rate, max_block, instrument)?;
+                *side = Some(AudioSide::new(
+                    instance.unit.clone(),
+                    channels,
+                    max_block,
+                    instance.addresses(),
+                )?);
+                drop(side);
+                latency.store(
+                    unit::latency_frames(&instance.unit, sample_rate),
+                    Ordering::Release,
+                );
+                Ok(())
+            })?
+            .map_err(PluginError::Plugin);
+        self.configured.store(done.is_ok(), Ordering::Release);
+        done
     }
 
     fn note_applied(&self, param: u32, value: f64) {

@@ -85,15 +85,29 @@ fn the_editor_gets_its_timer_and_descriptor_callbacks_on_the_main_thread() {
         "a timer or fd callback ran off the main thread"
     );
 
-    // Closing the editor ends the callbacks.
+    // Closing the editor hides and destroys the gui on the main thread and ends the callbacks.
+    fixture.call(hooks::RUNLOOP_RESET);
     plugin.close_editor();
+    let closed = fixture.report();
+    assert!(closed.gui > 0, "{closed:?}");
+    assert_eq!(
+        closed.off_main, 0,
+        "a teardown callback ran off the main thread"
+    );
     fixture.call(hooks::RUNLOOP_RESET);
     thread::sleep(Duration::from_millis(50));
     assert_eq!(fixture.report().timers, 0);
 
     // So does releasing the instance with its editor open.
     plugin.open_editor().unwrap();
+    fixture.call(hooks::RUNLOOP_RESET);
     cache.clear();
+    let released = fixture.report();
+    assert!(released.gui > 0, "{released:?}");
+    assert_eq!(
+        released.off_main, 0,
+        "a teardown callback ran off the main thread"
+    );
     fixture.call(hooks::RUNLOOP_RESET);
     thread::sleep(Duration::from_millis(50));
     assert_eq!(fixture.report(), RunLoopReport::default());

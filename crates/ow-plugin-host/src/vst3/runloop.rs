@@ -128,21 +128,28 @@ impl RunLoop {
             editor: self.owner.key(),
             handler: handler.to_com_ptr(),
         });
-        HUB.with(|hub| {
-            if !hub.fds.borrow().contains_key(&fd) {
-                let interest = Events {
-                    read: true,
-                    ..Events::default()
-                };
-                let watched =
-                    run_loop::add_fd(hub.owner.key(), fd, interest, Rc::new(|fd, _| ready(fd)));
-                if !watched {
+        let mut stale = None;
+        let result = HUB.with(|hub| {
+            let interest = Events {
+                read: true,
+                ..Events::default()
+            };
+            // Ask the loop, not the hub's own list: it drops a descriptor that was closed
+            // while still registered, and the number can come back as another connection.
+            if !run_loop::modify_fd(hub.owner.key(), fd, interest) {
+                let on_ready = Rc::new(|fd, _| ready(fd));
+                if !run_loop::add_fd(hub.owner.key(), fd, interest, on_ready) {
                     return kResultFalse;
                 }
+                // Handlers listed for this number watched the closed descriptor.
+                stale = hub.fds.borrow_mut().remove(&fd);
             }
             hub.fds.borrow_mut().entry(fd).or_default().push(watcher);
             kResultOk
-        })
+        });
+        // Dropped here, with nothing borrowed: releasing a handler may run plugin code.
+        drop(stale);
+        result
     }
 
     pub(super) fn unregister_event_handler(&self, handler: *mut IEventHandler) -> tresult {
@@ -227,7 +234,7 @@ impl Drop for RunLoop {
 #[cfg(test)]
 mod tests {
     use std::io::{PipeReader, Read, Write};
-    use std::os::fd::AsRawFd as _;
+    use std::os::fd::{AsRawFd as _, IntoRawFd as _};
 
     use vst3::{Class, ComWrapper};
 
@@ -288,5 +295,41 @@ mod tests {
         turn();
         assert_eq!(handlers.each_ref().map(|h| h.calls.get()), [1, 2]);
         reader.read_exact(&mut [0]).unwrap();
+    }
+
+    /// A descriptor closed without being unregistered leaves the loop; a later connection that
+    /// gets the same number must be watched again.
+    #[test]
+    fn a_reused_descriptor_number_is_watched_again() {
+        let (first_reader, _first_writer) = std::io::pipe().unwrap();
+        let fd = first_reader.into_raw_fd();
+        let (first, second) = (RunLoop::new(), RunLoop::new());
+        let handlers = [0, 0].map(|_| {
+            ComWrapper::new(Counter {
+                calls: Cell::new(0),
+            })
+        });
+        let pointers = handlers
+            .each_ref()
+            .map(|h| h.to_com_ptr::<IEventHandler>().unwrap());
+        // SAFETY: a live handler.
+        let result = unsafe { first.register_event_handler(pointers[0].as_ptr(), fd) };
+        assert_eq!(result, kResultOk);
+        // SAFETY: `fd` is owned here and not used again as the first pipe.
+        assert_eq!(unsafe { libc::close(fd) }, 0);
+        turn();
+
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        // SAFETY: both are numbers; `dup2` puts the new pipe on the old one.
+        assert_eq!(unsafe { libc::dup2(reader.as_raw_fd(), fd) }, fd);
+        // SAFETY: a live handler.
+        let result = unsafe { second.register_event_handler(pointers[1].as_ptr(), fd) };
+        assert_eq!(result, kResultOk);
+        writer.write_all(&[1]).unwrap();
+        turn();
+        assert_eq!(handlers.each_ref().map(|h| h.calls.get()), [0, 1]);
+        second.close();
+        // SAFETY: the duplicate made above, closed once.
+        unsafe { libc::close(fd) };
     }
 }

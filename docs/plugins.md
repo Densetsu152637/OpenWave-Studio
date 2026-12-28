@@ -53,7 +53,7 @@ Plugins run inside the app after scanning, for speed: a plugin that crashes whil
 
 - **Automation.** A hosted plugin's parameters can be automated like a built-in device's, for CLAP, VST3, Audio Unit and LV2 plugins, in playback and in exports. A lane stays within the range the plugin declares, and the plugin receives a new value at least every 32 frames. An open VST3 editor does not follow playing automation. A parameter that no lane drives any more goes back to the value the project holds.
 - **Thread check.** A CLAP plugin can ask the host which thread it is on (`thread-check`): the plugin main thread for its main-thread calls and editor callbacks, an audio thread inside `process` and in thread-pool tasks.
-- **Thread pool** (CLAP). A plugin may split a block's work with `request_exec`: the tasks run on up to three host worker threads and the audio thread, and the call returns when all of them have run.
+- **Thread pool** (CLAP). A plugin may split a block's work with `request_exec`: the tasks run on up to three host worker threads and the audio thread, and the call returns when all of them have run. The workers run at normal priority, not the audio thread's real-time class: on a busy machine a preempted worker can hold up the audio callback and cause dropouts.
 
 ## Editor windows
 

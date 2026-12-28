@@ -365,6 +365,7 @@ pub(super) struct Automation {
 
 /// Plain to normalised for one parameter, sampled from the controller on the main thread: the
 /// audio thread may not ask the controller.
+#[derive(Clone)]
 pub(super) struct Curve {
     pub(super) id: u32,
     /// The plain value at normalised `i / (len - 1)`; monotonic.

@@ -336,3 +336,20 @@ fn main_thread_calls_run_on_the_executors_thread_and_a_fork_has_its_own_instance
     assert_eq!(plugin.param_value(PARAM_GAIN).unwrap(), Some(1.0));
     assert_eq!(cache.len(), 1);
 }
+
+// A rate change whose activation fails must be tried again by the next compile at that rate,
+// not taken for done.
+#[test]
+fn a_failed_reactivation_is_retried_at_the_same_rate() {
+    let cache = fixture_cache();
+    let plugin = cache
+        .acquire(3, &gain_kind(), &BTreeMap::new(), None, RATE, BLOCK)
+        .unwrap();
+    let rate = ow_plugin_fixtures::REFUSED_ONCE_RATE;
+    assert!(plugin.configure(rate, BLOCK).is_err());
+    plugin.configure(rate, BLOCK).unwrap();
+    let mut processor = plugin.processor();
+    let (left, _) = run(processor.as_mut(), &impulse(), &impulse(), &[]);
+    let delayed = left.iter().position(|sample| *sample == 1.0);
+    assert_eq!(delayed, Some(ow_plugin_fixtures::GAIN_LATENCY as usize));
+}

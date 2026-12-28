@@ -81,6 +81,10 @@ pub const CRASH_ID: &str = "com.openwave.fixture.crash";
 
 /// Latency the gain effect reports and applies, in frames.
 pub const GAIN_LATENCY: u32 = 64;
+
+/// The gain fixtures refuse their first activation at this sample rate, per instance, so a test
+/// can see that a host retries a failed activation.
+pub const REFUSED_ONCE_RATE: u32 = 12_345;
 /// Parameter id of the gain effect's gain (0 to 2, default 1).
 pub const PARAM_GAIN: u32 = 1;
 /// Parameter id of the gain effect's polarity (an enumeration: 0 normal, 1 inverted).
