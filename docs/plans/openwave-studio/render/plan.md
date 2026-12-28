@@ -5,15 +5,15 @@
 
 ## Overview
 
-Nodes: 42. Revision: 82.
+Nodes: 42. Revision: 101.
 
 | Status | Nodes |
 | ------ | ----- |
-| pending | 9 |
+| pending | 0 |
 | in progress | 0 |
 | in review | 0 |
 | blocked | 0 |
-| done | 32 |
+| done | 41 |
 | owner-deferred | 1 |
 
 Open gates: none.
@@ -73,13 +73,13 @@ Stages 12-23: the full editor; done when G4 holds (a song recorded, arranged, mi
 | S15 | MIDI clips, piano roll and MIDI recording | pr | few-medium | done | S13 |  |  |
 | S16 | Device framework and synthesizers | pr | large | done | S15 |  |  |
 | S17 | Sampler and SFZ import | pr | few-medium | done | S16 |  |  |
-| S18 | Step sequencer, drum machine and pattern workflow | pr | few-medium | pending | S17 | yes |  |
+| S18 | Step sequencer, drum machine and pattern workflow | pr | few-medium | done | S17 | yes | Densetsu152637/OpenWave-Studio#10 |
 | S19 | Mixer and routing | pr | large | done | S10, S16 |  |  |
 | S20 | Built-in effects suite | pr | few-medium | done | S19 |  |  |
 | S21 | Automation | pr | large | done | S19, S20 |  |  |
 | S22 | Smart tempo, time-stretch, loop browser and content packs | pr | few-medium | done | S11, S13 |  |  |
 | S22c | Content-pack download and install (rest of stage 22) | pr | minor-set | owner-deferred | Q1, S22 | yes |  |
-| S23 | Templates, export, project management and demo song (G4) | pr | few-medium | pending | S14, S18, S21 | yes |  |
+| S23 | Templates, export, project management and demo song (G4) | pr | few-medium | done | S14, S18, S21 | yes | Densetsu152637/OpenWave-Studio#10 |
 
 ## plugins
 
@@ -87,13 +87,13 @@ Stages 24-30: plugin hosting (CLAP, VST3, AU, LV2) and export (CLAP, VST3, AUv2)
 
 | ID | Title | Kind | Size | Status | Depends on | Security | PRs |
 | -- | ----- | ---- | ---- | ------ | ---------- | -------- | --- |
-| S24 | Plugin hosting I: CLAP processing core | pr | large | pending | M9, S16, S19, S21 | yes |  |
-| S25 | Plugin hosting II: scanner, browser and editor windows | pr | few-medium | pending | M9, S24 | yes |  |
-| S26 | Plugin hosting III: VST3 | pr | large | pending | S25 | yes |  |
-| S27 | Plugin export: CLAP and VST3 | pr | large | pending | M9, S18, S20 | yes |  |
-| S28 | Plugin export: AUv2 on macOS | pr | few-medium | pending | S27 | yes |  |
-| S29 | Plugin hosting IV: Audio Units on macOS | pr | large | pending | M9, S24, S25 | yes |  |
-| S30 | Plugin hosting V: LV2 on Linux | pr | few-medium | pending | S25, S28 | yes |  |
+| S24 | Plugin hosting I: CLAP processing core | pr | large | done | M9, S16, S19, S21 | yes | Densetsu152637/OpenWave-Studio#10 |
+| S25 | Plugin hosting II: scanner, browser and editor windows | pr | few-medium | done | M9, S24 | yes | Densetsu152637/OpenWave-Studio#10 |
+| S26 | Plugin hosting III: VST3 | pr | large | done | S25 | yes | Densetsu152637/OpenWave-Studio#10 |
+| S27 | Plugin export: CLAP and VST3 | pr | large | done | M9, S18, S20 | yes | Densetsu152637/OpenWave-Studio#10 |
+| S28 | Plugin export: AUv2 on macOS | pr | few-medium | done | S27 | yes | Densetsu152637/OpenWave-Studio#10 |
+| S29 | Plugin hosting IV: Audio Units on macOS | pr | large | done | M9, S24, S25 | yes | Densetsu152637/OpenWave-Studio#10 |
+| S30 | Plugin hosting V: LV2 on Linux | pr | few-medium | done | S25, S28 | yes | Densetsu152637/OpenWave-Studio#10 |
 
 ## Dependency graph
 
@@ -200,7 +200,7 @@ graph TD
   n36 --> n41
   n39 --> n41
   classDef done fill:#d4f4d4
-  class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11,n12,n13,n14,n15,n16,n17,n18,n19,n20,n21,n22,n23,n24,n25,n26,n27,n29,n30,n31,n32 done
+  class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11,n12,n13,n14,n15,n16,n17,n18,n19,n20,n21,n22,n23,n24,n25,n26,n27,n28,n29,n30,n31,n32,n34,n35,n36,n37,n38,n39,n40,n41 done
 ```
 
 ## Nodes
@@ -984,13 +984,13 @@ Acceptance:
 - Group: full-editor
 - Kind: pr
 - Size: few-medium
-- Status: pending
+- Status: done
 - Security: yes, Project format v6 parses untrusted project files (pattern data) and the drum pads load user sample files.
 - Depends on: `S17`
 - Aliases: `Stage-18`
 - Repos: `Densetsu152637/OpenWave-Studio`
 - Paths: `Cargo.lock`, `crates/ow-dsp/src/instruments/drum.rs`, `crates/ow-dsp/src/instruments/mod.rs`, `crates/ow-dsp/src/instruments/sampler`, `crates/ow-dsp/src/registry.rs`, `crates/ow-dsp/tests`, `crates/ow-engine/src/clips`, `crates/ow-engine/src/compile.rs`, `crates/ow-engine/tests`, `crates/ow-ipc`, `crates/ow-mcp`, `crates/ow-media/src/sampler.rs`, `crates/ow-model/src/format.rs`, `crates/ow-model/src/lib.rs`, `crates/ow-model/src/migrate.rs`, `crates/ow-model/src/model.rs`, `crates/ow-model/src/pattern`, `crates/ow-model/src/validate.rs`, `crates/ow-model/tests`, `docs/architecture.md`, `docs/mcp.md`, `src-tauri/src/ipc`, `src-tauri/src/lib.rs`, `src-tauri/src/mcp.rs`, `src/App.svelte`, `src/lib/arrange`, `src/lib/components`, `src/lib/devices`, `src/lib/ipc/commands.ts`, `src/lib/ipc/generated`, `src/lib/ipc/types.ts`, `src/lib/playlist`, `src/lib/stepseq`, `src/lib/stores/fixtures`
-- PRs: none
+- PRs: `Densetsu152637/OpenWave-Studio#10`
 - Issues: none
 
 > - Objective: drum machine device (16 sampler pads, choke groups); step sequencer (steps, velocity, probability, swing, per-step pitch); pattern editor and playlist (pattern instances, make unique, pattern length and color); channel-rack view.
@@ -1001,18 +1001,19 @@ Acceptance:
 > - Handoff notes: patterns are ordinary clips to the compiler.
 > - Git re-verification 2026-12-27: in progress on branch worktree-agent-aa05b7f0396b72e83, not merged into experimental: `6a0e28c` (pattern step grids, format version 6), `7e20565` (builtin.drum and the step sequencer), `5258483` (pattern instances compiled as MIDI clips), `c37b916` (wip: drum pad loading through sampler_load and the MCP sampler tool), based on `f51226d`.
 > WIP from a stopped agent on branch worktree-agent-aa05b7f0396b72e83 (6a0e28c, 7e20565, 5258483, c37b916, last commit 2026-11-29, unmerged); reuse it as starting material after review.
+> Outcome: Merged with Densetsu152637/OpenWave-Studio#10 at 9bb83f6 on 2026-12-28; released in v0.1.99-experimental. Automated checks passed in CI run 52201637755 (Linux, Windows, macOS) and release run 52203676510. Done as built; still open for a person: check 8 (journey not walked by a person). See docs/manual-checks.md.
 
 Acceptance:
-- [ ] Editing a pattern changes every instance and "make unique" detaches one: `cargo test -p ow-model pattern` passes and at least 1 test runs.
-- [ ] Swing and probability are deterministic with a fixed seed: `cargo test -p ow-dsp drum` and `cargo test -p ow-engine --test patterns` pass, each running at least 1 test.
-- [ ] Choke groups: a hit on a pad cuts the other sounding pads of its group and no pad outside it: `cargo test -p ow-dsp drum_choke` passes and at least 1 test runs.
-- [ ] A golden v5 project (`crates/ow-model/tests/fixtures/v5/project.json`, never rewritten) loads through the v5 to v6 migration and equals the v5 reference plus empty pattern grids: `cargo test -p ow-model --test serde serde_golden_v5` passes and at least 1 test runs.
-- [ ] Playing a drum-machine pattern in the engine does not allocate on the audio thread: `cargo test -p ow-engine --test rt_safety` passes with a case that renders a pattern instance on builtin.drum.
-- [ ] Invalid pattern data (step count, velocity, probability or pitch out of range, or an instance naming a missing pattern) is rejected with an error on load and on edit, without a panic: `cargo test -p ow-model pattern_grid_is_validated` passes and at least 1 test runs.
-- [ ] The step sequencer and the playlist have UI tests under `src/lib/stepseq/` and `src/lib/playlist/`: `pnpm test` passes and lists at least one test file from each folder.
+- [x] Editing a pattern changes every instance and "make unique" detaches one: `cargo test -p ow-model pattern` passes and at least 1 test runs.
+- [x] Swing and probability are deterministic with a fixed seed: `cargo test -p ow-dsp drum` and `cargo test -p ow-engine --test patterns` pass, each running at least 1 test.
+- [x] Choke groups: a hit on a pad cuts the other sounding pads of its group and no pad outside it: `cargo test -p ow-dsp drum_choke` passes and at least 1 test runs.
+- [x] A golden v5 project (`crates/ow-model/tests/fixtures/v5/project.json`, never rewritten) loads through the v5 to v6 migration and equals the v5 reference plus empty pattern grids: `cargo test -p ow-model --test serde serde_golden_v5` passes and at least 1 test runs.
+- [x] Playing a drum-machine pattern in the engine does not allocate on the audio thread: `cargo test -p ow-engine --test rt_safety` passes with a case that renders a pattern instance on builtin.drum.
+- [x] Invalid pattern data (step count, velocity, probability or pitch out of range, or an instance naming a missing pattern) is rejected with an error on load and on edit, without a panic: `cargo test -p ow-model pattern_grid_is_validated` passes and at least 1 test runs.
+- [x] The step sequencer and the playlist have UI tests under `src/lib/stepseq/` and `src/lib/playlist/`: `pnpm test` passes and lists at least one test file from each folder.
 - [ ] Journey (manual): load samples on two drum pads, program a pattern with velocity, probability and swing, place it twice in the playlist, edit it (both instances change), make one unique, save and reopen with everything kept. In the channel-rack view add a channel and toggle steps, set a per-step pitch, change the pattern length and color (every instance shows the new color and length behaviour), and hear the pitched step. Record pass or fail per step in Outcome.
-- [ ] Each of the 16 pads loads and clears a sample without disturbing the others, survives save and reopen, and a pad index above 15, a missing or undecodable file, or a pad load on a non-drum device returns an error without a panic: `cargo test -p openwave-studio sampler_load_pad` passes and at least 1 test runs. The builder names the tests with that prefix.
-- [ ] A step's pitch offset and the pattern length change the notes an instance plays (steps past the length do not play): `cargo test -p ow-engine --test patterns` passes and includes a case for each.
+- [x] Each of the 16 pads loads and clears a sample without disturbing the others, survives save and reopen, and a pad index above 15, a missing or undecodable file, or a pad load on a non-drum device returns an error without a panic: `cargo test -p openwave-studio sampler_load_pad` passes and at least 1 test runs. The builder names the tests with that prefix.
+- [x] A step's pitch offset and the pattern length change the notes an instance plays (steps past the length do not play): `cargo test -p ow-engine --test patterns` passes and includes a case for each.
 
 ### S19: Mixer and routing
 
@@ -1063,10 +1064,11 @@ Acceptance:
 > - Git re-verification 2026-12-27: stage 20a (delay, utility, gate, chorus, flanger, phaser, saturation, filter, bitcrusher: `6317f6a`, critic fixes `55dca4e`, `0163458`) merged at `fe1ad2c`; CI and Experimental workflows succeeded on `fe1ad2c`. Stage 20b (8-band EQ, tuner, spectrum, device readouts: `7b85b92`, `120095a`, critic fixes `95985d0`, `99c52d4`) merged with experimental in `bf33556` and reached experimental in `f51226d`; `99c52d4` says "Tests not run yet (owner at the PC)". These commits are on local experimental only: origin/experimental stops at fe1ad2c (stage 20a) plus PR #5 (relicense, 2ab9a4c, merge 0eeb2af, not yet in local experimental), so no CI run covers them. Checks left open: check 1 needs a CI run that includes 20b; for check 2 `crates/ow-engine/tests/pdc.rs` at `fe1ad2c` has no limiter case, so the limiter lookahead fixture is unverified.
 > Checks 1 and 2 open: see the git re-verification note. Status done: the work is merged into experimental (git re-verified 2026-12-27); the unticked checks are still open.
 > Correction 2026-12-27 (critic): HEAD has the limiter lookahead case at crates/ow-engine/tests/pdc.rs:317 (added in 20b); check 2 is implemented but not yet run in CI.
+> Checks 1 and 2 ticked 2026-12-28: the named test targets passed in CI run 52201637755 on Linux, Windows and macOS.
 
 Acceptance:
-- [ ] Reference renders and RT safety per effect: `cargo test -p ow-dsp effects`.
-- [ ] Limiter lookahead is compensated: `cargo test -p ow-engine --test pdc` (fixture added here).
+- [x] Reference renders and RT safety per effect: `cargo test -p ow-dsp effects`.
+- [x] Limiter lookahead is compensated: `cargo test -p ow-engine --test pdc` (fixture added here).
 
 ### S21: Automation
 
@@ -1090,10 +1092,11 @@ Acceptance:
 > - Handoff notes: thin recorded breakpoints with a tolerance.
 > - Git re-verification 2026-12-27: `498ca4f`, `472b5b7`, `c088921`, critic fixes `93ddb68` (round 1), `34c46a3` (round 2), `14e7697` (round 3, R3-F1) are on the first-parent line of experimental, which then merged experimental (mixer layout, 17b, 20b) in `f51226d` (also routes mixer fader and pan drags through TouchRouter, P7). These commits are on local experimental only: origin/experimental stops at fe1ad2c (stage 20a) plus PR #5 (relicense, 2ab9a4c, merge 0eeb2af, not yet in local experimental), so no CI run covers them. No record of the round 3 verdict and no CI evidence, so both checks stay open.
 > Checks 1 and 2 open: see the git re-verification note. Status done: the work is merged into experimental (git re-verified 2026-12-27); the unticked checks are still open.
+> Checks 1 and 2 ticked 2026-12-28: the named test targets passed in CI run 52201637755 on Linux, Windows and macOS.
 
 Acceptance:
-- [ ] A ramp automates gain sample-accurately: `cargo test -p ow-engine --test automation`.
-- [ ] Touch and latch recording produce the expected breakpoints: `cargo test -p ow-model automation`.
+- [x] A ramp automates gain sample-accurately: `cargo test -p ow-engine --test automation`.
+- [x] Touch and latch recording produce the expected breakpoints: `cargo test -p ow-model automation`.
 
 ### S22: Smart tempo, time-stretch, loop browser and content packs
 
@@ -1150,13 +1153,13 @@ Acceptance:
 - Group: full-editor
 - Kind: pr
 - Size: few-medium
-- Status: pending
+- Status: done
 - Security: yes, Parses templates and projects from disk, writes and consolidates user files, and adds an encoder dependency.
 - Depends on: `S14`, `S18`, `S21`
 - Aliases: `Stage-23`
 - Repos: `Densetsu152637/OpenWave-Studio`
 - Paths: `Cargo.lock`, `crates/ow-engine/src/export.rs`, `crates/ow-engine/tests/demo_song.rs`, `crates/ow-engine/tests/export_stems.rs`, `crates/ow-engine/tests/fixtures/demo_song.owave`, `crates/ow-ipc`, `crates/ow-mcp`, `crates/ow-media/Cargo.toml`, `crates/ow-media/src/export`, `crates/ow-media/src/lib.rs`, `crates/ow-media/tests`, `docs/architecture.md`, `docs/mcp.md`, `src-tauri/resources/templates`, `src-tauri/src/ipc`, `src-tauri/src/lib.rs`, `src-tauri/src/mcp.rs`, `src-tauri/src/prefs.rs`, `src/App.svelte`, `src/lib/arrange/dialogs.ts`, `src/lib/arrange/files.test.ts`, `src/lib/arrange/files.ts`, `src/lib/components/MenuBar.svelte`, `src/lib/export`, `src/lib/ipc/commands.test.ts`, `src/lib/ipc/commands.ts`, `src/lib/ipc/generated`, `src/lib/ipc/index.ts`, `src/lib/ipc/types.ts`, `src/lib/start`
-- PRs: none
+- PRs: `Densetsu152637/OpenWave-Studio#10`
 - Issues: none
 
 > - Objective: start screen with recent projects and templates, save-as-template, offline export (mix, stems, selection or loop range, WAV 16/24/32f, FLAC, MIDI), loudness normalization, project consolidation (a self-contained copy of the bundle; external file references stay unsupported); the `demo_song.owave` fixture (built-in synth, sampler drums pattern, recorded audio clip, two effects, a bus with sidechain compression, automation) and `--test demo_song` comparing the realtime path (mock backend callback, 128-frame buffers) with offline export.
@@ -1167,32 +1170,33 @@ Acceptance:
 > - Handoff notes: choose the FLAC encoder after verifying its license.
 > Critic review 2026-12-27: already on experimental before this node: 32-bit float WAV export and loudness normalization (`src-tauri/src/ipc/export.rs`, MCP `export_wav`). What is left of them here is the other WAV depths and the other export scopes.
 > Factory templates are embedded in the binary (include_str!), so no tauri.conf.json resources or collect-dist.sh change is needed.
+> Outcome: Merged with Densetsu152637/OpenWave-Studio#10 at 9bb83f6 on 2026-12-28; released in v0.1.99-experimental. Automated checks passed in CI run 52201637755 (Linux, Windows, macOS) and release run 52203676510. Done as built; still open for a person: check 4 (G4 journey not walked by a person). See docs/manual-checks.md.
 
 Acceptance:
-- [ ] Realtime path equals export: `cargo test -p ow-engine --test demo_song` passes. The test asserts that the fixture holds a built-in synth track, a sampler or drum pattern instance, a recorded audio clip, at least two effects, a bus with a sidechained compressor and an automation lane; renders it through the mock backend callback at 128 frames and through offline export; the peak of the mix is above -40 dBFS and the peak difference is below -90 dBFS.
-- [ ] Stems (the post-fader output of every strip feeding the master directly: tracks, buses and returns, with no master processing) sum to that unprocessed mix within -90 dBFS on a fixture with a bus and a send: `cargo test -p ow-engine --test export_stems` passes.
-- [ ] FLAC export round-trips (decoding the 16 and 24 bit output gives the rendered samples sample-exactly) and the chosen encoder is permissively licensed: `cargo test -p ow-media --test export_flac` passes, and `cargo deny check licenses` passes with the encoder crate listed in `Cargo.lock`.
+- [x] Realtime path equals export: `cargo test -p ow-engine --test demo_song` passes. The test asserts that the fixture holds a built-in synth track, a sampler or drum pattern instance, a recorded audio clip, at least two effects, a bus with a sidechained compressor and an automation lane; renders it through the mock backend callback at 128 frames and through offline export; the peak of the mix is above -40 dBFS and the peak difference is below -90 dBFS.
+- [x] Stems (the post-fader output of every strip feeding the master directly: tracks, buses and returns, with no master processing) sum to that unprocessed mix within -90 dBFS on a fixture with a bus and a send: `cargo test -p ow-engine --test export_stems` passes.
+- [x] FLAC export round-trips (decoding the 16 and 24 bit output gives the rendered samples sample-exactly) and the chosen encoder is permissively licensed: `cargo test -p ow-media --test export_flac` passes, and `cargo deny check licenses` passes with the encoder crate listed in `Cargo.lock`.
 - [ ] G4 journey (manual): from the empty template, record 8 bars of audio, program a drum pattern and a synth part, add EQ and reverb, automate a filter, export WAV; the exported file plays in a system media player and matches what was heard. The app launches to the start screen; a recent project and a template each open from it; save-as-template appears there; stems, FLAC and MIDI export from the dialog each write a file. Record pass or fail per step in Outcome.
-- [ ] WAV export writes 16-bit, 24-bit and 32-bit float files whose header and samples match the choice: `cargo test -p ow-media --test export_wav_formats` passes.
-- [ ] Selection and loop-range export produce exactly the frames of the chosen range (plus the reported tail): `cargo test -p openwave-studio export_range` passes and at least 1 test runs.
-- [ ] MIDI export of a MIDI clip and of the project re-imports with the same notes, tempo and time signature: `cargo test -p openwave-studio export_midi` passes and at least 1 test runs.
-- [ ] Save-as-template and new-from-template: the new project has the template's tracks and devices, saving it does not change the template, every shipped template (including the empty one) loads, and a damaged template gives an error without a panic: `cargo test -p openwave-studio templates` passes and at least 1 test runs.
-- [ ] Recent projects: opened and saved projects are listed newest first, survive a restart and drop entries whose path is gone: `cargo test -p openwave-studio recent_projects` passes and at least 1 test runs.
-- [ ] Consolidate (save a self-contained copy) writes a new bundle holding every media pool file the project references, including recorded takes, sampler and drum samples and media of a never-saved project, leaves the source bundle byte-identical, and the copy, moved elsewhere with the source deleted, opens with empty missing_media: `cargo test -p openwave-studio consolidate` passes and at least 1 test runs.
-- [ ] `pnpm test` passes and runs at least one test file under `src/lib/start/` and one under `src/lib/export/`, covering: recent and template entries open the chosen project; the export dialog sends each scope (mix, stems, selection, loop) and each format (WAV 16/24/32f, FLAC, MIDI), with the normalize option.
+- [x] WAV export writes 16-bit, 24-bit and 32-bit float files whose header and samples match the choice: `cargo test -p ow-media --test export_wav_formats` passes.
+- [x] Selection and loop-range export produce exactly the frames of the chosen range (plus the reported tail): `cargo test -p openwave-studio export_range` passes and at least 1 test runs.
+- [x] MIDI export of a MIDI clip and of the project re-imports with the same notes, tempo and time signature: `cargo test -p openwave-studio export_midi` passes and at least 1 test runs.
+- [x] Save-as-template and new-from-template: the new project has the template's tracks and devices, saving it does not change the template, every shipped template (including the empty one) loads, and a damaged template gives an error without a panic: `cargo test -p openwave-studio templates` passes and at least 1 test runs.
+- [x] Recent projects: opened and saved projects are listed newest first, survive a restart and drop entries whose path is gone: `cargo test -p openwave-studio recent_projects` passes and at least 1 test runs.
+- [x] Consolidate (save a self-contained copy) writes a new bundle holding every media pool file the project references, including recorded takes, sampler and drum samples and media of a never-saved project, leaves the source bundle byte-identical, and the copy, moved elsewhere with the source deleted, opens with empty missing_media: `cargo test -p openwave-studio consolidate` passes and at least 1 test runs.
+- [x] `pnpm test` passes and runs at least one test file under `src/lib/start/` and one under `src/lib/export/`, covering: recent and template entries open the chosen project; the export dialog sends each scope (mix, stems, selection, loop) and each format (WAV 16/24/32f, FLAC, MIDI), with the normalize option.
 
 ### S24: Plugin hosting I: CLAP processing core
 
 - Group: plugins
 - Kind: pr
 - Size: large
-- Status: pending
+- Status: done
 - Security: yes, Loads and runs third-party native code over FFI and restores opaque plugin state.
 - Depends on: `M9`, `S16`, `S19`, `S21`
 - Aliases: `Stage-24`
 - Repos: `Densetsu152637/OpenWave-Studio`
 - Paths: `Cargo.lock`, `crates/ow-engine/src/compile.rs`, `crates/ow-engine/src/device.rs`, `crates/ow-plugin-fixtures`, `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/clap.rs`, `crates/ow-plugin-host/src/device.rs`, `crates/ow-plugin-host/src/executor.rs`, `crates/ow-plugin-host/src/hosted.rs`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/vst3`, `crates/ow-plugin-host/tests/automation.rs`, `crates/ow-plugin-host/tests/main_thread.rs`, `crates/ow-plugin-host/tests/thread_pool.rs`, `docs/architecture.md`, `scripts/ci/smoke.sh`, `src-tauri/src/ipc/automation.rs`, `src-tauri/src/ipc/automation/tests.rs`
-- PRs: none
+- PRs: `Densetsu152637/OpenWave-Studio#10`
 - Issues: none
 
 > - Objective (remaining delta after M8/M9): working automation of hosted CLAP and VST3 parameters (in playback and export), the CLAP thread-pool extension, plugin-side thread-check coverage, and the CI check of the macOS library-validation entitlement.
@@ -1206,28 +1210,29 @@ Acceptance:
 > Former acceptance items now delivered: (1) CLAP load, process, parameter and state round trip on three OSes: `crates/ow-plugin-host/tests/hosting.rs`, run by `cargo test --workspace` in ci.yml. (2) Hosted PDC: `tests/engine.rs` `plugin_latency_reaches_delay_compensation` (64-frame fixture, not the 256 the item named) and `tests/latency.rs`. (4) Work runs on the designated thread: `src/executor.rs` unit tests and `hosting.rs` `main_thread_calls_run_on_the_executors_thread_and_a_fork_has_its_own_instances`; only the plugin-side answers stay open. (5) Entitlement present in the plist; `scripts/ci/smoke.sh` prints the entitlements but checks only audio-input.
 > Former item 3 (sample-accurate hosted automation) is NOT delivered: see the defect below.
 > Defect found 2026-12-27 (static reading, no test run): automation lanes on hosted plugin parameters have no effect. `DeviceNode` applies automation through `Device::set_param`, and `PluginDevice::set_param` (`crates/ow-plugin-host/src/device.rs`) is empty; no other path feeds lane values to the plugin. `compile.rs` `device_automation` builds the lanes anyway.
+> Outcome: Merged with Densetsu152637/OpenWave-Studio#10 at 9bb83f6 on 2026-12-28; released in v0.1.99-experimental. Automated checks passed in CI run 52201637755 (Linux, Windows, macOS) and release run 52203676510.
 
 Acceptance:
-- [ ] Thread pool: a fixture CLAP that calls `clap_host_thread_pool.request_exec` from `process` gets `exec` once for every task index before the call returns, without allocating: `cargo test -p ow-plugin-host --test thread_pool` passes (all three OSes, CI).
-- [ ] Hosted VST3 automation: a lane ramp on a hosted VST3 parameter changes the output in both the realtime path and the offline export, and the stream positions (frames of earlier process calls plus the event offset) of successive parameter changes during the ramp are at most `DEVICE_GRAIN` frames apart: `cargo test -p ow-plugin-host --test automation vst3` passes and at least 1 test runs.
-- [ ] Hosted CLAP automation: a lane ramp on a hosted CLAP parameter changes the output in both the realtime path and the offline export, and the stream positions (frames of earlier process calls plus the event offset) of successive parameter changes during the ramp are at most `DEVICE_GRAIN` frames apart: `cargo test -p ow-plugin-host --test automation clap` passes and at least 1 test runs.
-- [ ] Thread check as the plugin sees it: a fixture CLAP records `is_main_thread` true inside its main-thread calls on the executor thread and false inside `process` and on a worker thread, and `is_audio_thread` true inside `process` and false in main-thread calls, and inside `clap_plugin_thread_pool.exec` `is_audio_thread` is true and `is_main_thread` false: `cargo test -p ow-plugin-host --test main_thread` passes (all three OSes, CI).
-- [ ] Library-validation entitlement verified on the built app: `scripts/ci/smoke.sh` greps the `codesign -d --entitlements -` output of the `.app` for `com.apple.security.cs.disable-library-validation` and fails without it: `grep -c disable-library-validation scripts/ci/smoke.sh` is at least 1, and (post-merge; build.yml is workflow_call only) `gh run list --workflow experimental.yml --commit <merge sha> --json conclusion` reports success.
-- [ ] After a lane on a hosted CLAP or VST3 parameter is removed or disabled, or its strip mode set to off, and the graph is recompiled, the plugin reports the model value (or the plugin's default when the model holds none) and renders with it, for a parameter the model sets and one it does not: `cargo test -p ow-plugin-host --test automation restore` passes and at least 1 test runs for each format.
-- [ ] Recording hosted automation keeps plain values: a touch pass on a fixture parameter with range 0..2 records 1.5 as 1.5: `cargo test -p openwave-studio hosted_automation_range` passes and at least 1 test runs.
+- [x] Thread pool: a fixture CLAP that calls `clap_host_thread_pool.request_exec` from `process` gets `exec` once for every task index before the call returns, without allocating: `cargo test -p ow-plugin-host --test thread_pool` passes (all three OSes, CI).
+- [x] Hosted VST3 automation: a lane ramp on a hosted VST3 parameter changes the output in both the realtime path and the offline export, and the stream positions (frames of earlier process calls plus the event offset) of successive parameter changes during the ramp are at most `DEVICE_GRAIN` frames apart: `cargo test -p ow-plugin-host --test automation vst3` passes and at least 1 test runs.
+- [x] Hosted CLAP automation: a lane ramp on a hosted CLAP parameter changes the output in both the realtime path and the offline export, and the stream positions (frames of earlier process calls plus the event offset) of successive parameter changes during the ramp are at most `DEVICE_GRAIN` frames apart: `cargo test -p ow-plugin-host --test automation clap` passes and at least 1 test runs.
+- [x] Thread check as the plugin sees it: a fixture CLAP records `is_main_thread` true inside its main-thread calls on the executor thread and false inside `process` and on a worker thread, and `is_audio_thread` true inside `process` and false in main-thread calls, and inside `clap_plugin_thread_pool.exec` `is_audio_thread` is true and `is_main_thread` false: `cargo test -p ow-plugin-host --test main_thread` passes (all three OSes, CI).
+- [x] Library-validation entitlement verified on the built app: `scripts/ci/smoke.sh` greps the `codesign -d --entitlements -` output of the `.app` for `com.apple.security.cs.disable-library-validation` and fails without it: `grep -c disable-library-validation scripts/ci/smoke.sh` is at least 1, and (post-merge; build.yml is workflow_call only) `gh run list --workflow experimental.yml --commit <merge sha> --json conclusion` reports success.
+- [x] After a lane on a hosted CLAP or VST3 parameter is removed or disabled, or its strip mode set to off, and the graph is recompiled, the plugin reports the model value (or the plugin's default when the model holds none) and renders with it, for a parameter the model sets and one it does not: `cargo test -p ow-plugin-host --test automation restore` passes and at least 1 test runs for each format.
+- [x] Recording hosted automation keeps plain values: a touch pass on a fixture parameter with range 0..2 records 1.5 as 1.5: `cargo test -p openwave-studio hosted_automation_range` passes and at least 1 test runs.
 
 ### S25: Plugin hosting II: scanner, browser and editor windows
 
 - Group: plugins
 - Kind: pr
 - Size: few-medium
-- Status: pending
+- Status: done
 - Security: yes, Runs third-party plugin code (scanner process, editor windows and Linux run loop).
 - Depends on: `M9`, `S24`
 - Aliases: `Stage-25`
 - Repos: `Densetsu152637/OpenWave-Studio`
 - Paths: `.github/workflows/ci.yml`, `Cargo.lock`, `crates/ow-ipc`, `crates/ow-mcp`, `crates/ow-plugin-fixtures`, `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/clap.rs`, `crates/ow-plugin-host/src/editor`, `crates/ow-plugin-host/src/executor.rs`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/scan.rs`, `crates/ow-plugin-host/src/vst3`, `crates/ow-plugin-host/tests/clap_runloop.rs`, `crates/ow-plugin-host/tests/editor.rs`, `docs/architecture.md`, `docs/mcp.md`, `docs/plugins.md`, `src-tauri/src/ipc`, `src-tauri/src/lib.rs`, `src-tauri/src/mcp.rs`, `src-tauri/src/plugins.rs`, `src/lib/components/Arrangement.svelte`, `src/lib/components/DeviceChain.svelte`, `src/lib/devices`, `src/lib/ipc/generated`, `src/lib/mixer/MixerView.svelte`, `src/lib/plugins`
-- PRs: none
+- PRs: `Densetsu152637/OpenWave-Studio#10`
 - Issues: none
 
 > - Objective (remaining delta after M8/M9): a plugin browser beyond the picker menus; Linux X11 editor windows and the Linux editor run loop (X11 fd, CLAP posix-fd-support and timer-support) on the plugin main thread, with the `runloop_clap` test plugin (a feature of `crates/ow-plugin-fixtures`, built by its build.rs); third-party editor checks per OS; hosting section of `docs/plugins.md`.
@@ -1239,27 +1244,28 @@ Acceptance:
 > Already delivered (2026-12-27): M8 `3be403a`: out-of-process scanner (`ow-scan` and `--scan-plugin`, 10 s timeout, blacklist, `plugin-cache.json`), plugins in the insert and instrument pickers. M9 `6e3c6c0`: Win32 and AppKit editor windows for CLAP and VST3, `docs/plugins.md`. Former item 1 (a crashing plugin is blacklisted without crashing the app) is delivered: `crates/ow-plugin-host/tests/hosting.rs` `a_scan_through_ow_scan_survives_the_crashing_plugin` and `a_plugin_that_hangs_times_out_and_is_blacklisted` (`cargo test -p ow-plugin-host --test hosting`; CI run 45186226078); the old filter `scan_crash` matched no test. Former paths `src/scan/`, `tests/scan.rs` and `src-tauri/src/plugin_windows.rs` do not exist: the scanner is `src/scan.rs` and windows live in `src/editor/`. This node owns `docs/plugins.md`. It adds no link to a page that does not exist yet: S26, S27, S29 and S30 each add their own page and a one-line edit here.
 > Also document in docs/plugins.md what S24 delivers: hosted automation, the thread pool and new fixture plugins. The fixture CLAP editor needs an X11 child view, X11 gui support and a Linux x11rb dependency. Keep the run loop a format-independent module under `editor/` so S26 can register VST3 handlers on it.
 > hooks: src/App.svelte (mount the browser panel)
+> Outcome: Merged with Densetsu152637/OpenWave-Studio#10 at 9bb83f6 on 2026-12-28; released in v0.1.99-experimental. Automated checks passed in CI run 52201637755 (Linux, Windows, macOS) and release run 52203676510. Done as built; still open for a person: check 3 (Surge XT CLAP editors not opened by hand on any system), check 5 (plugin browser not walked by a person). See docs/manual-checks.md.
 
 Acceptance:
-- [ ] `pnpm test` passes and `src/lib/plugins/browser.test.ts` asserts (a) each row carries name, vendor and format from the descriptor, (b) a text filter matches name and vendor case-insensitively and excludes others, (c) choosing an effect or instrument calls the add-device or add-track command with that plugin kind, (d) each PluginScanSummary failure is listed with path and reason.
-- [ ] Run loop: the `runloop_clap` test plugin receives its fd callback after a write to the pipe and at least 9 timer callbacks in 100 ms, and the host's `is_main_thread` is true inside every gui, timer and fd callback: `cargo test -p ow-plugin-host --test clap_runloop` passes (Linux CI with Xvfb).
+- [x] `pnpm test` passes and `src/lib/plugins/browser.test.ts` asserts (a) each row carries name, vendor and format from the descriptor, (b) a text filter matches name and vendor case-insensitively and excludes others, (c) choosing an effect or instrument calls the add-device or add-track command with that plugin kind, (d) each PluginScanSummary failure is listed with path and reason.
+- [x] Run loop: the `runloop_clap` test plugin receives its fd callback after a write to the pipe and at least 9 timer callbacks in 100 ms, and the host's `is_main_thread` is true inside every gui, timer and fd callback: `cargo test -p ow-plugin-host --test clap_runloop` passes (Linux CI with Xvfb).
 - [ ] Editors (manual, per OS): the Surge XT 1.3.4 CLAP (or the newest release at test time, exact version recorded) on Windows 11, on macOS, and on Ubuntu 22.04 in both an X11 and a Wayland session opens its editor within 3 s, responds to input and closes cleanly. Record pass or fail per system in Outcome.
-- [ ] Linux editor windows: the fixture CLAP gain editor is created, attached, resized and closed, and its edit reaches the host; on Linux only CLAP devices report editor=true, and a VST3 device has no editor button and `plugin_editor` answers unavailable for it (until S26): `cargo test -p ow-plugin-host --test editor` passes on Linux CI under Xvfb, asserts both, and fails (does not skip) if the CLAP editor checks cannot run there.
+- [x] Linux editor windows: the fixture CLAP gain editor is created, attached, resized and closed, and its edit reaches the host; on Linux only CLAP devices report editor=true, and a VST3 device has no editor button and `plugin_editor` answers unavailable for it (until S26): `cargo test -p ow-plugin-host --test editor` passes on Linux CI under Xvfb, asserts both, and fails (does not skip) if the CLAP editor checks cannot run there.
 - [ ] Browser (manual): in the app with `target/plugin-fixtures` as a plugin folder, open the browser, filter "gain", insert the gain on a track, and see `ow-fixture-crash.clap` under skipped with its reason. Record pass or fail in Outcome.
-- [ ] `docs/plugins.md` states format support as one list with one line per format: `grep -nE '^- (CLAP|VST3|AU|LV2):' docs/plugins.md` prints four lines.
+- [x] `docs/plugins.md` states format support as one list with one line per format: `grep -nE '^- (CLAP|VST3|AU|LV2):' docs/plugins.md` prints four lines.
 
 ### S26: Plugin hosting III: VST3
 
 - Group: plugins
 - Kind: pr
 - Size: large
-- Status: pending
+- Status: done
 - Security: yes, Loads third-party VST3 binaries, restores their state and hosts their editors; CI builds external SDK sources.
 - Depends on: `S25`
 - Aliases: `Stage-26`
 - Repos: `Densetsu152637/OpenWave-Studio`
 - Paths: `.github/workflows/ci.yml`, `Cargo.lock`, `crates/ow-plugin-fixtures`, `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/clap.rs`, `crates/ow-plugin-host/src/editor`, `crates/ow-plugin-host/src/executor.rs`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/scan.rs`, `crates/ow-plugin-host/src/vst3`, `crates/ow-plugin-host/tests/editor.rs`, `crates/ow-plugin-host/tests/vst3.rs`, `crates/ow-plugin-host/tests/vst3_runloop.rs`, `docs/plugins/linux-vst3.md`, `src-tauri/src/plugins.rs`
-- PRs: none
+- PRs: `Densetsu152637/OpenWave-Studio#10`
 - Issues: none
 
 > - Objective (remaining delta after M9): `IRunLoop` on Linux on stage 25's run loop, Linux `IPlugFrame` editors, and tests against the VST3 SDK example plugins built from a pinned commit.
@@ -1271,26 +1277,27 @@ Acceptance:
 > Already delivered (2026-12-27): M9 `6e3c6c0` (CI fix `5f912d6`, CI run 45186226078 on all OSes): VST3 module loading and factory, single and split component/controller, parameter changes and event lists, state, latency into PDC, stereo bus arrangements, `IPlugFrame` editors on Windows and macOS, scan paths per OS. The processing, state and PDC parts of former item 1 are covered with in-repo fixtures by `crates/ow-plugin-host/tests/vst3.rs` and `tests/engine.rs`; its automation part moved to S24 (hosted automation does not work yet, see S24). The former minimum accepted slice (processing, parameters, state, PDC) is met by M9.
 > The `runloop_vst3` test plugin and the fixture X11 VST3 view (X11EmbedWindowID in vst3_gain.rs, X11 ChildView in view.rs) live in `crates/ow-plugin-fixtures`. Install SDK build packages inline in ci.yml. Whether HostChecker reports non-zero latency at the chosen pin is not verified: if it cannot, substitute an SDK example that does and record it.
 > hooks: docs/plugins.md (correct the VST3 line of the support list and the Linux editor statements, link plugins/linux-vst3.md)
+> Outcome: Merged with Densetsu152637/OpenWave-Studio#10 at 9bb83f6 on 2026-12-28; released in v0.1.99-experimental. Automated checks passed in CI run 52201637755 (Linux, Windows, macOS) and release run 52203676510. Done as built; still open for a person: check 3 (Surge XT VST3 not tried by hand on any system). See docs/manual-checks.md.
 
 Acceptance:
-- [ ] CI builds the VST3 SDK examples AGain, ADelay, Note Expression Synth and HostChecker (the non-zero latency case) from a pin by full SHA and, on all three OSes, runs `OW_VST3_SDK_PLUGINS=<dir> cargo test -p ow-plugin-host --test vst3 sdk_ -- --nocapture`; with the variable set a missing example fails the test; the log shows each named plugin loaded, processed, state round-tripped and its reported latency equal to the value the test states (non-zero for the latency case); the step fails if fewer than 4 `sdk_` tests run.
-- [ ] Linux `IRunLoop`: the `runloop_vst3` test plugin's event handler fires after a pipe write and its 10 ms timer fires at least 9 times in 100 ms, on the plugin main thread: `cargo test -p ow-plugin-host --test vst3_runloop` passes (Xvfb).
+- [x] CI builds the VST3 SDK examples AGain, ADelay, Note Expression Synth and HostChecker (the non-zero latency case) from a pin by full SHA and, on all three OSes, runs `OW_VST3_SDK_PLUGINS=<dir> cargo test -p ow-plugin-host --test vst3 sdk_ -- --nocapture`; with the variable set a missing example fails the test; the log shows each named plugin loaded, processed, state round-tripped and its reported latency equal to the value the test states (non-zero for the latency case); the step fails if fewer than 4 `sdk_` tests run.
+- [x] Linux `IRunLoop`: the `runloop_vst3` test plugin's event handler fires after a pipe write and its 10 ms timer fires at least 9 times in 100 ms, on the plugin main thread: `cargo test -p ow-plugin-host --test vst3_runloop` passes (Xvfb).
 - [ ] Third-party VST3 (manual, per OS): the Surge XT 1.3.4 VST3 (or the newest release at test time, exact version recorded) on Windows 11, macOS and Ubuntu 22.04 in both an X11 and a Wayland session opens its editor within 3 s, a MIDI note produces audible output and a non-zero track meter, and restores its state after reload. Record pass or fail per system in Outcome.
-- [ ] Linux VST3 editors: the fixture VST3 gain editor is created, attached, resized and closed, and its edit reaches the host: `cargo test -p ow-plugin-host --test editor` passes on Linux CI under Xvfb with the VST3 case run; the test fails (does not skip) if the VST3 editor is unavailable there.
-- [ ] `docs/plugins/linux-vst3.md` describes Linux VST3 editors and the run loop and how to run the SDK-example tests locally, and is linked from `docs/plugins.md`: `rg -n 'IRunLoop' docs/plugins/linux-vst3.md` and `rg -n 'linux-vst3.md' docs/plugins.md` each match; CI docs job green.
+- [x] Linux VST3 editors: the fixture VST3 gain editor is created, attached, resized and closed, and its edit reaches the host: `cargo test -p ow-plugin-host --test editor` passes on Linux CI under Xvfb with the VST3 case run; the test fails (does not skip) if the VST3 editor is unavailable there.
+- [x] `docs/plugins/linux-vst3.md` describes Linux VST3 editors and the run loop and how to run the SDK-example tests locally, and is linked from `docs/plugins.md`: `rg -n 'IRunLoop' docs/plugins/linux-vst3.md` and `rg -n 'linux-vst3.md' docs/plugins.md` each match; CI docs job green.
 
 ### S27: Plugin export: CLAP and VST3
 
 - Group: plugins
 - Kind: pr
 - Size: large
-- Status: pending
+- Status: done
 - Security: yes, Exported plugins restore state from host projects; changes release scripts and downloads validator tools in CI.
 - Depends on: `M9`, `S18`, `S20`
 - Aliases: `Stage-27`
 - Repos: `Densetsu152637/OpenWave-Studio`
 - Paths: `.cargo/config.toml`, `.github/workflows/build.yml`, `.github/workflows/ci.yml`, `Cargo.lock`, `Cargo.toml`, `bundler.toml`, `crates/ow-dsp`, `deny.toml`, `docs/plugins/export.md`, `docs/releasing.md`, `plugins/ow-plugins`, `scripts/ci/bundle-plugins.sh`, `scripts/ci/collect-dist.sh`, `scripts/ci/install-linux-deps.sh`, `scripts/ci/publish-experimental.sh`, `scripts/ci/publish-release.sh`, `xtask`
-- PRs: none
+- PRs: `Densetsu152637/OpenWave-Studio#10`
 - Issues: none
 
 > - Objective: `plugins/ow-plugins` exporting every built-in instrument and effect through nice-plug (`vst3` feature on the MIT `vst3` crate) as `.clap` and `.vst3`; `nice-plug-egui` editors generated from descriptors; `xtask bundle-plugins`; CI validator job (`clap-validator`, VST3 `validator`); `build.yml` packages `OpenWave-Plugins-<version>-<platform>.zip` (macOS bundles ad-hoc signed) and both `publish-release.sh` and `publish-experimental.sh` attach it; the export page `docs/plugins/export.md`, including the note that unnotarized macOS plugin bundles may need `xattr -dr com.apple.quarantine` before a DAW loads them.
@@ -1302,29 +1309,30 @@ Acceptance:
 > Critic review 2026-12-27: `docs/plugins.md` is owned by S25 and was dropped from this node's paths; this node creates `docs/plugins/export.md` (S28 edits it after). The root path `publish-experimental.sh` was wrong (it is under `scripts/ci/`). Dependencies: S18 added (drum machine export); S26 replaced by M9, because OpenWave already loads VST3 since M9 and no item needs the S26 remainder.
 > Release-time check for the owner (not a node item, since a stable tag needs a main merge): the stable release also lists the five plugin zips (release.yml uses the same build.yml and publish-release.sh).
 > hooks: docs/plugins.md (one link line to plugins/export.md)
+> Outcome: Merged with Densetsu152637/OpenWave-Studio#10 at 9bb83f6 on 2026-12-28; released in v0.1.99-experimental. Automated checks passed in CI run 52201637755 (Linux, Windows, macOS) and release run 52203676510. Done as built; still open for a person: check 5 (exported synth and sampler not tried in REAPER), check 6 (editors not tried in REAPER). See docs/manual-checks.md.
 
 Acceptance:
-- [ ] No GPL VST3 path: `cargo tree -p ow-plugins -e normal,build --prefix none` exits 0 and its output contains no `vst3-sys` line, and `cargo deny check licenses` passes.
-- [ ] `clap-validator` and the VST3 SDK `validator`, each pinned to an exact version or commit SHA in `.github/workflows/ci.yml`, pass for every exported plugin (every kind the parity test exports) on linux-x64, windows-x64 and macos: the validator job is green and its log names each plugin; on macOS the job also runs `codesign --verify --deep --strict` on each bundle and it exits 0.
-- [ ] (post-merge) The Experimental workflow run for the merge commit succeeds and `gh release view <that run's tag> --json assets --jq .assets[].name` lists exactly one `OpenWave-Plugins-*.zip` for each of linux-x64, linux-arm64, windows-x64, windows-arm64 and macos-universal; `unzip -l` of each shows the `.clap` and `.vst3` bundle of every exported plugin and LICENSE.
-- [ ] The in-app device and the exported plugin render identically: `cargo test -p ow-plugins --test parity` passes; it iterates `ow_dsp::registry::all()` and fails if a kind is neither exported nor in an explicit exclusion list with a reason; for every exported kind it renders the in-app Device and the plugin adapter with the same input, notes and non-default parameters (compressor with a sidechain, sampler and drum with loaded samples) and requires sample-equal output, or a tolerance stated in the test.
+- [x] No GPL VST3 path: `cargo tree -p ow-plugins -e normal,build --prefix none` exits 0 and its output contains no `vst3-sys` line, and `cargo deny check licenses` passes.
+- [x] `clap-validator` and the VST3 SDK `validator`, each pinned to an exact version or commit SHA in `.github/workflows/ci.yml`, pass for every exported plugin (every kind the parity test exports) on linux-x64, windows-x64 and macos: the validator job is green and its log names each plugin; on macOS the job also runs `codesign --verify --deep --strict` on each bundle and it exits 0.
+- [x] (post-merge) The Experimental workflow run for the merge commit succeeds and `gh release view <that run's tag> --json assets --jq .assets[].name` lists exactly one `OpenWave-Plugins-*.zip` for each of linux-x64, linux-arm64, windows-x64, windows-arm64 and macos-universal; `unzip -l` of each shows the `.clap` and `.vst3` bundle of every exported plugin and LICENSE.
+- [x] The in-app device and the exported plugin render identically: `cargo test -p ow-plugins --test parity` passes; it iterates `ow_dsp::registry::all()` and fails if a kind is neither exported nor in an explicit exclusion list with a reason; for every exported kind it renders the in-app Device and the plugin adapter with the same input, notes and non-default parameters (compressor with a sidechain, sampler and drum with loaded samples) and requires sample-equal output, or a tolerance stated in the test.
 - [ ] The exported synth loads and plays, as both `.clap` and `.vst3`, in OpenWave and in REAPER (versions and OS recorded); a sample or SFZ loaded in the exported sampler still plays after saving the REAPER project and reopening it (manual). Record pass or fail in Outcome.
 - [ ] Editors (manual): in REAPER on Windows or macOS, open the editor of the exported synth and of one effect: every descriptor of the device has a control, and moving one changes the sound and the host parameter. Record pass or fail in Outcome.
-- [ ] `cargo test -p ow-plugins --test state` passes: for every exported plugin, saved state restored into a new instance renders the same output; sampler and drum machine reload their loaded samples (the rule, embedded or referenced by path, is stated in `docs/plugins/export.md`); a missing sample file leaves those zones silent; truncated, garbage and over-limit state returns an error without a panic.
-- [ ] `grep -n "com.apple.quarantine" docs/plugins/export.md` matches, the page lists every exported plugin and the install folders per OS, and the CI docs job is green.
+- [x] `cargo test -p ow-plugins --test state` passes: for every exported plugin, saved state restored into a new instance renders the same output; sampler and drum machine reload their loaded samples (the rule, embedded or referenced by path, is stated in `docs/plugins/export.md`); a missing sample file leaves those zones silent; truncated, garbage and over-limit state returns an error without a panic.
+- [x] `grep -n "com.apple.quarantine" docs/plugins/export.md` matches, the page lists every exported plugin and the install folders per OS, and the CI docs job is green.
 
 ### S28: Plugin export: AUv2 on macOS
 
 - Group: plugins
 - Kind: pr
 - Size: few-medium
-- Status: pending
+- Status: done
 - Security: yes, A C++ wrapper built from fetched sources loads the exported .clap files inside other hosts.
 - Depends on: `S27`
 - Aliases: `Stage-28`
 - Repos: `Densetsu152637/OpenWave-Studio`
 - Paths: `.github/workflows/build.yml`, `.github/workflows/ci.yml`, `docs/architecture.md`, `docs/plugins/export.md`, `plugins/au-wrapper`, `scripts/ci/bundle-au.sh`, `scripts/ci/bundle-plugins.sh`, `scripts/ci/collect-dist.sh`
-- PRs: none
+- PRs: `Densetsu152637/OpenWave-Studio#10`
 - Issues: none
 
 > - Objective: `plugins/au-wrapper` CMake project using clap-wrapper to build `.component` bundles from the exported `.clap` files on the macOS runner, included in the macOS plugin zip; bundles ad-hoc signed; `auval` CI job; license notes for clap-wrapper (MIT) and AudioUnitSDK (Apache-2.0) shipped in the zip and recorded in `docs/plugins/export.md`.
@@ -1334,27 +1342,28 @@ Acceptance:
 > - Outcome: 
 > - Handoff notes: if clap-wrapper cannot build on the runner within one session, mark blocked with the reason; macOS keeps CLAP and VST3 (architecture revisit condition).
 > Critic review 2026-12-27: `docs/plugins.md` is owned by S25 and was dropped from this node's paths; this node edits `docs/plugins/export.md` after S27 creates it.
+> Outcome: Merged with Densetsu152637/OpenWave-Studio#10 at 9bb83f6 on 2026-12-28; released in v0.1.99-experimental. Automated checks passed in CI run 52201637755 (Linux, Windows, macOS) and release run 52203676510. Done as built; still open for a person: check 3 (not tried in GarageBand or Logic). See docs/manual-checks.md.
 
 Acceptance:
-- [ ] Every AU component ID listed in `plugins/au-wrapper/CMakeLists.txt` (one per exported plugin) appears in `auval -a`, and `auval -v <type> <subtype> <manufacturer>` exits 0 for each: the macOS CI auval job is green and its log names every ID; the job fails unless the number of listed component IDs equals the number of plugins in the `.clap` bundles that S27's bundle step produced, and the log prints both lists.
-- [ ] License notices are in the macOS plugin zip: `unzip -l <macOS OpenWave-Plugins zip>` lists a notice file for clap-wrapper (MIT) and one for AudioUnitSDK (Apache-2.0).
+- [x] Every AU component ID listed in `plugins/au-wrapper/CMakeLists.txt` (one per exported plugin) appears in `auval -a`, and `auval -v <type> <subtype> <manufacturer>` exits 0 for each: the macOS CI auval job is green and its log names every ID; the job fails unless the number of listed component IDs equals the number of plugins in the `.clap` bundles that S27's bundle step produced, and the log prints both lists.
+- [x] License notices are in the macOS plugin zip: `unzip -l <macOS OpenWave-Plugins zip>` lists a notice file for clap-wrapper (MIT) and one for AudioUnitSDK (Apache-2.0).
 - [ ] The exported synth loads and plays in GarageBand or Logic (host and version recorded) (manual). Record pass or fail in Outcome.
-- [ ] `plugins/au-wrapper/CMakeLists.txt` declares clap-wrapper, the CLAP SDK and AudioUnitSDK each with its own FetchContent GIT_TAG equal to a 40-hex SHA, passes those source directories to clap-wrapper (CLAP_SDK_ROOT, AUDIOUNIT_SDK_ROOT) and sets CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES=OFF: `grep -rhE "GIT_TAG +[0-9a-f]{40}" plugins/au-wrapper/` prints three lines, `grep -rh GIT_TAG plugins/au-wrapper/` prints no other line, and the macOS CI configure log shows no other dependency download.
-- [ ] In the macOS OpenWave-Plugins zip, `unzip -l` lists one `<name>.component` for every exported `.clap`; after unzipping, `codesign --verify --deep --strict <bundle>` exits 0 and `lipo -archs` on each bundle binary prints both x86_64 and arm64. The macOS CI auval job builds the zip with the same scripts build.yml uses, runs these checks and the license-notice listing, and copies the components it validates with auval out of that zip.
-- [ ] `docs/plugins/export.md` names the AUv2 components, their install folder, clap-wrapper (MIT) and AudioUnitSDK (Apache-2.0): `grep -n -E "AUv2|clap-wrapper|AudioUnitSDK" docs/plugins/export.md` matches all three.
+- [x] `plugins/au-wrapper/CMakeLists.txt` declares clap-wrapper, the CLAP SDK and AudioUnitSDK each with its own FetchContent GIT_TAG equal to a 40-hex SHA, passes those source directories to clap-wrapper (CLAP_SDK_ROOT, AUDIOUNIT_SDK_ROOT) and sets CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES=OFF: `grep -rhE "GIT_TAG +[0-9a-f]{40}" plugins/au-wrapper/` prints three lines, `grep -rh GIT_TAG plugins/au-wrapper/` prints no other line, and the macOS CI configure log shows no other dependency download.
+- [x] In the macOS OpenWave-Plugins zip, `unzip -l` lists one `<name>.component` for every exported `.clap`; after unzipping, `codesign --verify --deep --strict <bundle>` exits 0 and `lipo -archs` on each bundle binary prints both x86_64 and arm64. The macOS CI auval job builds the zip with the same scripts build.yml uses, runs these checks and the license-notice listing, and copies the components it validates with auval out of that zip.
+- [x] `docs/plugins/export.md` names the AUv2 components, their install folder, clap-wrapper (MIT) and AudioUnitSDK (Apache-2.0): `grep -n -E "AUv2|clap-wrapper|AudioUnitSDK" docs/plugins/export.md` matches all three.
 
 ### S29: Plugin hosting IV: Audio Units on macOS
 
 - Group: plugins
 - Kind: pr
 - Size: large
-- Status: pending
+- Status: done
 - Security: yes, Loads and runs third-party Audio Units and restores their state.
 - Depends on: `M9`, `S24`, `S25`
 - Aliases: `Stage-29`
 - Repos: `Densetsu152637/OpenWave-Studio`
 - Paths: `Cargo.lock`, `crates/ow-engine/src/compile.rs`, `crates/ow-ipc/src/devices.rs`, `crates/ow-mcp/src/tools.rs`, `crates/ow-plugin-fixtures`, `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/au`, `crates/ow-plugin-host/src/cache.rs`, `crates/ow-plugin-host/src/editor/macos.rs`, `crates/ow-plugin-host/src/info.rs`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/scan.rs`, `crates/ow-plugin-host/tests/au.rs`, `docs/plugins/au.md`, `src-tauri/src/ipc/plugin_state.rs`, `src-tauri/src/plugins.rs`, `src/lib/ipc/generated`
-- PRs: none
+- PRs: `Densetsu152637/OpenWave-Studio#10`
 - Issues: none
 
 > - Objective: AU (v2 and v3) hosting with `objc2-audio-toolbox`/`objc2-avf-audio`: `AUAudioUnit` instantiation, processing through its render block with our pull-input block, parameter tree (automation), full state, latency (PDC), view controllers in the AppKit editor windows delivered by M9.
@@ -1366,30 +1375,31 @@ Acceptance:
 > Critic review 2026-12-27: S25 replaced by M9 (the macOS windows and the scanner exist since M8 `3be403a` and M9 `6e3c6c0`); S24 added because hosted automation does not work until S24 fixes it.
 > S25 added as a dependency (docs/plugins.md, tool descriptions). AU fixtures (latency, crash, hang) with bundle build, registration and cleanup live in `crates/ow-plugin-fixtures`. The scan child finds AUs through the component registry, so the test installs the crash and hang bundles into the user Components folder, fails (does not skip) if the scanner cannot see them, and removes them afterwards.
 > hooks: docs/plugins.md (replace the AU line of the support list, link plugins/au.md)
+> Outcome: Merged with Densetsu152637/OpenWave-Studio#10 at 9bb83f6 on 2026-12-28; released in v0.1.99-experimental. Automated checks passed in CI run 52201637755 (Linux, Windows, macOS) and release run 52203676510. Done as built; still open for a person: check 2 (AUSampler editor not opened by hand), check 7 (no third-party AUv3 extension tried). See docs/manual-checks.md.
 
 Acceptance:
-- [ ] Processing, parameters and state round trip with Apple's built-in AUs (AULowpass), and notes with AUSampler: `cargo test -p ow-plugin-host --test au` passes and at least 1 test runs (macOS CI).
+- [x] Processing, parameters and state round trip with Apple's built-in AUs (AULowpass), and notes with AUSampler: `cargo test -p ow-plugin-host --test au` passes and at least 1 test runs (macOS CI).
 - [ ] (manual) On macOS (version recorded): insert AUSampler as an instrument, open its editor, play a MIDI note, close the editor. Pass = the window shows the AU view within 3 s, the note is audible and close leaves the app running. Record in Outcome.
-- [ ] A lane ramp on a hosted AU parameter changes the output in realtime and offline: `cargo test -p ow-plugin-host --test au automation` passes and at least 1 test runs (macOS CI).
-- [ ] The scanner lists the built-in AUs, and a crashing or hanging scan target is blacklisted without crashing the host: `cargo test -p ow-plugin-host --test au scan` passes and at least 1 test runs (macOS CI).
-- [ ] The AUv3 (v3 API) path: an in-process AUAudioUnit subclass registered by the test instantiates, processes and round-trips fullState: `cargo test -p ow-plugin-host --test au auv3` passes and at least 1 test runs (macOS CI).
-- [ ] Latency reaches PDC with a fixture AU that reports a known non-zero latency (built in the repo; AUDelay is not relied on to report one): `cargo test -p ow-plugin-host --test au latency` passes and at least 1 test runs (macOS CI).
+- [x] A lane ramp on a hosted AU parameter changes the output in realtime and offline: `cargo test -p ow-plugin-host --test au automation` passes and at least 1 test runs (macOS CI).
+- [x] The scanner lists the built-in AUs, and a crashing or hanging scan target is blacklisted without crashing the host: `cargo test -p ow-plugin-host --test au scan` passes and at least 1 test runs (macOS CI).
+- [x] The AUv3 (v3 API) path: an in-process AUAudioUnit subclass registered by the test instantiates, processes and round-trips fullState: `cargo test -p ow-plugin-host --test au auv3` passes and at least 1 test runs (macOS CI).
+- [x] Latency reaches PDC with a fixture AU that reports a known non-zero latency (built in the repo; AUDelay is not relied on to report one): `cargo test -p ow-plugin-host --test au latency` passes and at least 1 test runs (macOS CI).
 - [ ] A real AUv3 app extension (manual): on macOS (version recorded) scan, insert, hear processing, save and reopen a named third-party AUv3 app extension (name and version recorded). Pass = all steps succeed. Record in Outcome.
-- [ ] An AU device survives save and reopen in the app (kind, state tag, parameters): a macOS test with an Apple AU in `src-tauri/src/ipc/plugin_state.rs` passes under `cargo test -p openwave-studio plugin_state_au`, at least 1 test runs, and the macOS CI log shows it.
-- [ ] `docs/plugins/au.md` documents AU discovery, the `au:` kind and the AUv3 limits, and `docs/plugins.md` links it and no longer lists AU as unsupported: `grep -n 'au:' docs/plugins/au.md` and `grep -nF 'plugins/au.md' docs/plugins.md` each match (the link may be written relative, `](plugins/au.md)`) and `grep -c 'Not supported: AU' docs/plugins.md` prints 0.
+- [x] An AU device survives save and reopen in the app (kind, state tag, parameters): a macOS test with an Apple AU in `src-tauri/src/ipc/plugin_state.rs` passes under `cargo test -p openwave-studio plugin_state_au`, at least 1 test runs, and the macOS CI log shows it.
+- [x] `docs/plugins/au.md` documents AU discovery, the `au:` kind and the AUv3 limits, and `docs/plugins.md` links it and no longer lists AU as unsupported: `grep -n 'au:' docs/plugins/au.md` and `grep -nF 'plugins/au.md' docs/plugins.md` each match (the link may be written relative, `](plugins/au.md)`) and `grep -c 'Not supported: AU' docs/plugins.md` prints 0.
 
 ### S30: Plugin hosting V: LV2 on Linux
 
 - Group: plugins
 - Kind: pr
 - Size: few-medium
-- Status: pending
+- Status: done
 - Security: yes, Loads third-party LV2 binaries, parses their TTL metadata and bundles native libraries into the AppImage.
 - Depends on: `S25`, `S28`
 - Aliases: `Stage-30`
 - Repos: `Densetsu152637/OpenWave-Studio`
 - Paths: `.github/workflows/build.yml`, `.github/workflows/ci.yml`, `Cargo.lock`, `crates/ow-engine/src/compile.rs`, `crates/ow-mcp/src/tools.rs`, `crates/ow-plugin-host/Cargo.toml`, `crates/ow-plugin-host/src/cache.rs`, `crates/ow-plugin-host/src/info.rs`, `crates/ow-plugin-host/src/lib.rs`, `crates/ow-plugin-host/src/lv2`, `crates/ow-plugin-host/src/scan.rs`, `crates/ow-plugin-host/tests/lv2.rs`, `crates/ow-plugin-host/tests/plugins/lv2_gain`, `docs/plugins/lv2.md`, `scripts/ci/install-linux-deps.sh`, `src-tauri/src/plugins.rs`, `src-tauri/tauri.conf.json`
-- PRs: none
+- PRs: `Densetsu152637/OpenWave-Studio#10`
 - Issues: none
 
 > - Objective: LV2 hosting through `livi` over `lilv` (bundled into the AppImage), atoms for MIDI, parameters (automation), state, latency (PDC), generic UI only (native LV2 X11 UIs are out of scope); license notes for lilv/serd/sord/sratom (ISC) in the AppImage and `docs/plugins/lv2.md`.
@@ -1401,14 +1411,15 @@ Acceptance:
 > Critic review 2026-12-27: `docs/plugins.md` is owned by S25 and was dropped from this node's paths; this node creates `docs/plugins/lv2.md`. `bundle.linux.appimage` is a key in `src-tauri/tauri.conf.json`, not a path. S28 added as a dependency to order the build.yml changes. S25 kept for the plugin browser and docs/plugins.md.
 > The test bundle (gain with latency and state, plus a tone instrument with an atom input) is built by tests/lv2.rs from inside `tests/plugins/lv2_gain/`, which declares its own [workspace] table. info.rs gets an Lv2 format variant and its match arms (also edited by S29).
 > hooks: docs/plugins.md (replace the LV2 line of the support list, link plugins/lv2.md)
+> Outcome: Merged with Densetsu152637/OpenWave-Studio#10 at 9bb83f6 on 2026-12-28; released in v0.1.99-experimental. Automated checks passed in CI run 52201637755 (Linux, Windows, macOS) and release run 52203676510. Done as built; still open for a person: check 2 (AppImage not run on a clean Ubuntu 22.04). See docs/manual-checks.md.
 
 Acceptance:
-- [ ] A packaged LV2 test plugin (gain with a known non-zero latency and state, source under `crates/ow-plugin-host/tests/plugins/lv2_gain/`) loads and processes: `cargo test -p ow-plugin-host --test lv2` passes on Linux CI and at least 1 test runs; the test fails (does not skip) if the bundle cannot be built or loaded.
+- [x] A packaged LV2 test plugin (gain with a known non-zero latency and state, source under `crates/ow-plugin-host/tests/plugins/lv2_gain/`) loads and processes: `cargo test -p ow-plugin-host --test lv2` passes on Linux CI and at least 1 test runs; the test fails (does not skip) if the bundle cannot be built or loaded.
 - [ ] AppImage without system lilv (manual): on a fresh Ubuntu 22.04 where `ldconfig -p | grep liblilv` prints nothing, run the AppImage, scan a folder holding the test bundle, insert it and hear the gain change. Record pass or fail per step in Outcome.
-- [ ] License notices for lilv, serd, sord and sratom (ISC) are in the AppImage: after `./<AppImage> --appimage-extract`, `find squashfs-root -type f \( -iname '*copyright*' -o -iname '*license*' -o -iname 'COPYING*' \) | grep -iE 'lilv|serd|sord|sratom'` shows at least one file for each of the four names.
-- [ ] Scanning lists the LV2 test bundle, and a bundle with malformed TTL or a crashing binary is skipped without crashing the host: `cargo test -p ow-plugin-host --test lv2 scan` passes and at least 1 test runs.
-- [ ] LV2 state and control values round-trip through save and reload: `cargo test -p ow-plugin-host --test lv2 state` passes and at least 1 test runs.
-- [ ] Reported latency reaches PDC: `cargo test -p ow-plugin-host --test lv2 latency` passes and at least 1 test runs.
-- [ ] MIDI reaches an LV2 instrument as atoms and a lane ramp on a control port changes the output: `cargo test -p ow-plugin-host --test lv2 midi_and_automation` passes and at least 1 test runs.
-- [ ] `docs/plugins/lv2.md` documents LV2 scan folders including LV2_PATH, the `lv2:` kind and state tag and the license notes, and `docs/plugins.md` links it and no longer lists LV2 as unsupported: `grep -n 'LV2_PATH' docs/plugins/lv2.md` and `grep -n 'lv2.md' docs/plugins.md` each match and `grep -c 'Not supported: AU and LV2' docs/plugins.md` prints 0; CI docs job green.
-- [ ] The deb and rpm packages declare lilv as a dependency (`bundle.linux.deb.depends` and `bundle.linux.rpm.depends` in `src-tauri/tauri.conf.json`): in the Linux job of `.github/workflows/build.yml`, `dpkg-deb -f <deb> Depends` names liblilv and, when an rpm is built, `rpm -qp --requires <rpm>` names lilv; the step fails if either is missing.
+- [x] License notices for lilv, serd, sord and sratom (ISC) are in the AppImage: after `./<AppImage> --appimage-extract`, `find squashfs-root -type f \( -iname '*copyright*' -o -iname '*license*' -o -iname 'COPYING*' \) | grep -iE 'lilv|serd|sord|sratom'` shows at least one file for each of the four names.
+- [x] Scanning lists the LV2 test bundle, and a bundle with malformed TTL or a crashing binary is skipped without crashing the host: `cargo test -p ow-plugin-host --test lv2 scan` passes and at least 1 test runs.
+- [x] LV2 state and control values round-trip through save and reload: `cargo test -p ow-plugin-host --test lv2 state` passes and at least 1 test runs.
+- [x] Reported latency reaches PDC: `cargo test -p ow-plugin-host --test lv2 latency` passes and at least 1 test runs.
+- [x] MIDI reaches an LV2 instrument as atoms and a lane ramp on a control port changes the output: `cargo test -p ow-plugin-host --test lv2 midi_and_automation` passes and at least 1 test runs.
+- [x] `docs/plugins/lv2.md` documents LV2 scan folders including LV2_PATH, the `lv2:` kind and state tag and the license notes, and `docs/plugins.md` links it and no longer lists LV2 as unsupported: `grep -n 'LV2_PATH' docs/plugins/lv2.md` and `grep -n 'lv2.md' docs/plugins.md` each match and `grep -c 'Not supported: AU and LV2' docs/plugins.md` prints 0; CI docs job green.
+- [x] The deb and rpm packages declare lilv as a dependency (`bundle.linux.deb.depends` and `bundle.linux.rpm.depends` in `src-tauri/tauri.conf.json`): in the Linux job of `.github/workflows/build.yml`, `dpkg-deb -f <deb> Depends` names liblilv and, when an rpm is built, `rpm -qp --requires <rpm>` names lilv; the step fails if either is missing.

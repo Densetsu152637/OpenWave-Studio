@@ -1,52 +1,62 @@
 {
   "acceptance": [
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S18",
       "text": "Editing a pattern changes every instance and \"make unique\" detaches one: `cargo test -p ow-model pattern` passes and at least 1 test runs."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S18",
       "text": "Swing and probability are deterministic with a fixed seed: `cargo test -p ow-dsp drum` and `cargo test -p ow-engine --test patterns` pass, each running at least 1 test."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S18",
       "text": "Choke groups: a hit on a pad cuts the other sounding pads of its group and no pad outside it: `cargo test -p ow-dsp drum_choke` passes and at least 1 test runs."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S18",
       "text": "A golden v5 project (`crates/ow-model/tests/fixtures/v5/project.json`, never rewritten) loads through the v5 to v6 migration and equals the v5 reference plus empty pattern grids: `cargo test -p ow-model --test serde serde_golden_v5` passes and at least 1 test runs."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S18",
       "text": "Playing a drum-machine pattern in the engine does not allocate on the audio thread: `cargo test -p ow-engine --test rt_safety` passes with a case that renders a pattern instance on builtin.drum."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S18",
       "text": "Invalid pattern data (step count, velocity, probability or pitch out of range, or an instance naming a missing pattern) is rejected with an error on load and on edit, without a panic: `cargo test -p ow-model pattern_grid_is_validated` passes and at least 1 test runs."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S18",
       "text": "The step sequencer and the playlist have UI tests under `src/lib/stepseq/` and `src/lib/playlist/`: `pnpm test` passes and lists at least one test file from each folder."
     },
     {
       "done": false,
       "origin": "S18",
-      "text": "Journey (manual): load samples on two drum pads, program a pattern with velocity, probability and swing, place it twice in the playlist, edit it (both instances change), make one unique, save and reopen with everything kept. In the channel-rack view add a channel and toggle steps, set a per-step pitch, change the pattern length and color (every instance shows the new color and length behaviour), and hear the pitched step. Record pass or fail per step in Outcome."
+      "text": "Journey (manual): load samples on two drum pads, program a pattern with velocity, probability and swing, place it twice in the playlist, edit it (both instances change), make one unique, save and reopen with everything kept. In the channel-rack view add a channel and toggle steps, set a per-step pitch, change the pattern length and color (every instance shows the new color and length behaviour), and hear the pitched step. Record pass or fail per step in Outcome.",
+      "unmet": "journey not walked by a person"
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S18",
       "text": "Each of the 16 pads loads and clears a sample without disturbing the others, survives save and reopen, and a pad index above 15, a missing or undecodable file, or a pad load on a non-drum device returns an error without a panic: `cargo test -p openwave-studio sampler_load_pad` passes and at least 1 test runs. The builder names the tests with that prefix."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S18",
       "text": "A step's pitch offset and the pattern length change the notes an instance plays (steps past the length do not play): `cargo test -p ow-engine --test patterns` passes and includes a case for each."
     }
@@ -63,7 +73,7 @@
   "id": "S18",
   "issues": [],
   "kind": "pr",
-  "notes": "- Objective: drum machine device (16 sampler pads, choke groups); step sequencer (steps, velocity, probability, swing, per-step pitch); pattern editor and playlist (pattern instances, make unique, pattern length and color); channel-rack view.\n- Depends on (source text): stage 17\n- Owned paths: `crates/ow-dsp/src/instruments/drum.rs`, `crates/ow-model/src/pattern/`, `src/lib/stepseq/`, `src/lib/playlist/`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: patterns are ordinary clips to the compiler.\n- Git re-verification 2026-12-27: in progress on branch worktree-agent-aa05b7f0396b72e83, not merged into experimental: `6a0e28c` (pattern step grids, format version 6), `7e20565` (builtin.drum and the step sequencer), `5258483` (pattern instances compiled as MIDI clips), `c37b916` (wip: drum pad loading through sampler_load and the MCP sampler tool), based on `f51226d`.\nWIP from a stopped agent on branch worktree-agent-aa05b7f0396b72e83 (6a0e28c, 7e20565, 5258483, c37b916, last commit 2026-11-29, unmerged); reuse it as starting material after review.",
+  "notes": "- Objective: drum machine device (16 sampler pads, choke groups); step sequencer (steps, velocity, probability, swing, per-step pitch); pattern editor and playlist (pattern instances, make unique, pattern length and color); channel-rack view.\n- Depends on (source text): stage 17\n- Owned paths: `crates/ow-dsp/src/instruments/drum.rs`, `crates/ow-model/src/pattern/`, `src/lib/stepseq/`, `src/lib/playlist/`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: patterns are ordinary clips to the compiler.\n- Git re-verification 2026-12-27: in progress on branch worktree-agent-aa05b7f0396b72e83, not merged into experimental: `6a0e28c` (pattern step grids, format version 6), `7e20565` (builtin.drum and the step sequencer), `5258483` (pattern instances compiled as MIDI clips), `c37b916` (wip: drum pad loading through sampler_load and the MCP sampler tool), based on `f51226d`.\nWIP from a stopped agent on branch worktree-agent-aa05b7f0396b72e83 (6a0e28c, 7e20565, 5258483, c37b916, last commit 2026-11-29, unmerged); reuse it as starting material after review.\nOutcome: Merged with Densetsu152637/OpenWave-Studio#10 at 9bb83f6 on 2026-12-28; released in v0.1.99-experimental. Automated checks passed in CI run 52201637755 (Linux, Windows, macOS) and release run 52203676510. Done as built; still open for a person: check 8 (journey not walked by a person). See docs/manual-checks.md.",
   "paths": [
     "Cargo.lock",
     "crates/ow-dsp/src/instruments/drum.rs",
@@ -100,14 +110,16 @@
     "src/lib/stepseq",
     "src/lib/stores/fixtures"
   ],
-  "prs": [],
+  "prs": [
+    "Densetsu152637/OpenWave-Studio#10"
+  ],
   "repos": [
     "Densetsu152637/OpenWave-Studio"
   ],
   "security": true,
   "securityReason": "Project format v6 parses untrusted project files (pattern data) and the drum pads load user sample files.",
   "size": "few-medium",
-  "status": "pending",
+  "status": "done",
   "title": "Step sequencer, drum machine and pattern workflow",
   "tree": "S18"
 }

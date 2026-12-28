@@ -1,47 +1,56 @@
 {
   "acceptance": [
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S30",
       "text": "A packaged LV2 test plugin (gain with a known non-zero latency and state, source under `crates/ow-plugin-host/tests/plugins/lv2_gain/`) loads and processes: `cargo test -p ow-plugin-host --test lv2` passes on Linux CI and at least 1 test runs; the test fails (does not skip) if the bundle cannot be built or loaded."
     },
     {
       "done": false,
       "origin": "S30",
-      "text": "AppImage without system lilv (manual): on a fresh Ubuntu 22.04 where `ldconfig -p | grep liblilv` prints nothing, run the AppImage, scan a folder holding the test bundle, insert it and hear the gain change. Record pass or fail per step in Outcome."
+      "text": "AppImage without system lilv (manual): on a fresh Ubuntu 22.04 where `ldconfig -p | grep liblilv` prints nothing, run the AppImage, scan a folder holding the test bundle, insert it and hear the gain change. Record pass or fail per step in Outcome.",
+      "unmet": "AppImage not run on a clean Ubuntu 22.04"
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S30",
       "text": "License notices for lilv, serd, sord and sratom (ISC) are in the AppImage: after `./<AppImage> --appimage-extract`, `find squashfs-root -type f \\( -iname '*copyright*' -o -iname '*license*' -o -iname 'COPYING*' \\) | grep -iE 'lilv|serd|sord|sratom'` shows at least one file for each of the four names."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S30",
       "text": "Scanning lists the LV2 test bundle, and a bundle with malformed TTL or a crashing binary is skipped without crashing the host: `cargo test -p ow-plugin-host --test lv2 scan` passes and at least 1 test runs."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S30",
       "text": "LV2 state and control values round-trip through save and reload: `cargo test -p ow-plugin-host --test lv2 state` passes and at least 1 test runs."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S30",
       "text": "Reported latency reaches PDC: `cargo test -p ow-plugin-host --test lv2 latency` passes and at least 1 test runs."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S30",
       "text": "MIDI reaches an LV2 instrument as atoms and a lane ramp on a control port changes the output: `cargo test -p ow-plugin-host --test lv2 midi_and_automation` passes and at least 1 test runs."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S30",
       "text": "`docs/plugins/lv2.md` documents LV2 scan folders including LV2_PATH, the `lv2:` kind and state tag and the license notes, and `docs/plugins.md` links it and no longer lists LV2 as unsupported: `grep -n 'LV2_PATH' docs/plugins/lv2.md` and `grep -n 'lv2.md' docs/plugins.md` each match and `grep -c 'Not supported: AU and LV2' docs/plugins.md` prints 0; CI docs job green."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S30",
       "text": "The deb and rpm packages declare lilv as a dependency (`bundle.linux.deb.depends` and `bundle.linux.rpm.depends` in `src-tauri/tauri.conf.json`): in the Linux job of `.github/workflows/build.yml`, `dpkg-deb -f <deb> Depends` names liblilv and, when an rpm is built, `rpm -qp --requires <rpm>` names lilv; the step fails if either is missing."
     }
@@ -59,7 +68,7 @@
   "id": "S30",
   "issues": [],
   "kind": "pr",
-  "notes": "- Objective: LV2 hosting through `livi` over `lilv` (bundled into the AppImage), atoms for MIDI, parameters (automation), state, latency (PDC), generic UI only (native LV2 X11 UIs are out of scope); license notes for lilv/serd/sord/sratom (ISC) in the AppImage and `docs/plugins/lv2.md`.\n- Depends on (source text): stage 25\n- Owned paths: `crates/ow-plugin-host/src/lv2/`, `crates/ow-plugin-host/tests/lv2.rs`, `scripts/ci/install-linux-deps.sh` (lilv), `.github/workflows/build.yml` (AppImage libs), `src-tauri/tauri.conf.json` (`bundle.linux.appimage`), `docs/plugins/lv2.md`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: LV2 GUI support is generic in this stage.\nCritic review 2026-12-27: `docs/plugins.md` is owned by S25 and was dropped from this node's paths; this node creates `docs/plugins/lv2.md`. `bundle.linux.appimage` is a key in `src-tauri/tauri.conf.json`, not a path. S28 added as a dependency to order the build.yml changes. S25 kept for the plugin browser and docs/plugins.md.\nThe test bundle (gain with latency and state, plus a tone instrument with an atom input) is built by tests/lv2.rs from inside `tests/plugins/lv2_gain/`, which declares its own [workspace] table. info.rs gets an Lv2 format variant and its match arms (also edited by S29).\nhooks: docs/plugins.md (replace the LV2 line of the support list, link plugins/lv2.md)",
+  "notes": "- Objective: LV2 hosting through `livi` over `lilv` (bundled into the AppImage), atoms for MIDI, parameters (automation), state, latency (PDC), generic UI only (native LV2 X11 UIs are out of scope); license notes for lilv/serd/sord/sratom (ISC) in the AppImage and `docs/plugins/lv2.md`.\n- Depends on (source text): stage 25\n- Owned paths: `crates/ow-plugin-host/src/lv2/`, `crates/ow-plugin-host/tests/lv2.rs`, `scripts/ci/install-linux-deps.sh` (lilv), `.github/workflows/build.yml` (AppImage libs), `src-tauri/tauri.conf.json` (`bundle.linux.appimage`), `docs/plugins/lv2.md`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: LV2 GUI support is generic in this stage.\nCritic review 2026-12-27: `docs/plugins.md` is owned by S25 and was dropped from this node's paths; this node creates `docs/plugins/lv2.md`. `bundle.linux.appimage` is a key in `src-tauri/tauri.conf.json`, not a path. S28 added as a dependency to order the build.yml changes. S25 kept for the plugin browser and docs/plugins.md.\nThe test bundle (gain with latency and state, plus a tone instrument with an atom input) is built by tests/lv2.rs from inside `tests/plugins/lv2_gain/`, which declares its own [workspace] table. info.rs gets an Lv2 format variant and its match arms (also edited by S29).\nhooks: docs/plugins.md (replace the LV2 line of the support list, link plugins/lv2.md)\nOutcome: Merged with Densetsu152637/OpenWave-Studio#10 at 9bb83f6 on 2026-12-28; released in v0.1.99-experimental. Automated checks passed in CI run 52201637755 (Linux, Windows, macOS) and release run 52203676510. Done as built; still open for a person: check 2 (AppImage not run on a clean Ubuntu 22.04). See docs/manual-checks.md.",
   "paths": [
     ".github/workflows/build.yml",
     ".github/workflows/ci.yml",
@@ -79,14 +88,16 @@
     "src-tauri/src/plugins.rs",
     "src-tauri/tauri.conf.json"
   ],
-  "prs": [],
+  "prs": [
+    "Densetsu152637/OpenWave-Studio#10"
+  ],
   "repos": [
     "Densetsu152637/OpenWave-Studio"
   ],
   "security": true,
   "securityReason": "Loads third-party LV2 binaries, parses their TTL metadata and bundles native libraries into the AppImage.",
   "size": "few-medium",
-  "status": "pending",
+  "status": "done",
   "title": "Plugin hosting V: LV2 on Linux",
   "tree": "S30"
 }
