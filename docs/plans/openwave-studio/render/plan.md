@@ -224,7 +224,7 @@ graph TD
 - Depends on: none
 - Aliases: none
 - Repos: `Densetsu152637/OpenWave-Studio`
-- Paths: `crates/`, `plugins/`, `src-tauri/`, `src/`, `xtask/`
+- Paths: `crates`, `plugins`, `src`, `src-tauri`, `xtask`
 - PRs: none
 - Issues: none
 

@@ -35,11 +35,11 @@
   "kind": "unrefined",
   "notes": "Owner request 2026-12-28: \"the entire stack should be rewritten in the new programming language by opencode 'blood'\".\n- Language: Blood by Anomaly, the makers of OpenCode (https://github.com/anomalyco/blood, https://blood-lang.org, MIT). Not the unrelated project jkindrix/blood.\n- Scope: all first-party code: the Rust crates, the Tauri shell, the exported plugins and xtask, and the Svelte and TypeScript interface. About 111,000 lines of Rust and 27,000 of TypeScript and Svelte at 9bb83f6.\n- Unrefined: split into forests before any work starts. The split chooses the order, how Rust and Blood run side by side during the move, and what replaces Tauri and Svelte (Blood has pkg/ui for native interfaces and compiles to WebAssembly).\n- Start only on the owner's word, and after branch fix/review-findings (issue 27) is merged, so the rewrite copies the fixed behaviour.\nState of Blood on 2026-12-28 (v0.0.25); check again when refining:\n- Early pre-alpha, no backward compatibility before 1.0. Its README says not to use its cryptography and TLS in production; the updater depends on both.\n- The ownership checker still accepts some unsafe programs (its SECURITY.md).\n- Windows x86-64 is experimental throughout 0.x. The README lists macOS on Apple Silicon only.\n- A Windows WASAPI backend for its audio library is still an open item (anomalyco/blood#1681).\n- C libraries need local packages that declare ffi; plugin hosting (CLAP, VST3, AU, LV2) relies on this.",
   "paths": [
-    "crates/",
-    "plugins/",
-    "src-tauri/",
-    "src/",
-    "xtask/"
+    "crates",
+    "plugins",
+    "src",
+    "src-tauri",
+    "xtask"
   ],
   "prs": [],
   "repos": [
