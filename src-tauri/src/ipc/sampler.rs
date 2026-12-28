@@ -25,7 +25,7 @@ use ow_media::sampler::{
     MAX_SFZ_BYTES, STATE_FORMAT, STATE_VERSION, SampleRef, SamplerSource, SamplerState, clear_pad,
     pad_sample_path, read_wav_sampler_info, scale_loop, set_pad, single_sample_sfz, summarize,
 };
-use ow_model::{DeviceId, MediaId, MediaItem, Project, StateChunk};
+use ow_model::{Device, DeviceId, MediaId, MediaItem, Project, StateChunk};
 use ow_plugin_host::{decode_state, encode_state};
 use tauri::{AppHandle, Manager};
 
@@ -241,6 +241,17 @@ fn current_program(chunks: &[StateChunk]) -> Option<SamplerState> {
         .and_then(|bytes| SamplerState::from_bytes(&bytes))
 }
 
+/// Refuses a pad edit on a device whose program is not a drum kit (an SFZ or a single sample):
+/// writing or clearing a pad would replace the whole program.
+fn check_pads_keep_the_program(device: u64, loaded: Option<&Device>) -> Result<(), String> {
+    match loaded.and_then(|loaded| current_program(&loaded.state)) {
+        Some(program) if !matches!(program.source, SamplerSource::Drum { .. }) => Err(format!(
+            "device {device} has a program that is not a drum kit; clear it before editing pads"
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// What a load answers for the program `saved` (or `None`: nothing loaded).
 fn reply_for(
     saved: Option<&SamplerState>,
@@ -381,6 +392,9 @@ impl IpcState {
                     ow_dsp::instruments::drum::KIND
                 ));
             }
+            if pad_load {
+                check_pads_keep_the_program(device, control.session().project().devices.get(&id))?;
+            }
             if let SamplerLoad::ClearPad { pad } = load
                 && usize::from(*pad) >= ow_dsp::instruments::drum::PADS
             {
@@ -431,6 +445,10 @@ impl IpcState {
             .ok_or_else(|| format!("device {device} does not exist"))?
             .state
             .clone();
+        // Again: the program may have changed while the samples were read.
+        if matches!(load, SamplerLoad::Pad { .. } | SamplerLoad::ClearPad { .. }) {
+            check_pads_keep_the_program(device, control.session().project().devices.get(&id))?;
+        }
         let program = current_program(&existing);
         let mut state: Vec<StateChunk> = existing
             .into_iter()
@@ -911,6 +929,27 @@ mod tests {
             .sampler_load(drum, &SamplerLoad::ClearPad { pad: 2 }, &target)
             .unwrap();
         assert!(saved_state(&state, drum).is_none());
+
+        // A single sample on the drum machine is a whole program: pad edits refuse to
+        // replace it, and clearing it makes the pads usable again.
+        let sample = SamplerLoad::Sample {
+            path: samples.join("tone_low.wav").to_string_lossy().into_owned(),
+            root_key: Some(60),
+            one_shot: false,
+        };
+        state.sampler_load(drum, &sample, &target).unwrap();
+        let loaded = saved_state(&state, drum).unwrap();
+        for load in [SamplerLoad::ClearPad { pad: 3 }, pad(0, "tone_low.wav")] {
+            let error = state.sampler_load(drum, &load, &target).unwrap_err();
+            assert!(error.contains("not a drum kit"), "{error}");
+        }
+        assert_eq!(saved_state(&state, drum).unwrap(), loaded);
+        state
+            .sampler_load(drum, &SamplerLoad::Clear, &target)
+            .unwrap();
+        state
+            .sampler_load(drum, &pad(0, "tone_low.wav"), &target)
+            .unwrap();
     }
 
     #[test]
