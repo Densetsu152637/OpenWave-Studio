@@ -20,7 +20,15 @@ node $tool render --plan docs/plans/openwave-studio
 - Each node keeps its objective, owned paths, the source dependency text, its revision 6 status, outcome (SHAs, test counts, gate findings) and handoff notes in its notes, and its checks as acceptance items. A done node with unticked items still has owner or CI checks open; its notes say which.
 - [docs/architecture.md](../../architecture.md) wins on design decisions; this plan wins on order, ownership and acceptance.
 
+## Status (2026-12-28)
+
+- S18 and S23 to S30 are built: merged with pull request 10 at `9bb83f6`, released in `v0.1.99-experimental`. Their automated checks passed on Linux, Windows and macOS.
+- Eight of them keep checks that need a person. Those, and the older ones, are listed in [Checks by hand](../../manual-checks.md).
+- Only S22c (content packs) is not built; the owner deferred it past 1.0.
+
 ## Status re-verification (2026-12-27)
+
+A record of that day; the section above is current.
 
 The Markdown plan stopped at revision 6 (2026-11-29). Statuses were re-checked against `git log --first-parent experimental` and every local branch:
 

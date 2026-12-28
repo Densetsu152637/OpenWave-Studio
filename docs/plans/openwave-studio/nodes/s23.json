@@ -1,57 +1,68 @@
 {
   "acceptance": [
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S23",
       "text": "Realtime path equals export: `cargo test -p ow-engine --test demo_song` passes. The test asserts that the fixture holds a built-in synth track, a sampler or drum pattern instance, a recorded audio clip, at least two effects, a bus with a sidechained compressor and an automation lane; renders it through the mock backend callback at 128 frames and through offline export; the peak of the mix is above -40 dBFS and the peak difference is below -90 dBFS."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S23",
       "text": "Stems (the post-fader output of every strip feeding the master directly: tracks, buses and returns, with no master processing) sum to that unprocessed mix within -90 dBFS on a fixture with a bus and a send: `cargo test -p ow-engine --test export_stems` passes."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S23",
       "text": "FLAC export round-trips (decoding the 16 and 24 bit output gives the rendered samples sample-exactly) and the chosen encoder is permissively licensed: `cargo test -p ow-media --test export_flac` passes, and `cargo deny check licenses` passes with the encoder crate listed in `Cargo.lock`."
     },
     {
       "done": false,
       "origin": "S23",
-      "text": "G4 journey (manual): from the empty template, record 8 bars of audio, program a drum pattern and a synth part, add EQ and reverb, automate a filter, export WAV; the exported file plays in a system media player and matches what was heard. The app launches to the start screen; a recent project and a template each open from it; save-as-template appears there; stems, FLAC and MIDI export from the dialog each write a file. Record pass or fail per step in Outcome."
+      "text": "G4 journey (manual): from the empty template, record 8 bars of audio, program a drum pattern and a synth part, add EQ and reverb, automate a filter, export WAV; the exported file plays in a system media player and matches what was heard. The app launches to the start screen; a recent project and a template each open from it; save-as-template appears there; stems, FLAC and MIDI export from the dialog each write a file. Record pass or fail per step in Outcome.",
+      "unmet": "G4 journey not walked by a person"
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S23",
       "text": "WAV export writes 16-bit, 24-bit and 32-bit float files whose header and samples match the choice: `cargo test -p ow-media --test export_wav_formats` passes."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S23",
       "text": "Selection and loop-range export produce exactly the frames of the chosen range (plus the reported tail): `cargo test -p openwave-studio export_range` passes and at least 1 test runs."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S23",
       "text": "MIDI export of a MIDI clip and of the project re-imports with the same notes, tempo and time signature: `cargo test -p openwave-studio export_midi` passes and at least 1 test runs."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S23",
       "text": "Save-as-template and new-from-template: the new project has the template's tracks and devices, saving it does not change the template, every shipped template (including the empty one) loads, and a damaged template gives an error without a panic: `cargo test -p openwave-studio templates` passes and at least 1 test runs."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S23",
       "text": "Recent projects: opened and saved projects are listed newest first, survive a restart and drop entries whose path is gone: `cargo test -p openwave-studio recent_projects` passes and at least 1 test runs."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S23",
       "text": "Consolidate (save a self-contained copy) writes a new bundle holding every media pool file the project references, including recorded takes, sampler and drum samples and media of a never-saved project, leaves the source bundle byte-identical, and the copy, moved elsewhere with the source deleted, opens with empty missing_media: `cargo test -p openwave-studio consolidate` passes and at least 1 test runs."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S23",
       "text": "`pnpm test` passes and runs at least one test file under `src/lib/start/` and one under `src/lib/export/`, covering: recent and template entries open the chosen project; the export dialog sends each scope (mix, stems, selection, loop) and each format (WAV 16/24/32f, FLAC, MIDI), with the normalize option."
     }
@@ -70,7 +81,7 @@
   "id": "S23",
   "issues": [],
   "kind": "pr",
-  "notes": "- Objective: start screen with recent projects and templates, save-as-template, offline export (mix, stems, selection or loop range, WAV 16/24/32f, FLAC, MIDI), loudness normalization, project consolidation (a self-contained copy of the bundle; external file references stay unsupported); the `demo_song.owave` fixture (built-in synth, sampler drums pattern, recorded audio clip, two effects, a bus with sidechain compression, automation) and `--test demo_song` comparing the realtime path (mock backend callback, 128-frame buffers) with offline export.\n- Depends on (source text): stages 14, 18, 21\n- Owned paths: `crates/ow-media/src/export/`, `crates/ow-engine/src/export.rs`, `crates/ow-engine/tests/demo_song.rs`, `crates/ow-engine/tests/fixtures/demo_song.owave/`, `src/lib/start/`, `src/lib/export/`, `src-tauri/resources/templates/`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: choose the FLAC encoder after verifying its license.\nCritic review 2026-12-27: already on experimental before this node: 32-bit float WAV export and loudness normalization (`src-tauri/src/ipc/export.rs`, MCP `export_wav`). What is left of them here is the other WAV depths and the other export scopes.\nFactory templates are embedded in the binary (include_str!), so no tauri.conf.json resources or collect-dist.sh change is needed.",
+  "notes": "- Objective: start screen with recent projects and templates, save-as-template, offline export (mix, stems, selection or loop range, WAV 16/24/32f, FLAC, MIDI), loudness normalization, project consolidation (a self-contained copy of the bundle; external file references stay unsupported); the `demo_song.owave` fixture (built-in synth, sampler drums pattern, recorded audio clip, two effects, a bus with sidechain compression, automation) and `--test demo_song` comparing the realtime path (mock backend callback, 128-frame buffers) with offline export.\n- Depends on (source text): stages 14, 18, 21\n- Owned paths: `crates/ow-media/src/export/`, `crates/ow-engine/src/export.rs`, `crates/ow-engine/tests/demo_song.rs`, `crates/ow-engine/tests/fixtures/demo_song.owave/`, `src/lib/start/`, `src/lib/export/`, `src-tauri/resources/templates/`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: choose the FLAC encoder after verifying its license.\nCritic review 2026-12-27: already on experimental before this node: 32-bit float WAV export and loudness normalization (`src-tauri/src/ipc/export.rs`, MCP `export_wav`). What is left of them here is the other WAV depths and the other export scopes.\nFactory templates are embedded in the binary (include_str!), so no tauri.conf.json resources or collect-dist.sh change is needed.\nOutcome: Merged with Densetsu152637/OpenWave-Studio#10 at 9bb83f6 on 2026-12-28; released in v0.1.99-experimental. Automated checks passed in CI run 52201637755 (Linux, Windows, macOS) and release run 52203676510. Done as built; still open for a person: check 4 (G4 journey not walked by a person). See docs/manual-checks.md.",
   "paths": [
     "Cargo.lock",
     "crates/ow-engine/src/export.rs",
@@ -103,14 +114,16 @@
     "src/lib/ipc/types.ts",
     "src/lib/start"
   ],
-  "prs": [],
+  "prs": [
+    "Densetsu152637/OpenWave-Studio#10"
+  ],
   "repos": [
     "Densetsu152637/OpenWave-Studio"
   ],
   "security": true,
   "securityReason": "Parses templates and projects from disk, writes and consolidates user files, and adds an encoder dependency.",
   "size": "few-medium",
-  "status": "pending",
+  "status": "done",
   "title": "Templates, export, project management and demo song (G4)",
   "tree": "S23"
 }

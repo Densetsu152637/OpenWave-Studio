@@ -1,32 +1,38 @@
 {
   "acceptance": [
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S28",
       "text": "Every AU component ID listed in `plugins/au-wrapper/CMakeLists.txt` (one per exported plugin) appears in `auval -a`, and `auval -v <type> <subtype> <manufacturer>` exits 0 for each: the macOS CI auval job is green and its log names every ID; the job fails unless the number of listed component IDs equals the number of plugins in the `.clap` bundles that S27's bundle step produced, and the log prints both lists."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S28",
       "text": "License notices are in the macOS plugin zip: `unzip -l <macOS OpenWave-Plugins zip>` lists a notice file for clap-wrapper (MIT) and one for AudioUnitSDK (Apache-2.0)."
     },
     {
       "done": false,
       "origin": "S28",
-      "text": "The exported synth loads and plays in GarageBand or Logic (host and version recorded) (manual). Record pass or fail in Outcome."
+      "text": "The exported synth loads and plays in GarageBand or Logic (host and version recorded) (manual). Record pass or fail in Outcome.",
+      "unmet": "not tried in GarageBand or Logic"
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S28",
       "text": "`plugins/au-wrapper/CMakeLists.txt` declares clap-wrapper, the CLAP SDK and AudioUnitSDK each with its own FetchContent GIT_TAG equal to a 40-hex SHA, passes those source directories to clap-wrapper (CLAP_SDK_ROOT, AUDIOUNIT_SDK_ROOT) and sets CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES=OFF: `grep -rhE \"GIT_TAG +[0-9a-f]{40}\" plugins/au-wrapper/` prints three lines, `grep -rh GIT_TAG plugins/au-wrapper/` prints no other line, and the macOS CI configure log shows no other dependency download."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S28",
       "text": "In the macOS OpenWave-Plugins zip, `unzip -l` lists one `<name>.component` for every exported `.clap`; after unzipping, `codesign --verify --deep --strict <bundle>` exits 0 and `lipo -archs` on each bundle binary prints both x86_64 and arm64. The macOS CI auval job builds the zip with the same scripts build.yml uses, runs these checks and the license-notice listing, and copies the components it validates with auval out of that zip."
     },
     {
-      "done": false,
+      "done": true,
+      "evidence": "Densetsu152637/OpenWave-Studio#10@9bb83f67527a5fc30f63b27bd0843df36d46a525",
       "origin": "S28",
       "text": "`docs/plugins/export.md` names the AUv2 components, their install folder, clap-wrapper (MIT) and AudioUnitSDK (Apache-2.0): `grep -n -E \"AUv2|clap-wrapper|AudioUnitSDK\" docs/plugins/export.md` matches all three."
     }
@@ -43,7 +49,7 @@
   "id": "S28",
   "issues": [],
   "kind": "pr",
-  "notes": "- Objective: `plugins/au-wrapper` CMake project using clap-wrapper to build `.component` bundles from the exported `.clap` files on the macOS runner, included in the macOS plugin zip; bundles ad-hoc signed; `auval` CI job; license notes for clap-wrapper (MIT) and AudioUnitSDK (Apache-2.0) shipped in the zip and recorded in `docs/plugins/export.md`.\n- Depends on (source text): stage 27\n- Owned paths: `plugins/au-wrapper/`, `scripts/ci/bundle-au.sh`, `.github/workflows/build.yml` (macOS AU step), `.github/workflows/ci.yml` (auval job), `docs/plugins/export.md` (AU and license section)\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: if clap-wrapper cannot build on the runner within one session, mark blocked with the reason; macOS keeps CLAP and VST3 (architecture revisit condition).\nCritic review 2026-12-27: `docs/plugins.md` is owned by S25 and was dropped from this node's paths; this node edits `docs/plugins/export.md` after S27 creates it.",
+  "notes": "- Objective: `plugins/au-wrapper` CMake project using clap-wrapper to build `.component` bundles from the exported `.clap` files on the macOS runner, included in the macOS plugin zip; bundles ad-hoc signed; `auval` CI job; license notes for clap-wrapper (MIT) and AudioUnitSDK (Apache-2.0) shipped in the zip and recorded in `docs/plugins/export.md`.\n- Depends on (source text): stage 27\n- Owned paths: `plugins/au-wrapper/`, `scripts/ci/bundle-au.sh`, `.github/workflows/build.yml` (macOS AU step), `.github/workflows/ci.yml` (auval job), `docs/plugins/export.md` (AU and license section)\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: if clap-wrapper cannot build on the runner within one session, mark blocked with the reason; macOS keeps CLAP and VST3 (architecture revisit condition).\nCritic review 2026-12-27: `docs/plugins.md` is owned by S25 and was dropped from this node's paths; this node edits `docs/plugins/export.md` after S27 creates it.\nOutcome: Merged with Densetsu152637/OpenWave-Studio#10 at 9bb83f6 on 2026-12-28; released in v0.1.99-experimental. Automated checks passed in CI run 52201637755 (Linux, Windows, macOS) and release run 52203676510. Done as built; still open for a person: check 3 (not tried in GarageBand or Logic). See docs/manual-checks.md.",
   "paths": [
     ".github/workflows/build.yml",
     ".github/workflows/ci.yml",
@@ -54,14 +60,16 @@
     "scripts/ci/bundle-plugins.sh",
     "scripts/ci/collect-dist.sh"
   ],
-  "prs": [],
+  "prs": [
+    "Densetsu152637/OpenWave-Studio#10"
+  ],
   "repos": [
     "Densetsu152637/OpenWave-Studio"
   ],
   "security": true,
   "securityReason": "A C++ wrapper built from fetched sources loads the exported .clap files inside other hosts.",
   "size": "few-medium",
-  "status": "pending",
+  "status": "done",
   "title": "Plugin export: AUv2 on macOS",
   "tree": "S28"
 }
