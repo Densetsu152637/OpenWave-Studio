@@ -270,3 +270,31 @@ fn host_round_trip<const K: usize>() {
 fn what_the_host_saves_restores_every_parameter_and_the_samples() {
     for_each_plugin!(host_round_trip);
 }
+
+#[test]
+fn a_sample_path_of_another_system_is_kept_and_not_read() {
+    const SAMPLER: usize = 2;
+    assert_eq!(exported("sampler"), SAMPLER);
+    let foreign = if cfg!(windows) {
+        "/Users/someone/Samples/kick.wav"
+    } else {
+        "C:\\Samples\\kick.wav"
+    };
+    let list = serde_json::json!({"version": 1, "sample": foreign}).to_string();
+    let empty = save(OwPlugin::<SAMPLER>::default().parameters());
+    let plugin = OwPlugin::<SAMPLER>::default();
+    restore(plugin.parameters(), &with_samples(&empty, &list)).expect("restores");
+    let slot = plugin.parameters().samples.as_ref().expect("a sampler");
+    assert_eq!(slot.spec().sample.as_deref(), Some(foreign));
+    assert!(
+        slot.problems().iter().any(|p| p.contains("this system")),
+        "{:?}",
+        slot.problems()
+    );
+    let saved: serde_json::Value = serde_json::from_slice(&save(plugin.parameters())).unwrap();
+    let kept = saved["fields"][SAMPLES_FIELD].as_str().unwrap();
+    assert_eq!(
+        SampleSpec::parse(kept, false).unwrap().sample.as_deref(),
+        Some(foreign)
+    );
+}

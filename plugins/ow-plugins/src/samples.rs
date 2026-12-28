@@ -105,10 +105,20 @@ fn check_path(path: &str) -> Result<(), SpecError> {
     if is_network(path) {
         return Err(SpecError::Invalid("network paths are not loaded"));
     }
-    if !Path::new(path).is_absolute() {
+    if !Path::new(path).is_absolute() && !is_other_system(path) {
         return Err(SpecError::Invalid("a path is not absolute"));
     }
     Ok(())
+}
+
+/// Whether `path` is absolute on the other family of systems: a project saved there holds such
+/// paths. They are kept, so saving here does not lose them, and never read ([`check_file`]).
+fn is_other_system(path: &str) -> bool {
+    if cfg!(windows) {
+        path.starts_with('/')
+    } else {
+        matches!(path.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
+    }
 }
 
 impl SampleSpec {
@@ -171,6 +181,10 @@ fn check_file(path: &Path) -> Result<(), String> {
     if is_network(&path.to_string_lossy()) {
         return Err("network paths are not loaded".to_owned());
     }
+    // `/Users/...` on Windows would otherwise be looked for on the current drive.
+    if !path.is_absolute() {
+        return Err("not a path of this system".to_owned());
+    }
     if !fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
         return Err("not a file".to_owned());
     }
@@ -210,6 +224,7 @@ fn file_name(path: &str) -> String {
 }
 
 fn read_sfz(path: &str) -> Result<String, String> {
+    check_file(Path::new(path))?;
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() || meta.len() > MAX_SFZ_BYTES {
         return Err("not an SFZ file, or larger than 4 MiB".to_owned());
@@ -258,7 +273,9 @@ pub fn build(spec: &SampleSpec, rate: u32) -> (Option<Arc<Program>>, Vec<String>
         (SamplerSource::Sfz { path: path.clone() }, text)
     } else if let Some(path) = &spec.sample {
         let name = pad_sample_path(0, &file_name(path));
-        let root_key = read_wav_sampler_info(Path::new(path))
+        let root_key = check_file(Path::new(path))
+            .ok()
+            .and_then(|()| read_wav_sampler_info(Path::new(path)))
             .and_then(|info| info.root_key)
             .unwrap_or(60);
         add(name.clone(), PathBuf::from(path));

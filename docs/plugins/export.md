@@ -111,7 +111,9 @@ save what is loaded, as **paths to the files, not copies of them**:
 Type or paste the full path of a file into the editor's field and press **Load**. When a project is
 reopened the files are read again. A file that is missing, moved or unreadable leaves its zones
 silent; the path is kept, so restoring the file and reloading the project brings it back. To move a
-project to another computer, move the sample files to the same paths.
+project to another computer, move the sample files to the same paths. A path from the other kind of
+system (`C:\...` on macOS or Linux, `/...` on Windows) is not read; its zones are silent and the
+path is kept, so the project finds its samples again where it came from.
 
 Samples are resampled to the host's sample rate when they are loaded, as the app resamples them to
 the project's rate on import; when the host changes rate, the files are read again.

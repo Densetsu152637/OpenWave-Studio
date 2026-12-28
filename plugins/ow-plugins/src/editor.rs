@@ -52,8 +52,12 @@ pub fn system_font() -> Option<egui::FontDefinitions> {
 /// What a control asks for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Edit {
+    /// A gesture on device parameter `index` starts.
+    Begin { index: usize },
     /// Device parameter `index` (position in the descriptors) goes to `value`.
     Param { index: usize, value: f64 },
+    /// The gesture on device parameter `index` is over.
+    End { index: usize },
     /// The sidechain switch.
     Sidechain(bool),
 }
@@ -190,6 +194,8 @@ pub fn draw(
         }
         let mut value = control.value(descriptor);
         let before = value;
+        // Whether the pointer still holds the control: one drag is one gesture for the host.
+        let mut held = false;
         let added = ui.horizontal(|ui| {
             ui.label(descriptor.name);
             match (descriptor.kind, control) {
@@ -206,11 +212,12 @@ pub fn draw(
                     true
                 }
                 (ParamKind::Continuous, Control::Float(param)) => {
-                    ui.add(
+                    let slider = ui.add(
                         egui::Slider::new(&mut value, descriptor.min..=descriptor.max)
                             .logarithmic(descriptor.scale == Scale::Log)
                             .suffix(param.unit()),
                     );
+                    held = slider.is_pointer_button_down_on() || slider.dragged();
                     true
                 }
                 (ParamKind::Continuous, Control::Choice(_)) => false,
@@ -219,9 +226,21 @@ pub fn draw(
         if added.inner {
             drawn.params.push(descriptor.id);
         }
+        let gesture = ui.scope_id().with(("gesture", descriptor.id));
+        let mut open = ui.data(|data| data.get_temp::<bool>(gesture).unwrap_or(false));
         if value != before {
+            if !open {
+                drawn.edits.push(Edit::Begin { index });
+                open = true;
+            }
             drawn.edits.push(Edit::Param { index, value });
         }
+        // A click or a typed value is not held: its gesture ends at once.
+        if open && !held {
+            drawn.edits.push(Edit::End { index });
+            open = false;
+        }
+        ui.data_mut(|data| data.insert_temp(gesture, open));
     }
     if let Some(param) = &params.sidechain {
         let mut on = param.value();
@@ -235,17 +254,17 @@ pub fn draw(
 /// Sends `edit` to the host, which sets the parameter.
 fn send(params: &OwParams, setter: &ParamSetter, edit: Edit) {
     match edit {
+        Edit::Begin { index } => match &params.controls[index] {
+            Control::Float(p) => setter.begin_set_parameter(p),
+            Control::Choice(p) => setter.begin_set_parameter(p),
+        },
         Edit::Param { index, value } => match &params.controls[index] {
-            Control::Float(p) => {
-                setter.begin_set_parameter(p);
-                setter.set_parameter(p, value as f32);
-                setter.end_set_parameter(p);
-            }
-            Control::Choice(p) => {
-                setter.begin_set_parameter(p);
-                setter.set_parameter(p, value as i32);
-                setter.end_set_parameter(p);
-            }
+            Control::Float(p) => setter.set_parameter(p, value as f32),
+            Control::Choice(p) => setter.set_parameter(p, value as i32),
+        },
+        Edit::End { index } => match &params.controls[index] {
+            Control::Float(p) => setter.end_set_parameter(p),
+            Control::Choice(p) => setter.end_set_parameter(p),
         },
         Edit::Sidechain(on) => {
             if let Some(p) = &params.sidechain {
