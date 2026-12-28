@@ -1,0 +1,14 @@
+---
+section: Fixed
+---
+- Loading or clearing a single drum pad no longer wipes an SFZ or sample program loaded on the drum machine: it is refused until the device is cleared.
+- A stem export that fails leaves no partial set behind, and 16 or 24-bit stems that would clip are refused with a hint to use 32-bit float.
+- FLAC export above 96 kHz fails with a plain message.
+- MIDI export writes every time signature change, not only the first.
+- A pattern with a tiny length and a large step grid no longer stalls editing.
+- A CLAP, VST3 or Audio Unit plugin that fails to restart at a new sample rate or block size is tried again instead of staying silent.
+- VST3 automation keeps playing when a recompile cannot reach the plugin's main thread.
+- LV2 controls without a declared default start at the value the panel shows.
+- On Linux, a VST3 editor that reuses a closed connection's descriptor number gets its events.
+- The MCP `plugin_editor` tool answers that the editor is unavailable for LV2 plugins instead of failing.
+- The exported sampler and drum machine keep sample paths saved on another operating system, and one slider drag is one automation gesture.
