@@ -404,8 +404,34 @@ jobs:
     needs: [detect, docs, workflows, rust, vst3-sdk, deny, plugins, auval, web, source]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
     steps:
       - name: Fail if any check failed
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
+      # A job that never got a runner ended cancelled while the step above was skipped, so the
+      # jobs themselves are asked too.
+      - name: Fail if any job did not succeed
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          GATE: CI gate
+        run: |
+          set -euo pipefail
+          jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | [.name, .conclusion // "unfinished"] | @tsv')
+          others=$(awk -F '\t' -v gate="$GATE" 'NF && $1 != gate' <<< "$jobs")
+          if [ -z "$others" ]; then
+            echo "::error::GitHub listed no jobs for this run attempt."
+            exit 1
+          fi
+          bad=$(awk -F '\t' '$2 != "success" && $2 != "skipped" { print $1 ": " $2 }' <<< "$others")
+          if [ -n "$bad" ]; then
+            while IFS= read -r line; do echo "::error::$line"; done <<< "$bad"
+            exit 1
+          fi
       - run: echo "All required checks passed or were not applicable."
