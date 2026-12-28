@@ -12,7 +12,7 @@ use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send};
 use objc2_audio_toolbox::{AUAudioUnit, AUParameter, AudioComponentInstantiationOptions};
 use objc2_core_foundation::{CFRunLoop, CFRunLoopRunResult, kCFRunLoopDefaultMode};
-use objc2_foundation::{NSData, NSDictionary, NSError, NSString};
+use objc2_foundation::{NSData, NSDictionary, NSError, NSNumber, NSString};
 
 use super::{ComponentId, INSTRUMENT, MUSIC_EFFECT, component, param_ids};
 use crate::info::{Format, ParamInfo, PluginInfo, kind_of};
@@ -144,6 +144,18 @@ pub(super) struct Channels {
     pub(super) output: usize,
 }
 
+/// Sets `maximumFramesToRender` through key-value coding. The classes behind `AUAudioUnit` do
+/// not all declare the same integer width (the bridge for v2 units can take 64 bits where the
+/// binding sends 32), and key-value coding converts to the one the unit's class declares.
+fn set_maximum_frames(unit: &AUAudioUnit, frames: u32) {
+    let value = NSNumber::new_u32(frames);
+    let key = NSString::from_str("maximumFramesToRender");
+    // SAFETY: `setValue:forKey:` with a number, for a property every `AUAudioUnit` has.
+    unsafe {
+        let _: () = msg_send![unit, setValue: &*value, forKey: &*key];
+    }
+}
+
 /// (Re)allocates the unit's render resources for `rate` and blocks of up to `max_block`.
 pub(super) fn activate(
     unit: &AUAudioUnit,
@@ -166,7 +178,7 @@ pub(super) fn activate(
         } else {
             set_format(&unit.inputBusses(), rate)?
         };
-        unit.setMaximumFramesToRender(u32::try_from(max_block).unwrap_or(u32::MAX));
+        set_maximum_frames(unit, u32::try_from(max_block).unwrap_or(u32::MAX));
         unit.allocateRenderResourcesAndReturnError()
             .map_err(|error| error.localizedDescription().to_string())?;
         Ok(Channels { input, output })
