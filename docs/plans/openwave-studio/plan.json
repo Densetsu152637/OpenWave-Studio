@@ -139,6 +139,11 @@
       "goal": "Stages 24-30: plugin hosting (CLAP, VST3, AU, LV2) and export (CLAP, VST3, AUv2); done when G5 and G6 hold.",
       "id": "plugins",
       "title": "plugins"
+    },
+    {
+      "goal": "Owner request 2026-12-28: the entire stack rewritten in Blood (anomalyco/blood); done when B1 is done.",
+      "id": "blood-rewrite",
+      "title": "blood-rewrite"
     }
   ],
   "moves": [],
@@ -877,6 +882,12 @@
       "note": "S30: not done: check(s) 2 not met",
       "op": "accept",
       "rev": 101
+    },
+    {
+      "date": "2026-12-28",
+      "note": "updated group blood-rewrite goal",
+      "op": "group-set",
+      "rev": 102
     }
   ],
   "schema": 3,

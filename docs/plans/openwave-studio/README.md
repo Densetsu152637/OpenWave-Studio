@@ -15,7 +15,7 @@ node $tool render --plan docs/plans/openwave-studio
 ~~~
 
 - Node IDs: `S1` to `S30` are stages (alias `Stage-N`), `M1` to `M10` are slices (alias `Slice-Mn`). Stage 22 is split: `S22` holds the accepted slice (22a and 22b), `S22c` the content packs, which wait for owner decision `Q1` (open question 1).
-- Groups: `foundation` (S1-S11), `mvp` (M1-M5), `editor` (M6-M10), `full-editor` (S12-S23, S22c, Q1), `plugins` (S24-S30).
+- Groups: `foundation` (S1-S11), `mvp` (M1-M5), `editor` (M6-M10), `full-editor` (S12-S23, S22c, Q1), `plugins` (S24-S30), `blood-rewrite` (B1).
 - Forests (one branch, one implementer, one critic, one PR each) cover the open nodes only; done nodes stay outside forests. Start only what `ready --forests` lists.
 - Each node keeps its objective, owned paths, the source dependency text, its revision 6 status, outcome (SHAs, test counts, gate findings) and handoff notes in its notes, and its checks as acceptance items. A done node with unticked items still has owner or CI checks open; its notes say which.
 - [docs/architecture.md](../../architecture.md) wins on design decisions; this plan wins on order, ownership and acceptance.
@@ -24,7 +24,8 @@ node $tool render --plan docs/plans/openwave-studio
 
 - S18 and S23 to S30 are built: merged with pull request 10 at `9bb83f6`, released in `v0.1.99-experimental`. Their automated checks passed on Linux, Windows and macOS.
 - Eight of them keep checks that need a person. Those, and the older ones, are listed in [Checks by hand](../../manual-checks.md).
-- Only S22c (content packs) is not built; the owner deferred it past 1.0.
+- Of the stages, only S22c (content packs) is not built; the owner deferred it past 1.0.
+- B1, the rewrite of the entire stack in [Blood](https://github.com/anomalyco/blood), is queued (owner request 2026-12-28). It is unrefined: split it into forests before any work starts.
 
 ## Status re-verification (2026-12-27)
 

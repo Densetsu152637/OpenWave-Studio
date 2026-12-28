@@ -1,6 +1,7 @@
 digraph plan {
   rankdir=LR;
   node [shape=box];
+  "B1" [label="B1\npending"];
   "M1" [label="M1\ndone"];
   "M2" [label="M2\ndone"];
   "M3" [label="M3\ndone"];

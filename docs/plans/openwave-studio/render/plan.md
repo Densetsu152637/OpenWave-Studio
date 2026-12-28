@@ -5,11 +5,11 @@
 
 ## Overview
 
-Nodes: 42. Revision: 101.
+Nodes: 43. Revision: 102.
 
 | Status | Nodes |
 | ------ | ----- |
-| pending | 0 |
+| pending | 1 |
 | in progress | 0 |
 | in review | 0 |
 | blocked | 0 |
@@ -95,55 +95,63 @@ Stages 24-30: plugin hosting (CLAP, VST3, AU, LV2) and export (CLAP, VST3, AUv2)
 | S29 | Plugin hosting IV: Audio Units on macOS | pr | large | done | M9, S24, S25 | yes | Densetsu152637/OpenWave-Studio#10 |
 | S30 | Plugin hosting V: LV2 on Linux | pr | few-medium | done | S25, S28 | yes | Densetsu152637/OpenWave-Studio#10 |
 
+## blood-rewrite
+
+Owner request 2026-12-28: the entire stack rewritten in Blood (anomalyco/blood); done when B1 is done.
+
+| ID | Title | Kind | Size | Status | Depends on | Security | PRs |
+| -- | ----- | ---- | ---- | ------ | ---------- | -------- | --- |
+| B1 | Rewrite the entire stack in Blood | unrefined |  | pending | none | yes |  |
+
 ## Dependency graph
 
 ```mermaid
 graph TD
-  n0["M1"]
-  n1["M2"]
-  n2["M3"]
-  n3["M4"]
-  n4["M5"]
-  n5["M6"]
-  n6["M7"]
-  n7["M8"]
-  n8["M9"]
-  n9["M10"]
-  n10["Q1"]
-  n11["S1"]
-  n12["S2"]
-  n13["S3"]
-  n14["S4"]
-  n15["S5"]
-  n16["S6"]
-  n17["S7"]
-  n18["S8"]
-  n19["S9"]
-  n20["S10"]
-  n21["S11"]
-  n22["S12"]
-  n23["S13"]
-  n24["S14"]
-  n25["S15"]
-  n26["S16"]
-  n27["S17"]
-  n28["S18"]
-  n29["S19"]
-  n30["S20"]
-  n31["S21"]
-  n32["S22"]
-  n33["S22c"]
-  n34["S23"]
-  n35["S24"]
-  n36["S25"]
-  n37["S26"]
-  n38["S27"]
-  n39["S28"]
-  n40["S29"]
-  n41["S30"]
-  n20 --> n0
-  n21 --> n0
-  n0 --> n1
+  n0["B1"]
+  n1["M1"]
+  n2["M2"]
+  n3["M3"]
+  n4["M4"]
+  n5["M5"]
+  n6["M6"]
+  n7["M7"]
+  n8["M8"]
+  n9["M9"]
+  n10["M10"]
+  n11["Q1"]
+  n12["S1"]
+  n13["S2"]
+  n14["S3"]
+  n15["S4"]
+  n16["S5"]
+  n17["S6"]
+  n18["S7"]
+  n19["S8"]
+  n20["S9"]
+  n21["S10"]
+  n22["S11"]
+  n23["S12"]
+  n24["S13"]
+  n25["S14"]
+  n26["S15"]
+  n27["S16"]
+  n28["S17"]
+  n29["S18"]
+  n30["S19"]
+  n31["S20"]
+  n32["S21"]
+  n33["S22"]
+  n34["S22c"]
+  n35["S23"]
+  n36["S24"]
+  n37["S25"]
+  n38["S26"]
+  n39["S27"]
+  n40["S28"]
+  n41["S29"]
+  n42["S30"]
+  n21 --> n1
+  n22 --> n1
   n1 --> n2
   n2 --> n3
   n3 --> n4
@@ -152,58 +160,92 @@ graph TD
   n6 --> n7
   n7 --> n8
   n8 --> n9
-  n11 --> n12
+  n9 --> n10
   n12 --> n13
   n13 --> n14
-  n11 --> n15
-  n15 --> n16
-  n15 --> n17
-  n17 --> n18
-  n16 --> n19
-  n18 --> n20
-  n18 --> n21
+  n14 --> n15
+  n12 --> n16
+  n16 --> n17
+  n16 --> n18
+  n18 --> n19
+  n17 --> n20
+  n19 --> n21
   n19 --> n22
-  n20 --> n22
+  n20 --> n23
   n21 --> n23
-  n22 --> n23
+  n22 --> n24
   n23 --> n24
-  n23 --> n25
-  n25 --> n26
+  n24 --> n25
+  n24 --> n26
   n26 --> n27
   n27 --> n28
-  n20 --> n29
-  n26 --> n29
-  n29 --> n30
-  n29 --> n31
+  n28 --> n29
+  n21 --> n30
+  n27 --> n30
   n30 --> n31
-  n21 --> n32
-  n23 --> n32
-  n10 --> n33
-  n32 --> n33
-  n24 --> n34
-  n28 --> n34
-  n31 --> n34
-  n8 --> n35
-  n26 --> n35
+  n30 --> n32
+  n31 --> n32
+  n22 --> n33
+  n24 --> n33
+  n11 --> n34
+  n33 --> n34
+  n25 --> n35
   n29 --> n35
-  n31 --> n35
-  n8 --> n36
-  n35 --> n36
+  n32 --> n35
+  n9 --> n36
+  n27 --> n36
+  n30 --> n36
+  n32 --> n36
+  n9 --> n37
   n36 --> n37
-  n8 --> n38
-  n28 --> n38
-  n30 --> n38
-  n38 --> n39
-  n8 --> n40
-  n35 --> n40
-  n36 --> n40
+  n37 --> n38
+  n9 --> n39
+  n29 --> n39
+  n31 --> n39
+  n39 --> n40
+  n9 --> n41
   n36 --> n41
-  n39 --> n41
+  n37 --> n41
+  n37 --> n42
+  n40 --> n42
   classDef done fill:#d4f4d4
-  class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11,n12,n13,n14,n15,n16,n17,n18,n19,n20,n21,n22,n23,n24,n25,n26,n27,n28,n29,n30,n31,n32,n34,n35,n36,n37,n38,n39,n40,n41 done
+  class n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11,n12,n13,n14,n15,n16,n17,n18,n19,n20,n21,n22,n23,n24,n25,n26,n27,n28,n29,n30,n31,n32,n33,n35,n36,n37,n38,n39,n40,n41,n42 done
 ```
 
 ## Nodes
+
+### B1: Rewrite the entire stack in Blood
+
+- Group: blood-rewrite
+- Kind: unrefined
+- Size: unset
+- Status: pending
+- Security: yes, Rewrites plugin loading, the updater and file parsing in a language whose ownership checker has known gaps.
+- Depends on: none
+- Aliases: none
+- Repos: `Densetsu152637/OpenWave-Studio`
+- Paths: `crates/`, `plugins/`, `src-tauri/`, `src/`, `xtask/`
+- PRs: none
+- Issues: none
+
+> Owner request 2026-12-28: "the entire stack should be rewritten in the new programming language by opencode 'blood'".
+> - Language: Blood by Anomaly, the makers of OpenCode (https://github.com/anomalyco/blood, https://blood-lang.org, MIT). Not the unrelated project jkindrix/blood.
+> - Scope: all first-party code: the Rust crates, the Tauri shell, the exported plugins and xtask, and the Svelte and TypeScript interface. About 111,000 lines of Rust and 27,000 of TypeScript and Svelte at 9bb83f6.
+> - Unrefined: split into forests before any work starts. The split chooses the order, how Rust and Blood run side by side during the move, and what replaces Tauri and Svelte (Blood has pkg/ui for native interfaces and compiles to WebAssembly).
+> - Start only on the owner's word, and after branch fix/review-findings (issue 27) is merged, so the rewrite copies the fixed behaviour.
+> State of Blood on 2026-12-28 (v0.0.25); check again when refining:
+> - Early pre-alpha, no backward compatibility before 1.0. Its README says not to use its cryptography and TLS in production; the updater depends on both.
+> - The ownership checker still accepts some unsafe programs (its SECURITY.md).
+> - Windows x86-64 is experimental throughout 0.x. The README lists macOS on Apple Silicon only.
+> - A Windows WASAPI backend for its audio library is still an open item (anomalyco/blood#1681).
+> - C libraries need local packages that declare ffi; plugin hosting (CLAP, VST3, AU, LV2) relies on this.
+
+Acceptance:
+- [ ] No first-party Rust, TypeScript or Svelte source remains in the repository (git ls-files lists none outside vendored third-party code).
+- [ ] Plan goals G1 to G7 hold for the Blood build, with each Rust or Node command replaced by its Blood equivalent.
+- [ ] Every behaviour covered by the Rust and vitest suites at the start of the rewrite has a passing test in the Blood suite.
+- [ ] Projects saved by the last Rust release open in the Blood build with nothing lost, shown by a fixture test.
+- [ ] The audio callback path allocates no memory and takes no locks, shown by the Blood counterpart of the RT-safety suite.
 
 ### M1: Audio clip playback, project files, import and export commands
 
