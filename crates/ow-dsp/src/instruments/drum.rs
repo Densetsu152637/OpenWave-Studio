@@ -487,7 +487,7 @@ mod tests {
         assert!(lay(&g, &row(0.0), 0.0, 4.0).is_empty());
         assert!(!fires(1, 0, 0, f64::NAN));
         // The hash is a fixed function: its values never change between builds.
-        assert_eq!(chance(7, 2, 960), chance(7, 2, 960));
+        assert_eq!(chance(7, 2, 960), 0.42784287638878127);
         assert!((0.0..1.0).contains(&chance(u32::MAX, usize::MAX, i64::MIN)));
         assert_eq!(tick(1.5), 1440);
     }

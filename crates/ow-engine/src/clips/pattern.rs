@@ -26,6 +26,9 @@ use ow_model::{Clip, ClipContent, Note, Pattern, Project, TrackId};
 /// Most notes one instance expands to; later loops are dropped.
 pub const MAX_NOTES: usize = 1 << 18;
 
+/// Most grid cells one instance scans (every cell of every loop, set or not).
+const MAX_CELLS: usize = 1 << 24;
+
 /// The MIDI clip pattern instance `clip` sounds like; `None` for a clip that is not a pattern
 /// instance (or names a missing pattern).
 pub fn expand(project: &Project, clip: &Clip) -> Option<Clip> {
@@ -87,7 +90,8 @@ pub fn notes(pattern: &Pattern, start: f64, length: f64, pitched: bool) -> Vec<N
     if per_loop == 0 {
         return Vec::new();
     }
-    let max_loops = (MAX_NOTES / per_loop).max(1) as f64;
+    let cells = (pattern.channels.len() * usize::from(pattern.steps)).max(1);
+    let max_loops = (MAX_NOTES / per_loop).min(MAX_CELLS / cells).max(1) as f64;
     let span = length.min(max_loops * pattern.length);
     let loops = (span / pattern.length).ceil().max(1.0) as usize;
     let mut out = Vec::with_capacity(per_loop.saturating_mul(loops).min(MAX_NOTES));
@@ -172,6 +176,19 @@ mod tests {
         kick.steps[3] = Step::hit(90);
         pattern.channels.push(kick);
         pattern
+    }
+
+    #[test]
+    fn a_tiny_pattern_with_a_full_grid_scans_a_bounded_number_of_cells() {
+        let mut pattern = Pattern::new(PatternId(1), "Tiny", 0, 0.000_01);
+        pattern.steps = 64;
+        for key in 0..64 {
+            pattern.channels.push(StepChannel::new("x", key, 64));
+        }
+        pattern.channels[0].steps[0] = Step::hit(100);
+        // One hit a loop: one note for each loop that was laid out, 4096 cells each.
+        let laid = notes(&pattern, 0.0, 4.0, true).len();
+        assert!(laid > 0 && laid <= MAX_CELLS / 4096, "{laid} loops");
     }
 
     #[test]

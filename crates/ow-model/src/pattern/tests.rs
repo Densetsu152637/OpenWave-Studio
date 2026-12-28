@@ -1,4 +1,5 @@
 use super::*;
+use crate::format::{from_json, to_json};
 use crate::ids::TrackId;
 use crate::model::{Strip, Track, TrackKind};
 use crate::{EditCommand, Editor, migrate};
@@ -204,6 +205,53 @@ fn pattern_grid_is_validated() {
     ok.swing = 1.0;
     ed.apply(EditCommand::ReplacePattern { pattern: ok })
         .unwrap();
+
+    // An instance of a pattern that does not exist.
+    let id: ClipId = ed.alloc_id().unwrap();
+    let track = ed.project().tracks[0].id;
+    let refused = ed.apply(EditCommand::AddClip {
+        clip: Box::new(Clip {
+            id,
+            track,
+            name: "Lost".into(),
+            start: 16.0,
+            length: 4.0,
+            muted: false,
+            content: ClipContent::Pattern {
+                pattern: PatternId(9_999),
+            },
+            take: None,
+        }),
+    });
+    assert!(refused.is_err());
+
+    // The same refusals when a file is loaded.
+    let saved: serde_json::Value = serde_json::from_slice(&to_json(ed.project()).unwrap()).unwrap();
+    let load = |edit: fn(&mut serde_json::Value)| {
+        let mut doc = saved.clone();
+        edit(&mut doc);
+        from_json(&serde_json::to_vec(&doc).unwrap())
+    };
+    assert!(load(|_| ()).is_ok());
+    type Edit = fn(&mut serde_json::Value);
+    let bad: [(&str, Edit); 4] = [
+        ("velocity", |doc| {
+            doc["patterns"][0]["channels"][0]["steps"][0]["velocity"] = 0.into();
+        }),
+        ("pitch", |doc| {
+            doc["patterns"][0]["channels"][0]["steps"][0]["pitch"] = 49.into();
+        }),
+        ("pattern.steps", |doc| {
+            doc["patterns"][0]["steps"] = 65.into();
+        }),
+        ("unknown pattern", |doc| {
+            doc["patterns"] = serde_json::json!([]);
+        }),
+    ];
+    for (named, edit) in bad {
+        let error = load(edit).unwrap_err().to_string();
+        assert!(error.contains(named), "{named}: {error}");
+    }
 }
 
 #[test]
