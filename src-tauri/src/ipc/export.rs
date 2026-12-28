@@ -127,7 +127,8 @@ impl IpcState {
     /// [`ExportOptions`], and with `normalize` the mix is scaled to `target_lufs` integrated
     /// loudness, or by less when that would put its true peak over `true_peak_ceiling_db` (a
     /// plain gain: nothing is limited). Stems all get the gain computed for their sum, so they
-    /// still add up to it, and existing stem files are never replaced. Answers where the files
+    /// still add up to it, and existing stem files are never replaced. A stem export that fails
+    /// leaves no stem behind; an integer format is refused when a stem would clip. Answers where the files
     /// went, what normalisation did and the measurements of the mix. A lookahead limiter's
     /// latency is compensated, so the file starts where the chosen material does.
     pub fn export_mix(&self, options: &ExportOptions) -> Result<ExportResult, String> {
@@ -179,14 +180,34 @@ impl IpcState {
                 ));
             }
             // One stem at a time: only its samples are held beside the mix.
-            for (strip, file) in stems {
+            let mut written = Vec::new();
+            let outcome = stems.into_iter().try_for_each(|(strip, file)| {
                 // A plugin keeps its tail between renders: every file gets fresh instances.
                 let mut stem = render_strip(&project, &ctx.for_offline(), strip, frames)
                     .map_err(|error| error.to_string())?;
                 stem.iter_mut().for_each(|sample| *sample *= gain);
+                if options.format != ExportFormat::Wav32f
+                    && stem.iter().any(|sample| sample.abs() > 1.0)
+                {
+                    return Err(format!(
+                        "the stem {} peaks above 0 dBFS and an integer format would clip it; \
+                         export the stems as 32-bit float WAV, or lower the levels",
+                        strip_name(&project, strip)
+                    ));
+                }
                 write_audio(&file, rate, &stem, options.format)?;
-                files.push(file.to_string_lossy().into_owned());
+                written.push(file);
+                Ok(())
+            });
+            // A partial set would look like a result and block the next try: remove what this
+            // call wrote (none of these files existed before it).
+            if let Err(error) = outcome {
+                for file in &written {
+                    let _ = std::fs::remove_file(file);
+                }
+                return Err(error);
             }
+            files.extend(written.iter().map(|f| f.to_string_lossy().into_owned()));
         } else {
             write_audio(&path, rate, &mix, options.format)?;
             files.push(path.to_string_lossy().into_owned());

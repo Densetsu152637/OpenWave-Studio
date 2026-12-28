@@ -96,3 +96,14 @@ fn flac_refuses_float() {
     assert!(write_flac(&path, 48_000, 2, &[0.0; 8], SampleFormat::Float32).is_err());
     assert!(!path.exists());
 }
+
+#[test]
+fn flac_names_its_rate_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("x.flac");
+    let audio = signal(4096);
+    let error = write_flac(&path, 192_000, 2, &audio, SampleFormat::Int24).unwrap_err();
+    assert!(error.contains("96 kHz"), "{error}");
+    assert!(!path.exists());
+    write_flac(&path, 96_000, 2, &audio, SampleFormat::Int24).unwrap();
+}

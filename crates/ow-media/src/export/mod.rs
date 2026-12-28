@@ -92,6 +92,11 @@ pub fn write_flac(
     if format == SampleFormat::Float32 {
         return Err("FLAC holds 16-bit or 24-bit integers, not floats".into());
     }
+    if rate > MAX_FLAC_RATE {
+        return Err(format!(
+            "FLAC export supports sample rates up to 96 kHz, not {rate} Hz; choose WAV"
+        ));
+    }
     let config = flacenc::config::Encoder::default()
         .into_verified()
         .map_err(|(_, error)| format!("{error:?}"))?;
@@ -104,6 +109,9 @@ pub fn write_flac(
     )?;
     replace(path, |temp| fs::write(temp, &bytes).map_err(text))
 }
+
+/// The highest sample rate the FLAC encoder takes.
+const MAX_FLAC_RATE: u32 = 96_000;
 
 /// Frames per FLAC block, the last one aside.
 const BLOCK: usize = 4096;

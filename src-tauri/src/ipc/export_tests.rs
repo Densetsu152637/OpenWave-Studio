@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use ow_ipc::{EditCommand, ExportFormat, ExportOptions, ExportScope, UiCommand};
+use ow_ipc::{EditCommand, ExportFormat, ExportOptions, ExportScope, MixerRef, UiCommand};
 use ow_model::time::{TempoMap, TempoPoint, TimeSignature, TimeSignatureMap};
 use ow_model::{
     BeatRange, Clip, ClipContent, ClipId, Note, Owned, Strip, Track, TrackId, TrackKind, midi,
@@ -202,6 +202,51 @@ fn export_stems_writes_one_file_per_strip_and_replaces_none() {
     let error = state.export_mix(&request).unwrap_err();
     assert!(error.contains("already exists"), "{error}");
     assert_eq!(std::fs::read(&result.files[1]).unwrap(), before);
+}
+
+#[test]
+fn export_stems_that_fail_part_way_leave_no_stem_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = IpcState::new();
+    let target = CompilingTarget::default();
+    add_synth(&state, &target, "Bass", 0.0, &[(0.0, 36)]);
+    add_synth(&state, &target, "Lead", 0.0, &[(1.0, 72)]);
+    // A directory where the second stem's temporary file goes makes writing it fail.
+    std::fs::create_dir(dir.path().join("song - 02 Lead.wav.writing")).unwrap();
+    let request = options(&dir.path().join("song.wav"), ExportScope::Stems, None);
+    let error = state.export_mix(&request).unwrap_err();
+    assert!(error.contains("could not write"), "{error}");
+    assert!(!dir.path().join("song - 01 Bass.wav").exists());
+}
+
+#[test]
+fn export_stems_refuses_an_integer_format_that_would_clip_a_stem() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = IpcState::new();
+    let target = CompilingTarget::default();
+    add_synth(&state, &target, "Quiet", 0.0, &[(0.0, 60)]);
+    add_synth(&state, &target, "Loud", 0.0, &[(0.0, 60)]);
+    let track = state.snapshot().project.tracks[1].clone();
+    let mut settings = track.strip.settings;
+    settings.gain_db = 24.0;
+    edit(
+        &state,
+        &target,
+        EditCommand::SetStripSettings {
+            target: MixerRef::Track(track.id),
+            settings,
+        },
+    );
+    let mut request = options(&dir.path().join("song.wav"), ExportScope::Stems, None);
+    request.format = ExportFormat::Wav24;
+    let error = state.export_mix(&request).unwrap_err();
+    assert!(
+        error.contains("Loud") && error.contains("32-bit float"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    request.format = ExportFormat::Wav32f;
+    assert_eq!(state.export_mix(&request).unwrap().files.len(), 2);
 }
 
 // A plugin keeps its tail (a reverb, a delay) from one render to the next, so the mix and every
