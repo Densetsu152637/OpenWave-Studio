@@ -11,7 +11,7 @@
 //!   onto one existing MIDI track. Clips start at the first event rounded down to a beat, plus
 //!   `start_beat`. The file's tempo changes replace the project's tempo map only on request.
 //! * `midi_export` writes MIDI clips as a format 1 file: a conductor track with the project's
-//!   tempo points and first time signature, then one track per MIDI track, at the clips'
+//!   tempo points and time signatures, then one track per MIDI track, at the clips'
 //!   positions, with each note cut at its clip's end as it would play; a pattern instance is
 //!   written as the notes it plays.
 //!
@@ -303,7 +303,7 @@ impl IpcState {
         let bytes = midi::export(
             &export_tracks,
             &project.tempo_map,
-            project.time_signature_map.signature_at_bar(0),
+            &project.time_signature_map,
         )
         .map_err(|error| error.to_string())?;
         write_atomically(path, &bytes)

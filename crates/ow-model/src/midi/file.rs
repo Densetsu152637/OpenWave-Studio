@@ -5,7 +5,7 @@
 //! positions in beats (one beat is one quarter note: ticks divided by the file's pulses per
 //! quarter note). The file's tempo changes and first time signature are returned for the caller
 //! to use or ignore. [`export`] writes a format 1 file at 960 pulses per quarter note: a
-//! conductor track with the tempo points and time signature, then one track per [`ExportTrack`].
+//! conductor track with the tempo points and time signatures, then one track per [`ExportTrack`].
 //! A tempo ramp is written as a step at its point.
 
 use std::fmt;
@@ -15,7 +15,7 @@ use midly::{Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, T
 
 use super::MIN_NOTE_LENGTH;
 use crate::model::{Controller, Note};
-use crate::time::{TempoMap, TimeSignature};
+use crate::time::{TempoMap, TimeSignatureMap};
 
 /// Pulses per quarter note of exported files.
 pub const EXPORT_PPQ: u16 = 960;
@@ -231,11 +231,11 @@ pub struct ExportTrack<'a> {
 }
 
 /// Writes `tracks` as a format 1 file at [`EXPORT_PPQ`] pulses per quarter note, all on MIDI
-/// channel 1, with the tempo points of `tempo` and `signature` in a conductor track.
+/// channel 1, with the tempo points of `tempo` and the changes of `signatures` in a conductor track.
 pub fn export(
     tracks: &[ExportTrack<'_>],
     tempo: &TempoMap,
-    signature: TimeSignature,
+    signatures: &TimeSignatureMap,
 ) -> Result<Vec<u8>, MidiFileError> {
     let ppq = f64::from(EXPORT_PPQ);
     let ticks = |beat: f64| (beat.max(0.0) * ppq).round() as u64;
@@ -246,16 +246,21 @@ pub fn export(
 
     // Each entry: absolute tick, order within a tick, kind. Offs sort before ons and the like.
     type Pending<'a> = Vec<(u64, u8, TrackEventKind<'a>)>;
-    let mut conductor: Pending<'_> = vec![(
-        0,
-        0,
-        TrackEventKind::Meta(MetaMessage::TimeSignature(
-            signature.numerator().min(255) as u8,
-            signature.denominator().trailing_zeros() as u8,
-            24,
-            8,
-        )),
-    )];
+    let mut conductor: Pending<'_> = signatures
+        .changes()
+        .map(|(bar, signature)| {
+            (
+                ticks(signatures.bar_start_beat(bar)),
+                0,
+                TrackEventKind::Meta(MetaMessage::TimeSignature(
+                    signature.numerator().min(255) as u8,
+                    signature.denominator().trailing_zeros() as u8,
+                    24,
+                    8,
+                )),
+            )
+        })
+        .collect();
     for point in tempo.points() {
         let micros = (60_000_000.0 / point.bpm).round().clamp(1.0, 16_777_215.0) as u32;
         conductor.push((
@@ -350,7 +355,7 @@ fn finish_track(
 #[cfg(test)]
 mod midi_file_tests {
     use super::*;
-    use crate::time::TempoPoint;
+    use crate::time::{TempoPoint, TimeSignature};
 
     fn note(start: f64, length: f64, key: u8, velocity: u8) -> Note {
         Note {
@@ -394,7 +399,7 @@ mod midi_file_tests {
                 },
             ],
             &tempo,
-            TimeSignature::new(3, 4).unwrap(),
+            &TimeSignatureMap::from_signature(TimeSignature::new(3, 4).unwrap()),
         )
         .unwrap();
         let file = import(&bytes).unwrap();
@@ -417,6 +422,34 @@ mod midi_file_tests {
     }
 
     #[test]
+    fn export_writes_every_time_signature_at_its_bar() {
+        let signature = |n, d| TimeSignature::new(n, d).unwrap();
+        // 4/4, then 3/4 from bar 4 (beat 16), then 7/8 two bars later (beat 22).
+        let map = TimeSignatureMap::new(vec![
+            (0, signature(4, 4)),
+            (4, signature(3, 4)),
+            (6, signature(7, 8)),
+        ])
+        .unwrap();
+        let bytes = export(&[], &TempoMap::default(), &map).unwrap();
+        let smf = Smf::parse(&bytes).unwrap();
+        let mut tick = 0;
+        let written: Vec<(u32, u8, u8)> = smf.tracks[0]
+            .iter()
+            .filter_map(|event| {
+                tick += event.delta.as_int();
+                match event.kind {
+                    TrackEventKind::Meta(MetaMessage::TimeSignature(n, d, ..)) => {
+                        Some((tick, n, d))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        assert_eq!(written, [(0, 4, 2), (15_360, 3, 2), (21_120, 7, 3)]);
+    }
+
+    #[test]
     fn round_trip_keeps_notes_off_the_tick_grid_within_a_tick() {
         let notes = [note(0.123_456, 0.333_333, 61, 99)];
         let bytes = export(
@@ -426,7 +459,7 @@ mod midi_file_tests {
                 controllers: &[],
             }],
             &TempoMap::default(),
-            TimeSignature::COMMON,
+            &TimeSignatureMap::default(),
         )
         .unwrap();
         let back = &import(&bytes).unwrap().tracks[0].notes[0];
@@ -445,7 +478,7 @@ mod midi_file_tests {
                 controllers: &[],
             }],
             &TempoMap::default(),
-            TimeSignature::COMMON,
+            &TimeSignatureMap::default(),
         )
         .unwrap();
         let track = &import(&bytes).unwrap().tracks[0];
