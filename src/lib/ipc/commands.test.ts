@@ -121,9 +121,10 @@ describe("mix commands", () => {
       }) as IpcTransport["invoke"],
     };
     const first = edit({ command: "set_name", name: "a" }, transport);
-    const options = { path: "C:/mix", normalize: { targetLufs: -14, truePeakCeilingDb: -1 } };
+    const whole = { format: "wav32f", scope: "mix", range: null } as const;
+    const options = { path: "C:/mix", normalize: { targetLufs: -14, truePeakCeilingDb: -1 }, ...whole };
     const exported = exportMix(options, transport);
-    const plain = exportMix({ path: "C:/plain", normalize: null }, transport);
+    const plain = exportMix({ path: "C:/plain", normalize: null, ...whole }, transport);
     const everything = analyze(undefined, transport);
     const strip = analyze({ strip: { bus: 3 }, startBeat: 4, endBeat: 8 }, transport);
     await Promise.all([first, exported, plain, everything, strip]);
@@ -135,7 +136,7 @@ describe("mix commands", () => {
       "analyze",
     ]);
     expect(calls[1][1]).toEqual({ options });
-    expect(calls[2][1]).toEqual({ options: { path: "C:/plain", normalize: null } });
+    expect(calls[2][1]).toEqual({ options: { path: "C:/plain", normalize: null, ...whole } });
     expect(calls[3][1]).toEqual({ request: { strip: null, startBeat: null, endBeat: null } });
     expect(calls[4][1]).toEqual({ request: { strip: { bus: 3 }, startBeat: 4, endBeat: 8 } });
   });

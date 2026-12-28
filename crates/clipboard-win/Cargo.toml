@@ -1,0 +1,39 @@
+# Stands in for the crates.io `clipboard-win` (BSL-1.0, which deny.toml does not allow) through
+# `[patch.crates-io]` in the root manifest. Its only user is `copypasta`, the clipboard of the
+# plugin editor (`nice-plug-egui` -> `egui-baseview`), which calls the two functions of
+# src/lib.rs. An update of `copypasta` that calls more fails to compile.
+[package]
+name = "clipboard-win"
+# A version `copypasta` accepts (`^5.4.0`) that the registry does not have.
+version = "5.99.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The clipboard text functions of clipboard-win that copypasta calls"
+publish = false
+
+[features]
+# `copypasta` asks for it; the crate always uses std.
+std = []
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_System_DataExchange",
+  "Win32_System_Memory",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# The test's private window station, which has its own clipboard.
+windows-sys = { version = "0.61.2", features = [
+  "Win32_Security",
+  "Win32_System_StationsAndDesktops",
+  "Win32_System_Threading",
+] }
+
+# The clipboard is reached through the Win32 API.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

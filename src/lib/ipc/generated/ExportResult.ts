@@ -7,9 +7,17 @@ import type { NormalizationReport } from "./NormalizationReport";
  */
 export type ExportResult = { 
 /**
- * The file written.
+ * The file written (the first one of a stem export).
  */
 path: string, 
+/**
+ * Every file written.
+ */
+files: Array<string>, 
+/**
+ * Frames at the end of each file that are effect tail rather than the chosen material.
+ */
+tailFrames: number, 
 /**
  * Sample rate of the file.
  */

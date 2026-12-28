@@ -11,14 +11,14 @@
 //!   candidate, 10 s timeout) and the `plugin-cache.json` scan cache in the app data folder;
 //! * the conversion of scanned plugins to the [`DeviceDescriptor`]s the UI and MCP show.
 //!
-//! Scan folders are the OS defaults, `CLAP_PATH` and `VST3_PATH`, and the user's extra folders
+//! Scan folders are the OS defaults, `CLAP_PATH`, `VST3_PATH` and (Linux) `LV2_PATH`, and the user's extra folders
 //! from the preferences (`paths.pluginDirs`).
 //!
 //! Editor windows (slice M9): `plugin_editor_open` and `plugin_editor_close` (and the MCP
 //! `plugin_editor` tool, which calls the same [`Plugins`] methods) show and hide a hosted
 //! plugin's own editor. A parameter changed in an editor reaches the project as
 //! `SetDeviceParam` edits, one undo step per gesture ([`start_background`] starts the thread
-//! that applies them): the plugin reports on the plugin main thread, which must not wait for
+//! that applies them). The plugin reports on the plugin main thread, which must not wait for
 //! the control lock, so the reports are handed to that thread through a channel.
 
 use std::collections::HashSet;
@@ -39,6 +39,8 @@ use ow_ipc::{
     PluginScanSummary, UiCommand,
 };
 use ow_model::DeviceId;
+use ow_plugin_host::au;
+use ow_plugin_host::editor;
 use ow_plugin_host::scan::default_paths;
 use ow_plugin_host::{
     EditPhase, EditorEdit, FileRecord, MainThreadExecutor, PluginCache, PluginInfo, ScanCommand,
@@ -118,6 +120,8 @@ pub struct Plugins {
     cache: PluginCache,
     scanner: Scanner,
     last: Mutex<Last>,
+    /// Whether a scan lists the system's Audio Units (macOS; the app's registry does).
+    audio_units: bool,
     /// Held while a scan runs, so two scans never overlap.
     scanning: Mutex<()>,
     /// Set when the app is closing: the background thread ends.
@@ -131,6 +135,7 @@ impl Plugins {
             cache,
             scanner: Scanner::new(command).with_cache(cache_file),
             last: Mutex::new(Last::default()),
+            audio_units: false,
             scanning: Mutex::new(()),
             stop: AtomicBool::new(false),
         }
@@ -139,11 +144,13 @@ impl Plugins {
     /// A registry that scans with this executable (`--scan-plugin`), the app's normal setup.
     pub fn for_app(cache: PluginCache, cache_dir: &std::path::Path) -> Self {
         let program = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("openwave-studio"));
-        Self::new(
+        let mut plugins = Self::new(
             cache,
             ScanCommand::with_args(program, &["--scan-plugin"]),
             cache_dir.join(CACHE_FILE),
-        )
+        );
+        plugins.audio_units = cfg!(target_os = "macos");
+        plugins
     }
 
     /// The plugin cache the engine compiles against.
@@ -161,7 +168,7 @@ impl Plugins {
         self.cache.directory().set(plugins);
     }
 
-    /// Scans the default folders, `CLAP_PATH` and `extra` (absolute folders from the
+    /// Scans the default folders (with the format path variables), the Audio Unit registry (macOS) and `extra` (absolute folders from the
     /// preferences), reusing the cache for files that did not change unless `force`. Updates
     /// the directory and answers what is usable and what had to be given up on.
     pub fn scan(&self, extra: &[String], force: bool) -> PluginScanSummary {
@@ -174,7 +181,12 @@ impl Plugins {
                 .filter(|path| path.is_absolute()),
         );
         folders.dedup();
-        let report = self.scanner.scan(&folders, force);
+        let mut roots = folders.clone();
+        // Not a folder, so it is not among the folders the summary shows.
+        if self.audio_units {
+            roots.push(PathBuf::from(au::REGISTRY));
+        }
+        let report = self.scanner.scan(&roots, force);
         self.cache.directory().set(report.plugins());
         *lock(&self.last) = Last {
             files: report.files,
@@ -212,6 +224,17 @@ impl Plugins {
         Ok(plugin.editor_size().unwrap_or((0, 0)))
     }
 
+    /// False when this platform shows no editor for the plugin on `device`: none at all, or not
+    /// for its format. A device that is not a loaded plugin is left to
+    /// [`open_editor`](Self::open_editor) to refuse.
+    pub fn editor_available(&self, device: u64) -> bool {
+        editor::AVAILABLE
+            && self
+                .cache
+                .get(device)
+                .is_none_or(|plugin| editor::available_for(plugin.info().format))
+    }
+
     /// Closes the editor window of the plugin on device `device`. Returns whether an editor was
     /// open. Fails when the device is not a loaded plugin.
     pub fn close_editor(&self, device: u64) -> Result<bool, String> {
@@ -224,12 +247,15 @@ impl Plugins {
         Ok(was_open)
     }
 
-    /// The usable plugins as device descriptors.
+    /// The usable plugins as device descriptors, one per kind: of two files that provide the same
+    /// plugin, the first, which is the one the cache instantiates.
     pub fn descriptors(&self) -> Vec<DeviceDescriptor> {
+        let mut seen = HashSet::new();
         self.cache
             .directory()
             .all()
             .iter()
+            .filter(|info| seen.insert(info.kind.clone()))
             .map(descriptor_of)
             .collect()
     }
@@ -289,7 +315,7 @@ pub fn descriptor_of(info: &PluginInfo) -> DeviceDescriptor {
             .collect(),
         format: Some(info.format.prefix().to_string()),
         vendor: Some(info.vendor.clone()),
-        editor: (info.editor && ow_plugin_host::editor::AVAILABLE).then_some(true),
+        editor: (info.editor && editor::available_for(info.format)).then_some(true),
         sidechain: None,
         readout: None,
     }
@@ -474,6 +500,8 @@ pub fn start_background(app: &AppHandle) {
 pub fn shutdown(app: &AppHandle) {
     app.state::<Plugins>().stop.store(true, Ordering::Release);
     app.state::<IpcState>().release_plugins();
+    // The app exits on the thread the plugins ran on (Windows), with their instances released.
+    ow_plugin_host::vst3::exit_modules();
 }
 
 /// Helpers for tests that need the scanner child.
@@ -540,6 +568,77 @@ mod tests {
     }
 
     #[test]
+    fn only_a_format_this_platform_can_show_gets_an_editor_button() {
+        let mut info = ow_plugin_host::scan::scan_in_process(&ow_plugin_fixtures::gain_path())
+            .expect("the gain fixture scans")
+            .remove(0);
+        info.editor = true;
+        info.format = ow_plugin_host::Format::Clap;
+        assert_eq!(
+            descriptor_of(&info).editor,
+            editor::AVAILABLE.then_some(true)
+        );
+        info.format = ow_plugin_host::Format::Vst3;
+        assert_eq!(
+            descriptor_of(&info).editor,
+            editor::AVAILABLE.then_some(true)
+        );
+    }
+
+    #[test]
+    fn a_plugin_that_two_files_provide_is_described_once() {
+        let first = ow_plugin_host::scan::scan_in_process(&ow_plugin_fixtures::gain_path())
+            .expect("the gain fixture scans")
+            .remove(0);
+        let mut second = first.clone();
+        second.name = "Copy".into();
+        let cache = PluginCache::new(Arc::new(ThreadExecutor::new()));
+        cache.directory().set(vec![first.clone(), second]);
+        let dir = tempfile::tempdir().unwrap();
+        let plugins = Plugins::new(
+            cache,
+            ScanCommand::new("unused"),
+            dir.path().join(CACHE_FILE),
+        );
+        let named: Vec<(String, String)> = plugins
+            .descriptors()
+            .into_iter()
+            .map(|d| (d.kind, d.name))
+            .collect();
+        // The first one, which is the one the cache instantiates.
+        assert_eq!(named, [(first.kind, first.name)]);
+    }
+
+    #[test]
+    fn a_plugin_that_two_files_provide_is_described_once_as_the_first_has_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = PluginCache::new(Arc::new(ThreadExecutor::new()));
+        let plugins = Plugins::new(
+            cache,
+            ScanCommand::new("this-scanner-does-not-exist"),
+            dir.path().join(CACHE_FILE),
+        );
+        let scanned = ow_plugin_host::scan::scan_in_process(&ow_plugin_fixtures::gain_path())
+            .expect("the gain fixture scans");
+        let mut all = scanned.clone();
+        all.extend(scanned.iter().cloned().map(|mut info| {
+            info.name.push_str(" (backup copy)");
+            info
+        }));
+        plugins.cache().directory().set(all);
+        let described: Vec<(String, String)> = plugins
+            .descriptors()
+            .into_iter()
+            .map(|d| (d.kind, d.name))
+            .collect();
+        let first: Vec<(String, String)> = scanned
+            .iter()
+            .map(|info| (info.kind.clone(), info.name.clone()))
+            .collect();
+        assert_eq!(described, first);
+    }
+
+    #[test]
     fn a_registry_without_a_working_scanner_reports_every_file_as_failed() {
         let dir = tempfile::tempdir().unwrap();
         let fake = dir.path().join("x.clap");
@@ -552,8 +651,14 @@ mod tests {
         );
         let summary = plugins.scan(&[dir.path().to_string_lossy().into_owned()], false);
         assert!(summary.plugins.is_empty());
-        assert_eq!(summary.failures.len(), 1);
-        assert_eq!(summary.failures[0].status, "failed");
+        // A scan also covers the system's plugin folders, so only this test's folder is counted.
+        let ours: Vec<_> = summary
+            .failures
+            .iter()
+            .filter(|failure| std::path::Path::new(&failure.path).starts_with(dir.path()))
+            .collect();
+        assert_eq!(ours.len(), 1, "{ours:#?}");
+        assert_eq!(ours[0].status, "failed");
         // A relative extra folder is ignored.
         let summary = plugins.scan(&["relative/dir".into()], false);
         assert!(!summary.folders.iter().any(|f| f.contains("relative")));

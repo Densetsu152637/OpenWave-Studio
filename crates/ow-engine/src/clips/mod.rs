@@ -12,6 +12,7 @@
 //! (the app calls it when the root changes); media that left the project stays cached until then.
 
 pub mod midi;
+pub mod pattern;
 pub mod warp;
 
 use std::collections::{HashMap, VecDeque};

@@ -20,8 +20,9 @@
 //! `scan_plugins` and `list_plugins` drive the plugin registry (`crate::plugins`);
 //! `get_device_types` lists the scanned plugins next to the built-in devices; a plugin's
 //! parameters are edited with the `edit` tool's `set_device_param` like any device's. The
-//! `plugin_editor` tool opens and closes a hosted plugin's own editor window (Windows and macOS;
-//! Linux answers "unavailable"); what the user does in that window reaches the project as
+//! `plugin_editor` tool opens and closes a hosted plugin's own editor window (CLAP and VST3 on
+//! all three systems, Audio Units on macOS, none for
+//! LV2); what the user does in that window reaches the project as
 //! `set_device_param` edits, so `undo`, `get_project` and this server see them.
 
 use std::path::Path;
@@ -30,25 +31,26 @@ use std::time::Duration;
 
 use ow_engine::Engine;
 use ow_ipc::{
-    AnalysisRequest, CommandReply, EditCommand, ExportOptions, ModelPatch, NormalizeOptions,
-    PatchOp, PluginScanSummary, Snapshot, UiCommand,
+    AnalysisRequest, CommandReply, EditCommand, ExportFormat, ExportOptions, ExportScope,
+    ModelPatch, NormalizeOptions, PatchOp, PluginScanSummary, Snapshot, UiCommand,
 };
 use ow_mcp::listener::{McpListener, announce_disabled};
 use ow_mcp::tools::{
-    AnalyzeArgs, AudioAction, AudioSettingsArgs, AutomationAction, AutomationArgs, EditArgs,
-    EditorAction, ExportMidiArgs, ExportWavArgs, ImportAudioArgs, ImportMidiArgs,
-    LibraryPreviewAction, LibraryPreviewArgs, LibraryScanAction, LibraryScanArgs,
+    AnalyzeArgs, AudioAction, AudioFormat, AudioScope, AudioSettingsArgs, AutomationAction,
+    AutomationArgs, EditArgs, EditorAction, ExportMidiArgs, ExportWavArgs, ImportAudioArgs,
+    ImportMidiArgs, LibraryPreviewAction, LibraryPreviewArgs, LibraryScanAction, LibraryScanArgs,
     LibrarySearchArgs, MidiEditArgs, PluginEditorArgs, ProjectAction, ProjectArgs, RecordAction,
     RecordArgs, SamplerAction, SamplerArgs, TouchPhase, TransportAction, TransportArgs,
 };
 use ow_mcp::{Server, ToolBackend, ToolCall, ToolError, ToolOutput, endpoint};
+use ow_model::BeatRange;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
 use crate::engine::EngineState;
 use crate::ipc::IpcState;
 use crate::ipc::control::Control;
-use crate::ipc::export::wav_path;
+use crate::ipc::export::export_path;
 use crate::ipc::project::bundle_path;
 use crate::paths::Paths;
 use crate::plugins::Plugins;
@@ -165,11 +167,11 @@ impl ToolBackend for AppBackend {
     }
 }
 
-/// The answer of `plugin_editor` on a platform without editor windows.
+/// The answer of `plugin_editor` where the plugin's editor cannot be shown.
 fn plugin_editor_unavailable() -> ToolOutput {
     ToolOutput::new(
-        json!({"available": false, "tool": "plugin_editor", "reason": "plugin editor windows are not available on this platform (Linux); edit the plugin's parameters with the edit tool's set_device_param"}),
-        "plugin_editor is unavailable: plugin editor windows are not available on this platform. Set the plugin's parameters with the edit tool (set_device_param).",
+        json!({"available": false, "tool": "plugin_editor", "reason": "plugin editor windows are not available for this plugin on this platform (it has no editor this platform can embed); edit the plugin's parameters with the edit tool's set_device_param"}),
+        "plugin_editor is unavailable: plugin editor windows are not available for this plugin on this platform. Set the plugin's parameters with the edit tool (set_device_param).",
     )
 }
 
@@ -339,10 +341,10 @@ impl AppBackend {
 
     /// Opens or closes the editor window of a hosted plugin.
     fn plugin_editor(&self, args: &PluginEditorArgs) -> Result<ToolOutput, String> {
-        if !ow_plugin_host::editor::AVAILABLE {
+        let device = args.device;
+        if !self.plugins().editor_available(device) {
             return Ok(plugin_editor_unavailable());
         }
-        let device = args.device;
         match args.action {
             EditorAction::Open => {
                 let (width, height) = self.plugins().open_editor(device)?;
@@ -546,6 +548,42 @@ impl AppBackend {
                 let snapshot = ipc.project_open(Path::new(path), engine)?;
                 Ok(summarise_snapshot("Opened the project", &snapshot))
             }
+            ProjectAction::StartInfo => {
+                let info = ipc.start_info();
+                let summary = format!(
+                    "{} recent project(s), {} template(s).",
+                    info.recent.len(),
+                    info.templates.len()
+                );
+                Ok(ToolOutput::new(to_json(&info)?, summary))
+            }
+            ProjectAction::NewFromTemplate => {
+                let id = args
+                    .template
+                    .as_deref()
+                    .ok_or("new_from_template needs `template` (an id from start_info)")?;
+                refuse_unsaved("a new project")?;
+                let snapshot = ipc.template_new(id, engine)?;
+                Ok(summarise_snapshot("Started from the template", &snapshot))
+            }
+            ProjectAction::SaveAsTemplate => {
+                let name = args
+                    .template
+                    .as_deref()
+                    .ok_or("save_as_template needs `template` (the new template's name)")?;
+                let id = ipc.template_save(name)?;
+                Ok(ToolOutput::new(
+                    json!({"id": id}),
+                    format!("Saved the template {id}."),
+                ))
+            }
+            ProjectAction::SaveCopy => {
+                let saved = ipc.project_consolidate(Path::new(need_path()?))?;
+                Ok(ToolOutput::new(
+                    json!({"path": saved}),
+                    format!("Wrote a self-contained copy to {saved}."),
+                ))
+            }
             ProjectAction::Save => {
                 let saved = ipc.project_save(None, engine)?;
                 Ok(ToolOutput::new(
@@ -590,14 +628,21 @@ impl AppBackend {
                 .clone()
                 .ok_or_else(|| "this action needs `path`".to_owned())
         };
+        let pad = || args.pad.ok_or_else(|| "this action needs `pad`".to_owned());
         let load = match args.action {
             SamplerAction::LoadSfz => ow_ipc::SamplerLoad::Sfz { path: path()? },
             SamplerAction::LoadSample => ow_ipc::SamplerLoad::Sample {
                 path: path()?,
                 root_key: args.root_key,
-                one_shot: args.one_shot,
+                one_shot: args.one_shot.unwrap_or(false),
             },
             SamplerAction::Clear => ow_ipc::SamplerLoad::Clear,
+            SamplerAction::LoadPad => ow_ipc::SamplerLoad::Pad {
+                pad: pad()?,
+                path: path()?,
+                one_shot: args.one_shot.unwrap_or(true),
+            },
+            SamplerAction::ClearPad => ow_ipc::SamplerLoad::ClearPad { pad: pad()? },
         };
         let engine = self.engine_state().engine();
         let reply = self.ipc().sampler_load(args.device, &load, engine)?;
@@ -605,6 +650,22 @@ impl AppBackend {
             format!(
                 "Cleared the program of sampler {}; it is silent.",
                 args.device
+            )
+        } else if matches!(
+            args.action,
+            SamplerAction::LoadPad | SamplerAction::ClearPad
+        ) {
+            let pad = args.pad.unwrap_or(0);
+            let verb = if args.action == SamplerAction::LoadPad {
+                "Loaded"
+            } else {
+                "Cleared"
+            };
+            format!(
+                "{verb} pad {pad} (key {}) of drum machine {}: {} pads hold samples.",
+                ow_dsp::instruments::drum::pad_key(usize::from(pad)),
+                args.device,
+                reply.zones
             )
         } else {
             let keys = reply
@@ -902,16 +963,39 @@ impl AppBackend {
     }
 
     fn export_wav(&self, args: ExportWavArgs) -> Result<ToolOutput, String> {
+        let format = match args.format {
+            None | Some(AudioFormat::Wav32f) => ExportFormat::Wav32f,
+            Some(AudioFormat::Wav16) => ExportFormat::Wav16,
+            Some(AudioFormat::Wav24) => ExportFormat::Wav24,
+            Some(AudioFormat::Flac16) => ExportFormat::Flac16,
+            Some(AudioFormat::Flac24) => ExportFormat::Flac24,
+        };
+        let extension = match format {
+            ExportFormat::Flac16 | ExportFormat::Flac24 => "flac",
+            ExportFormat::Wav16 | ExportFormat::Wav24 | ExportFormat::Wav32f => "wav",
+        };
         if !Path::new(&args.path)
             .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("wav"))
+            .is_some_and(|found| found.eq_ignore_ascii_case(extension))
         {
-            return Err(
-                "the export path must end in .wav; export_wav never writes other file types".into(),
-            );
+            return Err(format!(
+                "the export path must end in .{extension}; export_wav never writes other file types"
+            ));
         }
-        let target = wav_path(Path::new(&args.path));
-        if target.exists() && !args.overwrite {
+        let scope = match args.scope {
+            None | Some(AudioScope::Mix) => ExportScope::Mix,
+            Some(AudioScope::Stems) => ExportScope::Stems,
+            Some(AudioScope::Selection) => ExportScope::Selection,
+            Some(AudioScope::Loop) => ExportScope::Loop,
+        };
+        let range = match (args.start_beat, args.end_beat) {
+            (Some(start), Some(end)) => Some(BeatRange { start, end }),
+            (None, None) => None,
+            _ => return Err("give both start_beat and end_beat, or neither".into()),
+        };
+        // Stem files have their own names and are never replaced (the export refuses).
+        let target = export_path(Path::new(&args.path), format);
+        if scope != ExportScope::Stems && target.exists() && !args.overwrite {
             return Err(format!(
                 "{} already exists; pass overwrite=true to replace it",
                 target.display()
@@ -919,6 +1003,9 @@ impl AppBackend {
         }
         let result = self.ipc().export_mix(&ExportOptions {
             path: args.path,
+            format,
+            scope,
+            range,
             normalize: args.normalize.map(|normalize| NormalizeOptions {
                 target_lufs: normalize.target_lufs,
                 true_peak_ceiling_db: normalize.true_peak_ceiling_db,
@@ -1119,6 +1206,10 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("project_new", "project"),
     ("project_open", "project"),
     ("project_save", "project"),
+    ("project_consolidate", "project"),
+    ("start_info", "project"),
+    ("template_new", "project"),
+    ("template_save", "project"),
     ("media_import", "import_audio"),
     ("library_scan", "library_scan"),
     ("library_scan_status", "library_scan"),
@@ -1228,6 +1319,14 @@ mod tests {
 
     use super::*;
     use crate::ipc::control::PatchSink;
+
+    #[test]
+    fn the_unavailable_editor_reason_names_no_platform_without_vst3_editors() {
+        let answer = format!("{:?}", plugin_editor_unavailable());
+        for stale in ["CLAP only on Linux", "Linux shows CLAP", "VST3 on Linux"] {
+            assert!(!answer.contains(stale), "stale `{stale}`: {answer}");
+        }
+    }
 
     // ---- parity (M-G15) ------------------------------------------------------------------
 
@@ -1938,26 +2037,22 @@ mod tests {
                 .await;
             assert!(refused.contains("only be changed by the user"), "{refused}");
 
-            // The editor belongs to a hosted plugin: a device that is not one is refused (and
-            // Linux, which has no editor windows, says so first).
-            if ow_plugin_host::editor::AVAILABLE {
-                let refused = client
-                    .call_error("plugin_editor", json!({"action": "open", "device": 1}))
-                    .await;
-                assert!(refused.contains("not a loaded plugin"), "{refused}");
-            } else {
-                let editor = client
-                    .call("plugin_editor", json!({"action": "open", "device": 1}))
-                    .await;
-                assert_eq!(editor["available"], false);
-                assert!(editor["reason"].as_str().unwrap().contains("Linux"));
-            }
+            // The editor belongs to a hosted plugin: a device that is not one is refused.
+            let refused = client
+                .call_error("plugin_editor", json!({"action": "open", "device": 1}))
+                .await;
+            assert!(refused.contains("not a loaded plugin"), "{refused}");
         });
     }
 
     /// The device ids of `insert_track` bundles that put the fixture gain plugin on an audio
     /// track.
     fn gain_track(track: u64, device: u64) -> Value {
+        plugin_track(track, device, "clap:com.openwave.fixture.gain")
+    }
+
+    /// The same bundle for any plugin kind.
+    fn plugin_track(track: u64, device: u64, kind: &str) -> Value {
         use ow_model::{Device, DeviceId};
         let mut bundle = Owned::new(Track {
             id: TrackId(track),
@@ -1974,7 +2069,7 @@ mod tests {
         });
         bundle.devices.push(Device {
             id: DeviceId(device),
-            kind: "clap:com.openwave.fixture.gain".into(),
+            kind: kind.into(),
             name: "Gain".into(),
             enabled: true,
             params: Default::default(),
@@ -1986,6 +2081,64 @@ mod tests {
             bundle: Box::new(bundle),
         })
         .unwrap()
+    }
+
+    /// A hosted VST3 device has an editor wherever editor windows exist, Linux included: the
+    /// tool opens it instead of answering unavailable. Ignored on macOS, where the test host's
+    /// plugin main thread is not the process's main thread, which AppKit insists on. On Linux it
+    /// needs an X server.
+    #[test]
+    #[cfg_attr(target_os = "macos", ignore = "AppKit needs the process's main thread")]
+    fn mcp_the_plugin_editor_opens_for_a_vst3_device() {
+        let fixture = Fixture::start_with(ow_plugin_host::ScanCommand::new(
+            crate::plugins::testing::ow_scan(),
+        ));
+        let bundles = ow_plugin_fixtures::bundle_dir();
+        block_on(async {
+            let mut client = fixture.client().await;
+            client
+                .call(
+                    "audio_settings",
+                    json!({"action": "set", "preferences": {"paths": {"pluginDirs": [bundles]}}}),
+                )
+                .await;
+            client.call("scan_plugins", json!({})).await;
+            let ids = client.call("alloc_ids", json!({"count": 2})).await;
+            let (track, device) = (
+                ids["ids"][0].as_u64().unwrap(),
+                ids["ids"][1].as_u64().unwrap(),
+            );
+            let kind = format!("vst3:{}", ow_plugin_fixtures::VST3_GAIN_ID);
+            client
+                .call(
+                    "edit",
+                    json!({"commands": [plugin_track(track, device, &kind)]}),
+                )
+                .await;
+            let plugin = fixture
+                .host
+                .plugins()
+                .cache()
+                .get(device)
+                .expect("the VST3 device is hosted");
+            let editor = client
+                .call("plugin_editor", json!({"action": "open", "device": device}))
+                .await;
+            assert_eq!(editor["available"], true);
+            assert_eq!(editor["open"], true);
+            assert!(editor["width"].as_u64().unwrap() > 0);
+            assert!(editor["height"].as_u64().unwrap() > 0);
+            assert!(plugin.editor_open());
+            let closed = client
+                .call(
+                    "plugin_editor",
+                    json!({"action": "close", "device": device}),
+                )
+                .await;
+            assert_eq!(closed["open"], false, "{closed}");
+            assert_eq!(closed["was_open"], true, "{closed}");
+            assert!(!plugin.editor_open());
+        });
     }
 
     #[test]
@@ -2093,7 +2246,8 @@ mod tests {
 
             // The plugin's editor opens and closes through the same tool (the test host's plugin
             // main thread is not the process's main thread, which AppKit insists on, so the
-            // window itself is only created here on Windows).
+            // window itself is only created here on Windows). The VST3 editor has its own tests,
+            // which also run on Linux.
             if cfg!(windows) {
                 let opened = client
                     .call("plugin_editor", json!({"action": "open", "device": device}))
@@ -2125,11 +2279,6 @@ mod tests {
                     )
                     .await;
                 assert_eq!(again["was_open"], false);
-            } else if !ow_plugin_host::editor::AVAILABLE {
-                let editor = client
-                    .call("plugin_editor", json!({"action": "open", "device": device}))
-                    .await;
-                assert_eq!(editor["available"], false);
             }
         });
         let live = fixture
@@ -2137,6 +2286,85 @@ mod tests {
             .ipc
             .with_control(|control| control.plugins().cloned());
         assert_eq!(live.expect("plugins are hosted").len(), 1);
+    }
+
+    /// The other half of the VST3 editor: the device list says it has one, and closing it
+    /// through the tool reports whether it was open.
+    #[test]
+    #[cfg_attr(target_os = "macos", ignore = "AppKit needs the process's main thread")]
+    fn mcp_plugin_editor_closes_the_editor_of_a_vst3_device() {
+        let fixture = Fixture::start_with(ow_plugin_host::ScanCommand::new(
+            crate::plugins::testing::ow_scan(),
+        ));
+        let bundles = ow_plugin_fixtures::bundle_dir();
+        block_on(async {
+            let mut client = fixture.client().await;
+            client
+                .call(
+                    "audio_settings",
+                    json!({"action": "set", "preferences": {"paths": {"pluginDirs": [bundles]}}}),
+                )
+                .await;
+            client.call("scan_plugins", json!({})).await;
+            let types = client.call("get_device_types", json!({})).await;
+            let kind = format!("vst3:{}", ow_plugin_fixtures::VST3_GAIN_ID);
+            let gain = types["plugins"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|plugin| plugin["kind"] == kind.as_str())
+                .expect("the VST3 gain plugin is listed");
+            assert_eq!(gain["editor"], true);
+            let ids = client.call("alloc_ids", json!({"count": 2})).await;
+            let (track, device) = (
+                ids["ids"][0].as_u64().unwrap(),
+                ids["ids"][1].as_u64().unwrap(),
+            );
+            let mut insert = gain_track(track, device);
+            insert["bundle"]["devices"][0]["kind"] = json!(kind);
+            client.call("edit", json!({"commands": [insert]})).await;
+            let plugin = fixture
+                .host
+                .plugins()
+                .cache()
+                .get(device)
+                .expect("the VST3 device is hosted");
+            // Closing an editor that is not open is answered as available, not refused.
+            let idle = client
+                .call(
+                    "plugin_editor",
+                    json!({"action": "close", "device": device}),
+                )
+                .await;
+            assert_eq!(idle["available"], true, "{idle}");
+            assert_eq!(idle["open"], false, "{idle}");
+            assert_eq!(idle["was_open"], false, "{idle}");
+            let opened = client
+                .call("plugin_editor", json!({"action": "open", "device": device}))
+                .await;
+            assert_eq!(opened["available"], true, "{opened}");
+            assert_eq!(opened["open"], true, "{opened}");
+            assert!(plugin.editor_open());
+            let closed = client
+                .call(
+                    "plugin_editor",
+                    json!({"action": "close", "device": device}),
+                )
+                .await;
+            assert_eq!(closed["available"], true);
+            assert_eq!(
+                (closed["open"].clone(), closed["was_open"].clone()),
+                (json!(false), json!(true))
+            );
+            assert!(!plugin.editor_open());
+            let again = client
+                .call(
+                    "plugin_editor",
+                    json!({"action": "close", "device": device}),
+                )
+                .await;
+            assert_eq!(again["was_open"], false);
+        });
     }
 
     #[test]
@@ -2351,6 +2579,95 @@ mod tests {
         });
     }
 
+    /// Drum pads load one at a time through `sampler`, and a pattern with a step grid, its
+    /// instances and make unique go through `edit`, as the channel rack and playlist do.
+    #[test]
+    fn mcp_drum_pads_and_patterns() {
+        let fixture = Fixture::start();
+        let samples = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../crates/ow-media/tests/fixtures/sampler/samples");
+        block_on(async {
+            let mut client = fixture.client().await;
+            let ids = client.call("alloc_ids", json!({"count": 6})).await["ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|id| id.as_u64().unwrap())
+                .collect::<Vec<_>>();
+            let (track, drum, pattern, a, b, copy) =
+                (ids[0], ids[1], ids[2], ids[3], ids[4], ids[5]);
+            let mut bundle = insert_track(track);
+            bundle["bundle"]["item"]["kind"] = json!("midi");
+            bundle["bundle"]["item"]["instrument"] = json!(drum);
+            bundle["bundle"]["devices"] = json!([
+                {"id": drum, "kind": "builtin.drum", "name": "Drums", "enabled": true,
+                 "params": {}, "state": [], "sidechain": null},
+            ]);
+            client.call("edit", json!({"commands": [bundle]})).await;
+            for (pad, file) in [(0, "tone_low.wav"), (3, "click.wav")] {
+                client
+                    .call(
+                        "sampler",
+                        json!({"device": drum, "action": "load_pad", "pad": pad,
+                               "path": samples.join(file).to_string_lossy()}),
+                    )
+                    .await;
+            }
+            let cleared = client
+                .call(
+                    "sampler",
+                    json!({"device": drum, "action": "clear_pad", "pad": 0}),
+                )
+                .await;
+            assert_eq!(cleared["zones"], 1);
+            assert_eq!(cleared["keys"], json!([39, 39]));
+            let no_pad = client
+                .call_error(
+                    "sampler",
+                    json!({"device": drum, "action": "load_pad",
+                           "path": samples.join("click.wav").to_string_lossy()}),
+                )
+                .await;
+            assert!(no_pad.contains("pad"), "{no_pad}");
+
+            let steps: Vec<serde_json::Value> = (0..16)
+                .map(|i| json!({"on": i % 4 == 0, "velocity": 100, "probability": 1.0, "pitch": 0}))
+                .collect();
+            let grid = json!({"id": pattern, "name": "Beat", "color": 0xFF8800, "length": 4.0,
+                "notes": [], "steps": 16, "step_length": 0.25, "swing": 0.5, "seed": 3,
+                "channels": [{"name": "Hat", "key": 39, "muted": false, "gate": 0.5,
+                              "steps": steps}]});
+            let clip = |id: u64, start: f64| {
+                json!({"command": "add_clip", "clip": {"id": id, "track": track, "name": "Beat",
+                    "start": start, "length": 4.0, "muted": false,
+                    "content": {"type": "pattern", "pattern": pattern}, "take": null}})
+            };
+            client
+                .call(
+                    "edit",
+                    json!({"commands": [{"command": "add_pattern", "pattern": grid},
+                                        clip(a, 0.0), clip(b, 4.0)]}),
+                )
+                .await;
+            client
+                .call(
+                    "edit",
+                    json!({"commands": [{"command": "make_unique", "clip": b, "pattern": copy}]}),
+                )
+                .await;
+            let project = fixture.host.ipc.snapshot().project;
+            assert_eq!(project.patterns.len(), 2);
+            assert_eq!(
+                project.patterns[&ow_model::PatternId(copy)].channels.len(),
+                1
+            );
+            assert_eq!(
+                ow_model::pattern::instance_ids(&project, ow_model::PatternId(pattern)),
+                [ow_model::ClipId(a)]
+            );
+        });
+    }
+
     #[test]
     fn mcp_transport_is_not_playing_after_a_locate_and_reports_the_target() {
         let fixture = Fixture::start();
@@ -2468,6 +2785,75 @@ mod tests {
                     .await
                     .contains(".mid")
             );
+        });
+    }
+
+    #[test]
+    fn mcp_exports_other_formats_and_writes_copies_and_templates() {
+        let fixture = Fixture::start();
+        let out = |name: &str| {
+            fixture
+                .work
+                .path()
+                .join(name)
+                .to_string_lossy()
+                .into_owned()
+        };
+        block_on(async {
+            let mut client = fixture.client().await;
+            let flac = client
+                .call(
+                    "export_wav",
+                    json!({"path": out("mix.flac"), "format": "flac16"}),
+                )
+                .await;
+            assert_eq!(flac["tailFrames"], flac["sampleRate"]);
+            assert!(Path::new(&out("mix.flac")).is_file());
+            let error = client
+                .call_error(
+                    "export_wav",
+                    json!({"path": out("x.wav"), "format": "flac24"}),
+                )
+                .await;
+            assert!(error.contains(".flac"), "{error}");
+            let range = client
+                .call(
+                    "export_wav",
+                    json!({"path": out("range.wav"), "scope": "selection",
+                        "start_beat": 0.0, "end_beat": 1.0}),
+                )
+                .await;
+            assert_eq!(range["tailFrames"], 0);
+
+            client
+                .call(
+                    "project",
+                    json!({"action": "save_copy", "path": out("copy")}),
+                )
+                .await;
+            assert!(
+                Path::new(&out("copy.owave"))
+                    .join(ow_model::PROJECT_FILE)
+                    .is_file()
+            );
+            let error = client
+                .call_error(
+                    "project",
+                    json!({"action": "save_copy", "path": out("copy")}),
+                )
+                .await;
+            assert!(error.contains("already exists"), "{error}");
+            let info = client
+                .call("project", json!({"action": "start_info"}))
+                .await;
+            assert_eq!(info["templates"][0]["id"], "factory:empty");
+            client
+                .call(
+                    "project",
+                    json!({"action": "new_from_template", "template": "factory:beat",
+                        "discard_changes": true}),
+                )
+                .await;
         });
     }
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import { modalOpen } from "../modal";
   import { EditQueue } from "../pianoroll/queue";
   import type { SignatureMap } from "../arrange/time";
   import { cssColor } from "../arrange/view";
@@ -544,7 +545,7 @@
   function onKey(event: KeyboardEvent) {
     const target = event.target as HTMLElement | null;
     if (target?.closest("input, textarea, select, [contenteditable]") || !active) return;
-    const action = rollKeyAction(event);
+    const action = rollKeyAction(event, { modalOpen: modalOpen() });
     if (action && !(event.repeat && (action === "duplicate" || action === "quantize" || action === "legato"))) {
       if (perform(action)) {
         event.preventDefault();

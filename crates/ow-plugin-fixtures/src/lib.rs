@@ -19,11 +19,24 @@
 
 use std::path::PathBuf;
 
+#[cfg(all(feature = "au-bad", target_os = "macos"))]
+mod au_bad;
+#[cfg(target_os = "macos")]
+pub mod au_unit;
 #[cfg(feature = "crash")]
 mod crash;
 #[cfg(feature = "gain")]
 mod gain;
-#[cfg(any(feature = "gain", feature = "vst3"))]
+#[cfg(all(feature = "runloop", target_os = "linux"))]
+mod runloop;
+#[cfg(all(feature = "runloop_vst3", target_os = "linux"))]
+mod runloop_vst3;
+#[cfg(any(
+    feature = "gain",
+    feature = "vst3",
+    feature = "runloop",
+    feature = "runloop_vst3"
+))]
 mod view;
 #[cfg(feature = "vst3")]
 mod vst3_gain;
@@ -45,6 +58,19 @@ pub const VST3_GAIN_ID: &str = "4F574658565354334741494E50524F43";
 pub const VST3_GAIN_CONTROLLER_ID: &str = "4F574658565354334741494E43544C52";
 /// Class id of the VST3 tone instrument (one class: component and controller in one object).
 pub const VST3_TONE_ID: &str = "4F57465856535433544F4E4550524F43";
+
+/// File name of the CLAP bundle of the run-loop plugin (Linux only, in [`runloop_dir`]).
+pub const RUNLOOP_FILE: &str = "ow-fixture-runloop.clap";
+/// Plugin id of the run-loop plugin.
+pub const RUNLOOP_ID: &str = "com.openwave.fixture.runloop";
+/// The period of the run-loop plugin's timer, in milliseconds.
+pub const RUNLOOP_PERIOD_MS: u32 = 10;
+
+/// File name of the VST3 module of the run-loop plugin (a bundle folder; Linux only, in
+/// [`runloop_dir`]).
+pub const RUNLOOP_VST3_FILE: &str = "ow-fixture-runloop.vst3";
+/// Class id of the VST3 run-loop plugin.
+pub const VST3_RUNLOOP_ID: &str = "4F574658565354334C4F4F5050524F43";
 
 /// Plugin id of the gain effect.
 pub const GAIN_ID: &str = "com.openwave.fixture.gain";
@@ -114,10 +140,93 @@ pub const CRASH_MODE_ENV: &str = "OW_FIXTURE_CRASH_MODE";
 /// * `ow_fixture_editor_state(out: *mut EditorState)`: whether the editor's view is attached and
 ///   how big it is.
 pub mod hooks {
+    /// Name of `ow_fixture_runloop_report(out: *mut RunLoopReport)`: what the run-loop plugin's
+    /// callbacks saw.
+    pub const RUNLOOP_REPORT: &[u8] = b"ow_fixture_runloop_report\0";
+    /// Name of `ow_fixture_runloop_write()`: writes one byte into the pipe the plugin watches.
+    pub const RUNLOOP_WRITE: &[u8] = b"ow_fixture_runloop_write\0";
+    /// Name of `ow_fixture_runloop_reset()`: zeroes the report's counts.
+    pub const RUNLOOP_RESET: &[u8] = b"ow_fixture_runloop_reset\0";
+
+    /// What `ow_fixture_runloop_report` fills in.
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct RunLoopReport {
+        /// Timer callbacks.
+        pub timers: u32,
+        /// Descriptor callbacks.
+        pub fds: u32,
+        /// Bytes the descriptor callbacks read from the pipe.
+        pub fd_bytes: u32,
+        /// Gui callbacks.
+        pub gui: u32,
+        /// Callbacks of any of these kinds in which the host's `is_main_thread` was not true.
+        pub off_main: u32,
+    }
+
     /// Name of the simulated-gesture function.
     pub const SIMULATE_EDIT: &[u8] = b"ow_fixture_simulate_edit\0";
     /// Name of the resize-request function.
     pub const REQUEST_RESIZE: &[u8] = b"ow_fixture_request_resize\0";
+    /// Name of the CLAP gain fixture's thread-pool request: `ow_fixture_request_exec(tasks: u32)`
+    /// makes the next `process` call ask the host to run `tasks` tasks (at most [`MAX_TASKS`]).
+    pub const REQUEST_EXEC: &[u8] = b"ow_fixture_request_exec\0";
+    /// Name of `ow_fixture_exec_report(out: *mut ExecReport)`: what became of that request.
+    pub const EXEC_REPORT: &[u8] = b"ow_fixture_exec_report\0";
+    /// Name of `ow_fixture_thread_report(out: *mut ThreadReport)`: the host's answers to
+    /// `thread-check` the CLAP gain fixture saw.
+    pub const THREAD_REPORT: &[u8] = b"ow_fixture_thread_report\0";
+
+    /// Most tasks a requested execution counts.
+    pub const MAX_TASKS: usize = 64;
+
+    /// What `ow_fixture_exec_report` fills in.
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy)]
+    pub struct ExecReport {
+        /// 1 when the host accepted the request, 2 when it refused, 0 before any.
+        pub accepted: u32,
+        /// Tasks that had finished when the request returned, inside `process`.
+        pub done_at_return: u32,
+        /// Tasks that ran on another thread than the one that asked.
+        pub on_other_threads: u32,
+        /// How often each task index ran.
+        pub calls: [u32; MAX_TASKS],
+    }
+
+    impl Default for ExecReport {
+        fn default() -> Self {
+            Self {
+                accepted: 0,
+                done_at_return: 0,
+                on_other_threads: 0,
+                calls: [0; MAX_TASKS],
+            }
+        }
+    }
+
+    /// Where the fixture asked the host which thread it was on: a main-thread call.
+    pub const CONTEXT_MAIN: usize = 0;
+    /// Inside `process`.
+    pub const CONTEXT_PROCESS: usize = 1;
+    /// Inside `clap_plugin_thread_pool.exec`.
+    pub const CONTEXT_EXEC: usize = 2;
+    /// On a thread of the plugin's own.
+    pub const CONTEXT_WORKER: usize = 3;
+
+    /// What `ow_fixture_thread_report` fills in: `seen[context][main * 2 + audio]` counts the
+    /// calls of that context in which the host answered `is_main_thread` = `main` and
+    /// `is_audio_thread` = `audio`.
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, Default)]
+    pub struct ThreadReport {
+        /// Counts by context and answer.
+        pub seen: [[u32; 4]; 4],
+    }
+
+    /// Name of `ow_fixture_xembed_mapped(mapped: u32)` (the VST3 gain fixture, Linux only):
+    /// whether its views ask XEmbed to map them; an attached view's flags change with it.
+    pub const XEMBED_MAPPED: &[u8] = b"ow_fixture_xembed_mapped\0";
     /// Name of the editor-state function.
     pub const EDITOR_STATE: &[u8] = b"ow_fixture_editor_state\0";
     /// Gesture phase: take hold of the control.
@@ -140,6 +249,28 @@ pub mod hooks {
     }
 }
 
+/// Plugin id of the in-process AUv3 fixture (`au_unit`, macOS).
+pub const AU_FIXTURE_ID: &str = "aufx:owlt:OwFx";
+/// Frames by which the AUv3 fixture delays its output, as it reports.
+pub const AU_LATENCY: u32 = 64;
+/// Parameter id of the AUv3 fixture's gain (0 to 2, default 1).
+pub const AU_PARAM_GAIN: u32 = 1;
+/// Parameter id of the AUv3 fixture's polarity (0 normal, 1 inverted).
+pub const AU_PARAM_POLARITY: u32 = 2;
+
+/// Plugin id of the component that aborts when it is instantiated.
+pub const AU_CRASH_ID: &str = "aufx:owcr:OwFx";
+/// Plugin id of the component that never finishes instantiating.
+pub const AU_HANG_ID: &str = "aufx:owhg:OwFx";
+/// File name of the component bundle holding the two bad units (macOS only).
+pub const AU_BAD_FILE: &str = "ow-fixture-bad.component";
+
+/// The component bundle with the crashing and the hanging unit: beside [`bundle_dir`], not in it.
+/// A test installs it in the user's Components folder, where the registry looks.
+pub fn au_bad_path() -> PathBuf {
+    PathBuf::from(format!("{BUNDLE_DIR}-au")).join(AU_BAD_FILE)
+}
+
 /// Where the bundles live.
 pub fn bundle_dir() -> PathBuf {
     PathBuf::from(BUNDLE_DIR)
@@ -158,6 +289,21 @@ pub fn crash_path() -> PathBuf {
 /// Path of the VST3 module (the file, or the `.vst3` folder on macOS and Linux).
 pub fn vst3_path() -> PathBuf {
     bundle_dir().join(VST3_FILE)
+}
+
+/// The folder of the run-loop bundle: beside [`bundle_dir`], not in it.
+pub fn runloop_dir() -> PathBuf {
+    PathBuf::from(format!("{BUNDLE_DIR}-runloop"))
+}
+
+/// Path of the run-loop bundle (built on Linux only).
+pub fn runloop_path() -> PathBuf {
+    runloop_dir().join(RUNLOOP_FILE)
+}
+
+/// Path of the VST3 run-loop module (built on Linux only).
+pub fn runloop_vst3_path() -> PathBuf {
+    runloop_dir().join(RUNLOOP_VST3_FILE)
 }
 
 /// The shared library inside a fixture module, for tests that call its exported hooks: the file

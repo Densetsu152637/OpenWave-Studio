@@ -41,6 +41,7 @@ use ow_model::{
     AutomationLane, AutomationMode, AutomationTarget, EditCommand, LaneId, MidiMapping, Project,
     StripParam,
 };
+use ow_plugin_host::PluginCache;
 use tauri::{AppHandle, Manager};
 
 use super::control::{Control, PlanTarget};
@@ -103,7 +104,12 @@ fn loop_of(project: &Project) -> Option<(f64, f64)> {
 }
 
 /// The range a control of `target` covers, whether it is a switch, and its static value.
-fn describe(project: &Project, target: AutomationTarget) -> Option<((f64, f64), bool, f64)> {
+/// `plugins` knows the ranges of hosted parameters.
+fn describe(
+    project: &Project,
+    plugins: Option<&PluginCache>,
+    target: AutomationTarget,
+) -> Option<((f64, f64), bool, f64)> {
     match target {
         AutomationTarget::Strip { param, .. } => {
             let base = project.static_value(target).unwrap_or(0.0);
@@ -115,18 +121,19 @@ fn describe(project: &Project, target: AutomationTarget) -> Option<((f64, f64), 
                 .into_iter()
                 .find(|d| &d.kind == kind)
                 .and_then(|d| d.params.into_iter().find(|p| p.id == param));
-            Some(match descriptor {
-                Some(p) => (
+            let hosted = plugins
+                .and_then(|plugins| plugins.directory().find(kind))
+                .and_then(|info| info.param(param).cloned());
+            let value = project.static_value(target);
+            Some(match (descriptor, hosted) {
+                (Some(p), _) => (
                     (p.min, p.max),
                     !p.choices.is_empty(),
-                    project.static_value(target).unwrap_or(p.default),
+                    value.unwrap_or(p.default),
                 ),
-                // A hosted plugin's parameter: the model knows no range.
-                None => (
-                    (0.0, 1.0),
-                    false,
-                    project.static_value(target).unwrap_or(0.0),
-                ),
+                (None, Some(p)) => ((p.min, p.max), p.stepped, value.unwrap_or(p.default)),
+                // A plugin that is not installed: nobody knows the range.
+                (None, None) => ((0.0, 1.0), false, value.unwrap_or(0.0)),
             })
         }
     }
@@ -315,6 +322,7 @@ impl IpcState {
             return;
         }
         let project = control.session().project();
+        let plugins = control.plugins();
         let beat = clock.transport_beats().map_or(0.0, |(beat, _)| beat);
         let loop_range = loop_of(project);
         let mut recorders = BTreeMap::new();
@@ -325,7 +333,7 @@ impl IpcState {
             {
                 continue;
             }
-            let Some((_, _, base)) = describe(project, lane.target) else {
+            let Some((_, _, base)) = describe(project, plugins, lane.target) else {
                 continue;
             };
             let initial = value_at(&lane.points, beat).unwrap_or(base);
@@ -384,7 +392,8 @@ impl IpcState {
             if segments.is_empty() || check_target(&project, target).is_err() {
                 continue;
             }
-            let Some(((min, max), toggle, base)) = describe(&project, target) else {
+            let Some(((min, max), toggle, base)) = describe(&project, control.plugins(), target)
+            else {
                 continue;
             };
             let options = RecordOptions::for_range(min, max, base, toggle);
@@ -452,8 +461,8 @@ impl IpcState {
             Some(target) => {
                 let project = control.session().project();
                 check_target(project, target)?;
-                let ((low, high), _, _) =
-                    describe(project, target).ok_or("the target has no value")?;
+                let ((low, high), _, _) = describe(project, control.plugins(), target)
+                    .ok_or("the target has no value")?;
                 let min = min.unwrap_or(low);
                 let max = max.unwrap_or(high);
                 if !min.is_finite() || !max.is_finite() {

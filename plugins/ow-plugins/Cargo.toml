@@ -1,0 +1,36 @@
+[package]
+name = "ow-plugins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "OpenWave Studio's built-in instruments and effects as CLAP and VST3 plugins"
+publish = false
+
+# `cdylib` is the plugin binary `cargo xtask bundle-plugins` bundles; `lib` is for the tests.
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+ow-dsp = { path = "../../crates/ow-dsp" }
+ow-media = { path = "../../crates/ow-media" }
+# ISC. Its `vst3` feature binds through the MIT/Apache-2.0 `vst3` crate, never `vst3-sys` (GPL).
+nice-plug = "0.4.2"
+nice-plug-egui = "0.6.0"
+# No `default_fonts`: their licenses (OFL, Ubuntu) are not allowed by deny.toml; the editor
+# uses a font of the operating system.
+egui = { version = "0.37.0", default-features = false }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+# Headless editor test.
+tempfile = "3.27.0"
+
+# The nice-plug export macros and the `Params` trait need `unsafe`.
+[lints.rust]
+unsafe_code = "allow"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ow_single)"] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

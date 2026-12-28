@@ -7,6 +7,8 @@ repository.workspace = true
 description = "Media import, peak pyramids, disk streaming and recording for OpenWave Studio"
 
 [dependencies]
+# FLAC encoder for export (Apache-2.0, pure Rust); decoding stays with symphonia.
+flacenc = { version = "0.4.0", default-features = false }
 hound = "3.5.1"
 ow-dsp = { path = "../ow-dsp" }
 rtrb = "0.4.1"

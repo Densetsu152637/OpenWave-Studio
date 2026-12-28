@@ -3245,7 +3245,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         }
       ],
@@ -10283,7 +10288,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -10585,7 +10595,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -10896,7 +10911,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -11222,7 +11242,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -11539,7 +11564,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -11853,7 +11883,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -12147,7 +12182,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -12443,7 +12483,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -12745,7 +12790,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -13062,7 +13112,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -13410,7 +13465,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -13758,7 +13818,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -14115,7 +14180,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -14457,7 +14527,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -14839,7 +14914,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -15252,7 +15332,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -15724,7 +15809,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -16262,7 +16352,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -16800,7 +16895,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -17371,7 +17471,12 @@
                 "key": 64,
                 "velocity": 90
               }
-            ]
+            ],
+            "steps": 16,
+            "step_length": 0.25,
+            "swing": 0.0,
+            "seed": 0,
+            "channels": []
           }
         ],
         "media_pool": [
@@ -17946,7 +18051,12 @@
               "key": 64,
               "velocity": 90
             }
-          ]
+          ],
+          "steps": 16,
+          "step_length": 0.25,
+          "swing": 0.0,
+          "seed": 0,
+          "channels": []
         }
       ],
       "media_pool": [

@@ -2,9 +2,10 @@
 //! section 8).
 //!
 //! A plugin editor is given a native parent view to draw into and nothing else, so the window is
-//! ours: a Win32 top-level window on Windows ([`win32`]), an `NSWindow` on macOS ([`macos`]).
-//! Linux has no editor windows (a non-goal of the editor track): [`AVAILABLE`] is false there and
-//! [`EditorWindow::create`] fails.
+//! ours: a Win32 top-level window on Windows ([`win32`]), an `NSWindow` on macOS ([`macos`]), an
+//! X11 window on Linux ([`x11`]; under Wayland it is XWayland's). On Linux the editors' timers and
+//! file descriptors (CLAP `timer-support` and `posix-fd-support`, VST3 `IRunLoop`) are run by
+//! [`run_loop`].
 //!
 //! Everything here runs on the plugin main thread (see [`crate::executor`]); on Windows and
 //! macOS that is the thread that runs the app's event loop, which also delivers the window's
@@ -14,6 +15,10 @@
 //! re-entering a plugin that is in the middle of one of its own calls.
 
 use std::ffi::c_void;
+
+use crate::info::Format;
+
+pub mod run_loop;
 
 #[cfg(windows)]
 mod win32;
@@ -25,13 +30,24 @@ mod macos;
 #[cfg(target_os = "macos")]
 use macos as platform;
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+mod x11;
+#[cfg(target_os = "linux")]
+use x11 as platform;
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod none;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 use none as platform;
 
-/// True when this platform can show plugin editor windows (Windows and macOS).
-pub const AVAILABLE: bool = cfg!(any(windows, target_os = "macos"));
+/// True when this platform can show plugin editor windows.
+pub const AVAILABLE: bool = cfg!(any(windows, target_os = "macos", target_os = "linux"));
+
+/// True when this platform can show the editors of plugins of `format`. Both formats OpenWave
+/// hosts are shown wherever editor windows exist.
+pub fn available_for(_format: Format) -> bool {
+    AVAILABLE
+}
 
 /// What happened to an editor window since the last [`EditorWindow::poll`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,7 +79,8 @@ impl EditorWindow {
         })
     }
 
-    /// The native view plugins attach to: an `HWND` on Windows, an `NSView*` on macOS.
+    /// The native view plugins attach to: an `HWND` on Windows, an `NSView*` on macOS, the X11
+    /// window id on Linux.
     pub fn native_handle(&self) -> *mut c_void {
         self.inner.native_handle()
     }
@@ -91,6 +108,13 @@ impl EditorWindow {
     /// Shows the window and brings it to the front.
     pub fn show(&self) {
         self.inner.show();
+    }
+
+    /// Embeds the child windows a plugin made in this window that wait for their host to show
+    /// them (XEmbed, which VST3's `X11EmbedWindowID` asks of a host). Nothing to do outside X11.
+    pub fn embed_children(&self) {
+        #[cfg(target_os = "linux")]
+        self.inner.embed_children();
     }
 
     /// What the user did to the window since the last call.

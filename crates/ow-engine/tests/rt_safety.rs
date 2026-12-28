@@ -1881,6 +1881,80 @@ fn a_sampler_program_installs_and_retires_with_plans_allocation_free() {
     assert_eq!(ctx.programs.report(setup.device).unwrap().zones, 2);
 }
 
+/// A drum machine playing pattern instances (swing, probability, choke groups, pad level, pan
+/// and tune moving between cycles) runs under the allocation guard, with plans recompiled
+/// mid-playback carrying its program in and out.
+#[test]
+fn the_drum_machine_and_patterns_are_allocation_free() {
+    use ow_dsp::instruments::drum::{PAD_CHOKE, PAD_LEVEL, PAD_PAN, PAD_TUNE, pad_param};
+    use ow_model::{Pattern, PatternId, Step, StepChannel};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut pattern = Pattern::new(PatternId(0), "Beat", 0, 4.0);
+    pattern.swing = 0.6;
+    pattern.seed = 7;
+    for key in [36, 38, 39] {
+        let mut channel = StepChannel::new("Pad", key, 16);
+        for (at, step) in channel.steps.iter_mut().enumerate() {
+            *step = Step {
+                on: (at + usize::from(key)) % 2 == 0,
+                velocity: 60 + at as u8 * 4,
+                probability: 0.7,
+                pitch: 0,
+            };
+        }
+        pattern.channels.push(channel);
+    }
+    let mut setup = sampler_support::drum_setup(dir.path(), pattern);
+    // Pads 3 and 4 share a choke group, like open and closed hats.
+    let device = setup.project.devices.get_mut(&setup.device).unwrap();
+    device.params.insert(pad_param(2, PAD_CHOKE), 1.0);
+    device.params.insert(pad_param(3, PAD_CHOKE), 1.0);
+    let ctx = CompileContext::new(dir.path());
+    let compile =
+        || compile_project_metered(&setup.project, &ctx, SAMPLE_RATE, MAX_BLOCK, None).unwrap();
+    let compiled = compile();
+    let (mut link, mut core) = builder().build();
+    link.swap_timeline(compiled.timeline).unwrap();
+    link.swap_plan(compiled.plan).unwrap();
+    assert!(link.send(Message::Transport(TransportCommand::Play)));
+    let node = compiled.nodes.get(NodeKey::Device(setup.device)).unwrap();
+    let mut buffer = vec![0.0_f32; 64 * 2];
+    let mut heard = 0.0_f32;
+    let mut swaps = 0;
+    for cycle in 0..4000_u32 {
+        if cycle % 250 == 125 {
+            link.swap_plan(compile().plan).unwrap();
+            swaps += 1;
+        }
+        if cycle % 50 == 0 {
+            let pad = (cycle / 50 % 4) as usize;
+            let value = f64::from(cycle % 7) - 3.0;
+            for (field, v) in [
+                (PAD_LEVEL, value),
+                (PAD_PAN, value / 3.0),
+                (PAD_TUNE, value),
+            ] {
+                link.send(Message::SetParam {
+                    node,
+                    param: pad_param(pad, field),
+                    value: v as f32,
+                });
+            }
+        }
+        core.process(&mut buffer, 2, None);
+        heard = buffer.iter().fold(heard, |m, s| m.max(s.abs()));
+        assert!(buffer.iter().all(|s| s.is_finite()), "cycle {cycle}");
+        if cycle % 20 == 0 {
+            link.collect_retired();
+        }
+    }
+    link.collect_retired();
+    assert!(swaps >= 10);
+    assert!(heard > 0.05, "the drum machine played: {heard}");
+    assert_eq!(ctx.programs.report(setup.device).unwrap().zones, 2);
+}
+
 /// Automation playback and recording are allocation-free in the cycle: lanes on a synth's and an
 /// insert's parameters (sub-blocks), on the fader, mute, pan and a send (per sample), across loop
 /// wraps, a locate and a stop, while the control thread holds and releases live values (the

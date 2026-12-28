@@ -1,0 +1,50 @@
+{
+  "format_version": 6,
+  "name": "Empty",
+  "settings": {
+    "sample_rate": 48000,
+    "loop_range": null,
+    "count_in_bars": 1,
+    "punch_range": null,
+    "punch_enabled": false,
+    "pan_law": "compromise_4_5db"
+  },
+  "tempo_map": [
+    {
+      "beat": 0,
+      "bpm": 120,
+      "ramp": false
+    }
+  ],
+  "time_signature_map": [
+    {
+      "bar": 0,
+      "numerator": 4,
+      "denominator": 4
+    }
+  ],
+  "tracks": [],
+  "buses": [],
+  "master": {
+    "settings": {
+      "gain_db": 0,
+      "pan": 0,
+      "mute": false,
+      "solo": false,
+      "solo_safe": false,
+      "invert_phase": false,
+      "output": "master"
+    },
+    "sends": [],
+    "inserts": [],
+    "automation": "read"
+  },
+  "clips": [],
+  "patterns": [],
+  "media_pool": [],
+  "devices": [],
+  "automation": [],
+  "markers": [],
+  "midi_mappings": [],
+  "next_id": 1
+}

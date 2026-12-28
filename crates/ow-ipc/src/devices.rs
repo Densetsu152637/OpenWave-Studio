@@ -96,7 +96,7 @@ pub struct ParamDescriptorDto {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct DeviceDescriptor {
-    /// The `Device::kind` string, for example `builtin.synth` or `clap:com.vendor.plugin` or `vst3:<class id>`.
+    /// The `Device::kind` string, for example `builtin.synth` or `clap:com.vendor.plugin`, `vst3:<class id>`, `au:aufx:lpas:appl` or `lv2:<plugin URI>`.
     pub kind: String,
     /// Name shown in menus and panels.
     pub name: String,
@@ -104,7 +104,7 @@ pub struct DeviceDescriptor {
     pub instrument: bool,
     /// The parameters, in display order.
     pub params: Vec<ParamDescriptorDto>,
-    /// The plugin format (`clap` or `vst3`); absent for a built-in device.
+    /// The plugin format (`clap`, `vst3`, `au` or `lv2`); absent for a built-in device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub format: Option<String>,
@@ -112,8 +112,8 @@ pub struct DeviceDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub vendor: Option<String>,
-    /// True when the plugin has an editor window that this platform can show (Windows and
-    /// macOS); absent otherwise, and for every built-in device.
+    /// True when the plugin has an editor window that this platform can show (every format on
+    /// Windows and macOS, CLAP on Linux); absent otherwise, and for every built-in device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub editor: Option<bool>,

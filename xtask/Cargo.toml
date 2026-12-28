@@ -1,0 +1,15 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Repository tasks: bundling the CLAP and VST3 plugins"
+publish = false
+
+[dev-dependencies]
+# Holds the table read from the source to the exported one.
+ow-plugins = { path = "../plugins/ow-plugins" }
+
+[lints]
+workspace = true

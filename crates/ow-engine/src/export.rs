@@ -13,7 +13,7 @@
 
 use std::fmt;
 
-use ow_model::{MixerRef, Project};
+use ow_model::{AutomationTarget, MixerRef, Output, Project, StripSettings};
 
 use crate::compile::{CompileContext, CompileError, compile_project_tap};
 use crate::{MAX_BLOCK, Message, OfflineRenderer, Timeline, TransportCommand};
@@ -122,4 +122,53 @@ pub fn render_strip(
     let mut mix = renderer.render(frames + latency, MAX_BLOCK);
     mix.drain(..latency * 2);
     Ok(mix)
+}
+
+/// Renders the frames `[start, end)` of `project`, interleaved stereo and exactly that long. The
+/// render starts at the beginning of the timeline and drops everything before `start`, so clips,
+/// effect tails and automation are in the state playback from the start would leave them in.
+pub fn render_range(
+    project: &Project,
+    ctx: &CompileContext,
+    strip: MixerRef,
+    start: usize,
+    end: usize,
+) -> Result<Vec<f32>, ExportError> {
+    let mut mix = render_strip(project, ctx, strip, end.max(start))?;
+    mix.drain(..start * 2);
+    Ok(mix)
+}
+
+/// The strips that feed the master directly, tracks first and then buses (returns included), each
+/// in display order: one stem each.
+pub fn stem_strips(project: &Project) -> Vec<MixerRef> {
+    let tracks = project
+        .tracks
+        .iter()
+        .filter(|track| track.strip.settings.output == Output::Master)
+        .map(|track| MixerRef::Track(track.id));
+    let buses = project
+        .buses
+        .iter()
+        .filter(|bus| bus.strip.settings.output == Output::Master)
+        .map(|bus| MixerRef::Bus(bus.id));
+    tracks.chain(buses).collect()
+}
+
+/// A copy of `project` whose master does nothing: its inserts are bypassed, its fader and pan are
+/// neutral and no automation moves them. Its mix is what the stems of [`stem_strips`] sum to.
+pub fn without_master_processing(project: &Project) -> Project {
+    let mut project = project.clone();
+    project.master.settings = StripSettings::default();
+    let inserts = project.master.inserts.clone();
+    for id in &inserts {
+        if let Some(device) = project.devices.get_mut(id) {
+            device.enabled = false;
+        }
+    }
+    project.automation.retain(|_, lane| match lane.target {
+        AutomationTarget::Strip { strip, .. } => strip != MixerRef::Master,
+        AutomationTarget::Device { device, .. } => !inserts.contains(&device),
+    });
+    project
 }

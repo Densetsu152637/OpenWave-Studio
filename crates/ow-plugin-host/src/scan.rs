@@ -1,4 +1,5 @@
-//! Finding plugin files (CLAP and VST3) and scanning them out of process.
+//! Finding plugins (CLAP, VST3 and, on Linux, LV2 files, Audio Units in the component
+//! registry) and scanning them out of process.
 //!
 //! A scan loads each candidate in a child process (`ow-scan <file>`, or the app's own
 //! `openwave-studio --scan-plugin <file>`): loading a plugin and instantiating it to read its
@@ -8,20 +9,24 @@
 //! dies, prints no result or runs past the timeout (10 s by default) marks the file `crashed` or
 //! `timed_out`; the record is cached by path, size and modification time, so the file is not
 //! tried again until it changes (or a forced rescan).
+//!
+//! An Audio Unit is not a file: the root [`au::REGISTRY`] stands for the component registry,
+//! each unit in it is a candidate named `au:<type>:<subtype>:<maker>`, and the unit's version
+//! takes the place of the file's size and time.
 
 use std::ffi::OsString;
 use std::fs;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::executor::{InlineExecutor, MainThreadExecutor};
 use crate::info::{
     FileRecord, Format, PluginInfo, RECORD_VERSION, ScanCache, ScanOutput, ScanStatus,
 };
-use crate::{clap, vst3};
+use crate::{au, clap, vst3};
 
 /// The scanner's timeout per file.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -32,6 +37,9 @@ const PIPE_GRACE: Duration = Duration::from_secs(2);
 /// Most output of a scan child that is read looking for its result line.
 const MAX_OUTPUT: usize = 4 << 20;
 
+/// How much of the end of a crashed child's error output goes into its record.
+const MAX_ERROR_TEXT: usize = 2048;
+
 /// What precedes the JSON result on the child's standard output.
 pub const RESULT_MARKER: &str = "OW-SCAN-RESULT ";
 
@@ -40,6 +48,10 @@ const MAX_DEPTH: usize = 4;
 
 /// Most plugin files one scan looks at.
 const MAX_CANDIDATES: usize = 2000;
+
+/// Version of the cache file, one above the records': Linux caches written before VST3 editors
+/// were shown say VST3 plugins have none, so they are read again.
+const CACHE_VERSION: u32 = RECORD_VERSION + 1;
 
 /// Runs one scan in the current process and prints the result line: the body of `ow-scan` and
 /// of `openwave-studio --scan-plugin`. Returns the process exit code (0 when the file loaded).
@@ -64,24 +76,36 @@ pub fn run_child(path: &Path) -> i32 {
 }
 
 /// Scans `path` in this process and returns the plugins (what `run_child` prints). The format
-/// follows the file's extension (`.clap` or `.vst3`). A crashing plugin crashes the caller:
+/// follows the file's extension (`.clap`, `.vst3` or `.lv2`), or the `au:` prefix. A crashing plugin crashes the caller:
 /// tests and tools that need isolation use [`Scanner`].
 pub fn scan_in_process(path: &Path) -> Result<Vec<PluginInfo>, String> {
     let executor: Arc<dyn MainThreadExecutor> = Arc::new(InlineExecutor::new());
     match format_of(path) {
         Some(Format::Vst3) => vst3::describe_file(&executor, path),
         Some(Format::Clap) => clap::describe_file(&executor, path),
-        None => Err("not a CLAP or VST3 plugin file (expected .clap or .vst3)".into()),
+        Some(Format::Au) => au::describe(&path.to_string_lossy()),
+        #[cfg(target_os = "linux")]
+        Some(Format::Lv2) => crate::lv2::describe_bundle(path),
+        _ => Err("not a plugin file (expected .clap, .vst3 or, on Linux, .lv2)".into()),
     }
 }
 
 /// The plugin format a file name's extension stands for.
 pub fn format_of(path: &Path) -> Option<Format> {
+    // The unit codes may hold dots and slashes: the prefix decides, not an extension.
+    if path
+        .to_str()
+        .is_some_and(|text| text.starts_with(au::REGISTRY))
+    {
+        return Some(Format::Au);
+    }
     let extension = path.extension()?.to_str()?;
     if extension.eq_ignore_ascii_case("clap") {
         Some(Format::Clap)
     } else if extension.eq_ignore_ascii_case("vst3") {
         Some(Format::Vst3)
+    } else if cfg!(target_os = "linux") && extension.eq_ignore_ascii_case("lv2") {
+        Some(Format::Lv2)
     } else {
         None
     }
@@ -200,7 +224,7 @@ impl Scanner {
             .arg(path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         for (key, value) in &self.env {
             command.env(key, value);
         }
@@ -227,6 +251,7 @@ impl Scanner {
         // is never joined: a helper process the plugin started may inherit the pipe and keep it
         // open long after the child itself is gone, and waiting for its end would hang the scan.
         let stdout = child.stdout.take();
+        let errors = child.stderr.take().map(ErrorTail::read);
         let (answer, arrives) = std::sync::mpsc::channel::<Option<ScanOutput>>();
         std::thread::spawn(move || {
             // The result is sent as soon as its line is complete: the scan does not depend on the
@@ -300,12 +325,17 @@ impl Scanner {
             Some(ScanOutput::Error { error }) => {
                 (ScanStatus::Failed { message: error }, Vec::new())
             }
-            None => (
-                ScanStatus::Crashed {
-                    detail: format!("the scanner ended without a result ({exit})"),
-                },
-                Vec::new(),
-            ),
+            None => {
+                let mut detail = format!("the scanner ended without a result ({exit})");
+                // What a panic or the plugin wrote last says why.
+                if let Some(said) = errors
+                    .map(ErrorTail::finish)
+                    .filter(|said| !said.is_empty())
+                {
+                    detail = format!("{detail}: {said}");
+                }
+                (ScanStatus::Crashed { detail }, Vec::new())
+            }
         }
     }
 
@@ -330,7 +360,7 @@ impl Scanner {
             report.scanned += 1;
         }
         self.save_cache(&ScanCache {
-            version: RECORD_VERSION,
+            version: CACHE_VERSION,
             files: report.files.clone(),
         });
         report
@@ -342,7 +372,7 @@ impl Scanner {
             .as_ref()
             .and_then(|path| fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice::<ScanCache>(&bytes).ok())
-            .filter(|cache| cache.version == RECORD_VERSION)
+            .filter(|cache| cache.version == CACHE_VERSION)
             .unwrap_or_default()
     }
 
@@ -365,11 +395,65 @@ impl Scanner {
     }
 }
 
+/// The end of what a scan child writes to its error output, kept while it runs so the pipe never
+/// fills. Like the result pipe, the thread is never joined: a helper process may hold it open.
+struct ErrorTail {
+    text: Arc<Mutex<Vec<u8>>>,
+    ended: std::sync::mpsc::Receiver<()>,
+}
+
+impl ErrorTail {
+    fn read(mut pipe: std::process::ChildStderr) -> Self {
+        let text = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&text);
+        let (end, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut chunk = [0_u8; 4096];
+            while let Ok(read @ 1..) = pipe.read(&mut chunk) {
+                let mut kept = kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                kept.extend_from_slice(&chunk[..read]);
+                let excess = kept.len().saturating_sub(MAX_ERROR_TEXT);
+                kept.drain(..excess);
+            }
+            let _ = end.send(());
+        });
+        Self { text, ended }
+    }
+
+    /// The last of it, once the child is gone.
+    fn finish(self) -> String {
+        let _ = self.ended.recv_timeout(PIPE_GRACE);
+        let text = self
+            .text
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        String::from_utf8_lossy(&text).trim().to_string()
+    }
+}
+
 /// Size and modification time (milliseconds since the epoch) of a plugin file; for a macOS
-/// bundle, of its executable.
+/// bundle, of its executable; for an LV2 bundle folder, of all the files directly in it (their
+/// total size and newest time), so a repaired Turtle file or library is scanned again.
 pub fn fingerprint(path: &Path) -> Option<(u64, u64)> {
+    if format_of(path) == Some(Format::Au) {
+        let id = au::ComponentId::parse_path(path.to_str()?)?;
+        return Some((0, u64::from(au::version_of(id)?)));
+    }
+    if path.is_dir() && format_of(path) == Some(Format::Lv2) {
+        let mut total = (0_u64, 0_u64);
+        for entry in fs::read_dir(path).ok()?.flatten() {
+            if let Some((size, modified)) = file_print(&entry.path()) {
+                total = (total.0.saturating_add(size), total.1.max(modified));
+            }
+        }
+        return Some(total);
+    }
     let file = executable_of(path);
-    let meta = fs::metadata(file.as_deref().unwrap_or(path)).ok()?;
+    file_print(file.as_deref().unwrap_or(path))
+}
+
+fn file_print(path: &Path) -> Option<(u64, u64)> {
+    let meta = fs::metadata(path).ok()?;
     let modified = meta
         .modified()
         .ok()?
@@ -422,8 +506,9 @@ fn is_plugin_name(path: &Path) -> bool {
     format_of(path).is_some()
 }
 
-/// The plugin files under `roots`: files or bundle folders named `*.clap` or `*.vst3`, found up to
-/// [`MAX_DEPTH`] folders down, in path order. A root that is itself a plugin file counts.
+/// The plugin files under `roots`: files or bundle folders named `*.clap`, `*.vst3` or (Linux) `*.lv2`, found up to
+/// [`MAX_DEPTH`] folders down, in path order. A root that is itself a plugin file counts. The
+/// root [`au::REGISTRY`] stands for every installed Audio Unit.
 pub fn candidates(roots: &[PathBuf]) -> Vec<PathBuf> {
     fn walk(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(dir) else {
@@ -444,6 +529,14 @@ pub fn candidates(roots: &[PathBuf]) -> Vec<PathBuf> {
     }
     let mut found = Vec::new();
     for root in roots {
+        if format_of(root) == Some(Format::Au) {
+            if root.as_os_str() == au::REGISTRY {
+                found.extend(au::registry_paths());
+            } else {
+                found.push(root.clone());
+            }
+            continue;
+        }
         // Absolute, so the path a record stores still means the same file after the working
         // directory changes.
         let root = std::path::absolute(root).unwrap_or_else(|_| root.clone());
@@ -458,8 +551,8 @@ pub fn candidates(roots: &[PathBuf]) -> Vec<PathBuf> {
     found
 }
 
-/// The folders CLAP and VST3 plugins are installed in on this OS, plus those of `CLAP_PATH` and
-/// `VST3_PATH`.
+/// The folders plugins are installed in on this OS, plus those of `CLAP_PATH`, `VST3_PATH` and,
+/// on Linux, `LV2_PATH`.
 pub fn default_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
     #[cfg(windows)]
@@ -493,9 +586,20 @@ pub fn default_paths() -> Vec<PathBuf> {
             let home = PathBuf::from(home);
             paths.push(home.join(".clap"));
             paths.push(home.join(".vst3"));
+            paths.push(home.join(".lv2"));
+        }
+        for system in [
+            "/usr/lib/lv2",
+            "/usr/lib64/lv2",
+            "/usr/lib/x86_64-linux-gnu/lv2",
+            "/usr/lib/aarch64-linux-gnu/lv2",
+            "/usr/local/lib/lv2",
+        ] {
+            paths.push(PathBuf::from(system));
         }
     }
-    for variable in ["CLAP_PATH", "VST3_PATH"] {
+    let lv2_path = cfg!(target_os = "linux").then_some("LV2_PATH");
+    for variable in ["CLAP_PATH", "VST3_PATH"].into_iter().chain(lv2_path) {
         if let Some(extra) = std::env::var_os(variable) {
             paths.extend(std::env::split_paths(&extra));
         }
@@ -548,6 +652,17 @@ mod tests {
         let record = scanner.scan_file(Path::new("nothing.clap"));
         assert!(
             matches!(record.status, ScanStatus::Failed { .. }),
+            "{record:?}"
+        );
+    }
+
+    #[test]
+    fn a_crashed_child_leaves_what_it_wrote_in_the_record() {
+        // rustc refuses the flag: a child that writes to its error output and gives no result.
+        let command = ScanCommand::with_args("rustc", &["--no-such-flag"]);
+        let record = Scanner::new(command).scan_file(Path::new("nothing.clap"));
+        assert!(
+            matches!(&record.status, ScanStatus::Crashed { detail } if detail.contains("no-such-flag")),
             "{record:?}"
         );
     }

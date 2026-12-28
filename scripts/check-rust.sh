@@ -8,4 +8,5 @@ cd "$(dirname "$0")/.."
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+# Every test binary runs, so one round shows all failures.
+cargo test --workspace --locked --no-fail-fast

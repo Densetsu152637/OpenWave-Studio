@@ -13,6 +13,7 @@ function setup(state: FileState, answers: Partial<Record<keyof Dialogs, unknown>
     exportMix: async (path, normalize) => (
       calls.push(`mix:${path}:${normalize.targetLufs}:${normalize.truePeakCeilingDb}`), undefined
     ),
+    projectConsolidate: async (path) => (calls.push(`copy:${path}`), path),
   };
   const answer = (name: keyof Dialogs, fallback: unknown) =>
     name in answers ? answers[name] : fallback;
@@ -21,6 +22,7 @@ function setup(state: FileState, answers: Partial<Record<keyof Dialogs, unknown>
     pickProjectToOpen: async () => answer("pickProjectToOpen", "/p/a.owave") as string | null,
     pickProjectSavePath: async (name) => (calls.push(`savepath:${name}`), answer("pickProjectSavePath", "/p/b.owave") as string | null),
     pickAudioToImport: async () => null,
+    pickCopyPath: async (name) => (calls.push(`copypath:${name}`), answer("pickCopyPath", "/p/c.owave") as string | null),
     pickExportPath: async (name) => (calls.push(`exportpath:${name}`), answer("pickExportPath", "/p/out.wav") as string | null),
   };
   return { actions: fileActions(ops, dialogs, () => state), calls };
@@ -75,6 +77,15 @@ describe("file menu", () => {
     expect(await b.actions.save()).toBe(true);
     expect(await b.actions.saveAs()).toBe(false);
     expect(b.calls).toEqual(["save:", "savepath:Song"]);
+  });
+
+  it("saves a self-contained copy to the chosen place, and not when cancelled", async () => {
+    const a = setup(dirty);
+    expect(await a.actions.saveCopy()).toBe(true);
+    expect(a.calls).toEqual(["copypath:Song", "copy:/p/c.owave"]);
+    const b = setup(dirty, { pickCopyPath: null });
+    expect(await b.actions.saveCopy()).toBe(false);
+    expect(b.calls).toEqual(["copypath:Song"]);
   });
 
   it("exports to the chosen file", async () => {

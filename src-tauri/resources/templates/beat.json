@@ -1,0 +1,456 @@
+{
+  "format_version": 6,
+  "name": "Beat",
+  "settings": {
+    "sample_rate": 48000,
+    "loop_range": null,
+    "count_in_bars": 1,
+    "punch_range": null,
+    "punch_enabled": false,
+    "pan_law": "compromise_4_5db"
+  },
+  "tempo_map": [
+    {
+      "beat": 0,
+      "bpm": 120,
+      "ramp": false
+    }
+  ],
+  "time_signature_map": [
+    {
+      "bar": 0,
+      "numerator": 4,
+      "denominator": 4
+    }
+  ],
+  "tracks": [
+    {
+      "id": 1,
+      "name": "Drums",
+      "color": 16746496,
+      "kind": "midi",
+      "strip": {
+        "settings": {
+          "gain_db": 0,
+          "pan": 0,
+          "mute": false,
+          "solo": false,
+          "solo_safe": false,
+          "invert_phase": false,
+          "output": "master"
+        },
+        "sends": [],
+        "inserts": [],
+        "automation": "read"
+      },
+      "instrument": 2,
+      "input": null,
+      "monitor": "off"
+    },
+    {
+      "id": 3,
+      "name": "Synth",
+      "color": 3368652,
+      "kind": "midi",
+      "strip": {
+        "settings": {
+          "gain_db": 0,
+          "pan": 0,
+          "mute": false,
+          "solo": false,
+          "solo_safe": false,
+          "invert_phase": false,
+          "output": "master"
+        },
+        "sends": [],
+        "inserts": [],
+        "automation": "read"
+      },
+      "instrument": 4,
+      "input": null,
+      "monitor": "off"
+    }
+  ],
+  "buses": [],
+  "master": {
+    "settings": {
+      "gain_db": 0,
+      "pan": 0,
+      "mute": false,
+      "solo": false,
+      "solo_safe": false,
+      "invert_phase": false,
+      "output": "master"
+    },
+    "sends": [],
+    "inserts": [],
+    "automation": "read"
+  },
+  "clips": [
+    {
+      "id": 6,
+      "track": 1,
+      "name": "Beat",
+      "start": 0,
+      "length": 4,
+      "muted": false,
+      "content": {
+        "type": "pattern",
+        "pattern": 5
+      },
+      "take": null
+    }
+  ],
+  "patterns": [
+    {
+      "id": 5,
+      "name": "Beat",
+      "color": 16746496,
+      "length": 4,
+      "notes": [],
+      "steps": 16,
+      "step_length": 0.25,
+      "swing": 0,
+      "seed": 1,
+      "channels": [
+        {
+          "name": "Kick",
+          "key": 36,
+          "muted": false,
+          "gate": 0.5,
+          "steps": [
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            }
+          ]
+        },
+        {
+          "name": "Snare",
+          "key": 37,
+          "muted": false,
+          "gate": 0.5,
+          "steps": [
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            }
+          ]
+        },
+        {
+          "name": "Hat",
+          "key": 38,
+          "muted": false,
+          "gate": 0.5,
+          "steps": [
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            },
+            {
+              "on": false,
+              "velocity": 100,
+              "probability": 1,
+              "pitch": 0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "media_pool": [],
+  "devices": [
+    {
+      "id": 2,
+      "kind": "builtin.drum",
+      "name": "Drum Machine",
+      "enabled": true,
+      "params": {},
+      "state": [],
+      "sidechain": null
+    },
+    {
+      "id": 4,
+      "kind": "builtin.synth",
+      "name": "Synth",
+      "enabled": true,
+      "params": {},
+      "state": [],
+      "sidechain": null
+    }
+  ],
+  "automation": [],
+  "markers": [],
+  "midi_mappings": [],
+  "next_id": 7
+}

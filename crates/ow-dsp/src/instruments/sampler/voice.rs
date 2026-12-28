@@ -18,6 +18,24 @@ pub(super) struct Frame {
     pub sample_rate: f64,
 }
 
+/// A per-key adjustment on top of the zone (a drum machine's pad level, pan and tune). The
+/// identity leaves the voice exactly as the zone plays it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Trim {
+    /// Gains of the left and right output.
+    pub gains: [f32; 2],
+    /// Pitch offset in cents.
+    pub cents: f64,
+}
+
+impl Trim {
+    /// No change.
+    pub const IDENTITY: Self = Self {
+        gains: [1.0, 1.0],
+        cents: 0.0,
+    };
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Voice {
     pub active: bool,
@@ -52,6 +70,8 @@ pub(super) struct Voice {
     coefs_fixed: bool,
     /// The last frame this voice added (before the device gain), to declick a cut.
     pub last: [f32; 2],
+    /// The key's trim, refreshed with the control values.
+    pub trim: Trim,
 }
 
 impl Voice {
@@ -75,6 +95,7 @@ impl Voice {
             coefs: EnvCoefs::default(),
             coefs_fixed: false,
             last: [0.0; 2],
+            trim: Trim::IDENTITY,
         }
     }
 
@@ -90,8 +111,10 @@ impl Voice {
         velocity: u8,
         age: u64,
         frame: &Frame,
+        trim: Trim,
     ) {
         *self = Self::idle();
+        self.trim = trim;
         self.active = true;
         self.gate = true;
         self.key = key;
@@ -111,7 +134,7 @@ impl Voice {
 
     /// Recomputes pitch and envelope timing for the control interval that starts now.
     pub fn update_control(&mut self, zone: &Zone, frame: &Frame) {
-        self.step = ((self.cents + frame.cents) / 1200.0).exp2() * self.rate;
+        self.step = ((self.cents + frame.cents + self.trim.cents) / 1200.0).exp2() * self.rate;
         if !self.coefs_fixed {
             self.coefs = envelope(&zone.envelope, frame, self.choked);
         }
@@ -158,7 +181,10 @@ impl Voice {
             wrapped: self.wrapped,
             end: resolved.end,
         };
-        let [gain_l, gain_r] = resolved.gains;
+        let [gain_l, gain_r] = [
+            resolved.gains[0] * self.trim.gains[0],
+            resolved.gains[1] * self.trim.gains[1],
+        ];
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             read.wrapped = self.wrapped;
             let base = self.pos.floor();

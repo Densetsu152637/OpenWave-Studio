@@ -20,9 +20,11 @@ import type {
   SamplerLoadReply,
   MidiEdit,
   MidiEditReply,
+  MidiExportReply,
   ModelPatch,
   PluginScanSummary,
   Snapshot,
+  StartInfo,
   TouchReply,
   UiCommand,
 } from "./types";
@@ -305,8 +307,8 @@ export function recordStart(transport: IpcTransport = tauriTransport): Promise<v
 }
 
 /**
- * Scans the plugin folders (the standard ones, `CLAP_PATH` and the saved extra folders) for CLAP and VST3
- * plugins. Each file is loaded in a separate process, so a plugin that crashes or hangs is
+ * Scans the plugin folders (the standard ones, `CLAP_PATH` and the saved extra folders) for CLAP, VST3,
+ * (Linux) LV2 and (macOS, from the component registry) Audio Unit plugins. Each file or unit is loaded in a separate process, so a plugin that crashes or hangs is
  * skipped and reported in `failures`. Unchanged files come from the cache unless `force`. Not
  * queued behind edits: a scan can take seconds. The backend also emits `plugins-changed`.
  */
@@ -326,7 +328,7 @@ export function pluginsList(
 
 /**
  * Shows the editor window of the hosted plugin on device `device`, or brings it forward when it
- * is open (CLAP and VST3, Windows and macOS). What the user does in the window arrives as
+ * is open (CLAP and VST3; Audio Units on macOS; not LV2). What the user does in the window arrives as
  * ordinary `set_device_param` edits, one undo step per gesture. Rejects when the device is not a
  * loaded plugin or the plugin has no editor. Not queued behind edits.
  */
@@ -366,4 +368,37 @@ export function deviceReadout(
   transport: IpcTransport = tauriTransport,
 ): Promise<DeviceReadout | null> {
   return transport.invoke<DeviceReadout | null>("device_readout", { device });
+}
+
+/** Writes every MIDI track to a standard MIDI file, replacing an existing one (the save dialog asked). */
+export function midiExport(
+  path: string,
+  transport: IpcTransport = tauriTransport,
+): Promise<MidiExportReply> {
+  return queued(transport, () =>
+    transport.invoke<MidiExportReply>("midi_export", { path, clips: [], tracks: [], overwrite: true }),
+  );
+}
+
+/** The recent projects and the templates, for the start screen. */
+export function startInfo(transport: IpcTransport = tauriTransport): Promise<StartInfo> {
+  return queued(transport, () => transport.invoke<StartInfo>("start_info"));
+}
+
+/** Starts an unsaved project from the template `id`. */
+export function templateNew(id: string, transport: IpcTransport = tauriTransport): Promise<Snapshot> {
+  return queued(transport, () => transport.invoke<Snapshot>("template_new", { id }));
+}
+
+/** Saves the open project as the new template `name`; answers its id. */
+export function templateSave(name: string, transport: IpcTransport = tauriTransport): Promise<string> {
+  return queued(transport, () => transport.invoke<string>("template_save", { name }));
+}
+
+/** Writes a self-contained copy of the project to the new bundle `path`; answers its path. */
+export function projectConsolidate(
+  path: string,
+  transport: IpcTransport = tauriTransport,
+): Promise<string> {
+  return queued(transport, () => transport.invoke<string>("project_consolidate", { path }));
 }

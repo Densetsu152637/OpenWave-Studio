@@ -34,6 +34,8 @@
 mod audio;
 mod host;
 mod module;
+#[cfg(target_os = "linux")]
+mod runloop;
 mod view;
 
 use std::cell::RefCell;
@@ -50,6 +52,16 @@ use vst3::{ComPtr, ComWrapper};
 use self::audio::{AudioSide, Layout};
 use self::host::{ComponentHandler, HostApp, MemStream, Shared, lock, read_wide};
 use self::module::parse_cid;
+
+/// Gives every module the calling thread loaded its exit point (`ExitDll`), unless the thread
+/// still has plugin instances. Call it on the plugin main thread before that thread or the
+/// process ends; [`ThreadExecutor`](crate::ThreadExecutor) does so itself. A module asked for
+/// again is entered again. Windows only; elsewhere it does nothing.
+pub fn exit_modules() {
+    if INSTANCES.with(|instances| instances.borrow().is_empty()) {
+        module::exit_all();
+    }
+}
 use self::view::EditorState;
 use crate::hosted::PluginError;
 use crate::info::ParamInfo as ParamRecord;

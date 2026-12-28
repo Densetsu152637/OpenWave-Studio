@@ -451,3 +451,54 @@ fn plugin_state_a_vst3_gesture_left_open_ends_with_the_editor() {
     let _serial = serial();
     an_open_gesture_ends_when_the_editor_closes(VST3_KIND, ow_plugin_fixtures::vst3_path());
 }
+
+/// An Audio Unit keeps its kind, its state tag and its parameters over save and reopen.
+#[cfg(target_os = "macos")]
+#[test]
+fn plugin_state_au_device_survives_save_and_reopen() {
+    const LOWPASS: &str = "au:aufx:lpas:appl";
+    /// `kLowPassParam_CutoffFrequency`, in hertz.
+    const CUTOFF: u32 = 0;
+    let au_cache = || {
+        let cache = PluginCache::new(Arc::new(ThreadExecutor::new()));
+        cache.directory().set(
+            scan::scan_in_process(std::path::Path::new(LOWPASS)).expect("scan Apple's low-pass"),
+        );
+        cache
+    };
+    let cutoff = |plugin: &Arc<dyn HostedPlugin>| plugin.param_value(CUTOFF).unwrap().unwrap();
+    let cache = au_cache();
+    let state = IpcState::with_plugins(cache.clone());
+    let target = CompilingTarget::default();
+    let device = add_plugin_track(&state, &target, LOWPASS);
+    set_param(&state, &target, device, CUTOFF, 440.0);
+    let plugin = cache.get(device.0).expect("the unit was instantiated");
+    assert!((cutoff(&plugin) - 440.0).abs() < 0.5);
+
+    let dir = tempfile::tempdir().unwrap();
+    state
+        .project_save(Some(&dir.path().join("au-song")), &target)
+        .unwrap();
+    let saved = ow_model::bundle::load(&dir.path().join("au-song.owave")).unwrap();
+    let saved_device = &saved.devices[&device];
+    assert_eq!(saved_device.kind, LOWPASS);
+    assert_eq!(saved_device.params.get(&CUTOFF), Some(&440.0));
+    assert_eq!(saved_device.state.len(), 1);
+    assert_eq!(saved_device.state[0].format, "au");
+    let bytes = decode_state(&saved_device.state[0].data).expect("base64 state");
+    assert!(!bytes.is_empty());
+
+    let reopened_cache = au_cache();
+    let reopened = IpcState::with_plugins(reopened_cache.clone());
+    let reopened_target = CompilingTarget::default();
+    let snapshot = reopened
+        .project_open(&dir.path().join("au-song.owave"), &reopened_target)
+        .unwrap();
+    assert_eq!(snapshot.project.devices[&device].kind, LOWPASS);
+    assert_eq!(
+        snapshot.project.devices[&device].params.get(&CUTOFF),
+        Some(&440.0)
+    );
+    let restored = reopened_cache.get(device.0).expect("instantiated on open");
+    assert!((cutoff(&restored) - 440.0).abs() < 0.5);
+}

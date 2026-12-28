@@ -306,6 +306,14 @@ describe("keys and commands", () => {
   const key = (k: string, extra: Partial<{ ctrlKey: boolean; shiftKey: boolean; altKey: boolean }> = {}) =>
     rollKeyAction({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...extra });
 
+  it("does nothing while a dialog is open over the roll", () => {
+    for (const [k, ctrlKey] of [["Delete", false], ["Backspace", false], ["d", true]] as const) {
+      const event = { key: k, ctrlKey, metaKey: false, altKey: false, shiftKey: false };
+      expect(rollKeyAction(event, { modalOpen: true })).toBeNull();
+      expect(rollKeyAction(event, { modalOpen: false })).not.toBeNull();
+    }
+  });
+
   it("maps roll shortcuts", () => {
     expect(key("Delete")).toBe("delete");
     expect(key("a", { ctrlKey: true })).toBe("select-all");

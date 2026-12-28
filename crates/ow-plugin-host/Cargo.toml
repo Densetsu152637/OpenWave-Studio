@@ -4,13 +4,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Third-party plugin hosting for OpenWave Studio: CLAP and VST3, the out-of-process scanner, parameters, state and editor windows"
+description = "Third-party plugin hosting for OpenWave Studio: CLAP, VST3, Audio Units and (on Linux) LV2, the out-of-process scanner, parameters, state and editor windows"
 
 [dependencies]
 assert_no_alloc = { version = "1.1.2", features = ["disable_release"] }
 base64 = "0.22"
 clack-host = "=0.2.0"
-clack-extensions = { version = "=0.2.0", features = ["clack-host", "audio-ports", "note-ports", "params", "state", "latency", "thread-check", "log", "gui"] }
+clack-extensions = { version = "=0.2.0", features = ["clack-host", "audio-ports", "note-ports", "params", "state", "latency", "thread-check", "log", "gui", "thread-pool", "posix-fd", "timer"] }
 libloading = "0.8"
 ow-dsp = { path = "../ow-dsp" }
 rtrb = "0.4.1"
@@ -22,8 +22,20 @@ vst3 = "0.3"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
 
+# X11 is spoken in Rust: no system library to link.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+# LV2 (docs/plugins/lv2.md): `livi` over the system's `lilv` library.
+lilv = "0.3.1"
+livi = "0.9"
+x11rb = "0.13"
+
+# Audio Units: `AUAudioUnit` and its blocks.
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 objc2 = "0.6"
+objc2-audio-toolbox = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "objc2-core-audio-types", "AUAudioUnit", "AUAudioUnitImplementation", "AUComponent", "AUParameters", "AudioComponent", "AudioUnitProperties"] }
+objc2-core-audio-types = "0.3"
 objc2-app-kit = "0.3"
 objc2-core-foundation = "0.3"
 objc2-foundation = "0.3"

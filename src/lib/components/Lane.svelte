@@ -6,7 +6,7 @@
   import type { TempoMap } from "../arrange/time";
   import { cssColor, type View } from "../arrange/view";
   import type { TakeBadge } from "../record/takes";
-  import type { Clip, MediaItem, Track } from "../ipc/types";
+  import type { Clip, MediaItem, Pattern, Track } from "../ipc/types";
 
   let {
     track,
@@ -28,7 +28,10 @@
     onOpenClip,
     badgeOf,
     onTake,
+    patterns = new Map(),
   }: {
+    /** The project's patterns: an instance is drawn in its pattern's color with its notes. */
+    patterns?: ReadonlyMap<number, Pattern>;
     track: Track;
     clips: readonly Clip[];
     media: ReadonlyMap<number, MediaItem>;
@@ -119,11 +122,13 @@
 >
   {#each clips as stored (stored.id)}
     {@const clip = preview?.id === stored.id ? preview : stored}
+    {@const pattern = clip.content.type === "pattern" ? patterns.get(clip.content.pattern) : undefined}
     <ClipView
       {clip}
       adjusting={preview?.id === stored.id}
       media={clip.content.type === "audio" ? media.get(clip.content.media) : undefined}
-      color={cssColor(track.color)}
+      {pattern}
+      color={cssColor(pattern?.color ?? track.color)}
       {view}
       {width}
       {height}

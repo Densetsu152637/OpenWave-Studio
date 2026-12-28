@@ -11,6 +11,12 @@
 //! sample's audio; the engine does that while it compiles, on the control thread. A sample that
 //! cannot be loaded silences only its zones and is reported, never fatal.
 //!
+//! A `builtin.drum` (drum machine) stores its pads the same way, in the same chunk format:
+//! its state's source is [`SamplerSource::Drum`], listing which sample each pad plays, and
+//! [`drum_sfz`] writes the SFZ text of those pads (one one-shot region on each pad's key,
+//! [`pad_key`]). [`set_pad`] and [`clear_pad`] change one pad of a state and rewrite the
+//! rest, so loading a pad keeps the others.
+//!
 //! [`read_wav_sampler_info`] reads a WAV file's `smpl` chunk (root key and first forward loop),
 //! which the import into the pool does not keep (the pool stores 32-bit float WAVs), so the
 //! loop is recorded in the [`SampleRef`] instead.
@@ -20,6 +26,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Arc;
 
+use ow_dsp::instruments::drum::{PADS, pad_key};
 use ow_dsp::instruments::sampler::sfz;
 use ow_dsp::instruments::sampler::{Program, SampleData, ZoneEnvelope};
 use serde::{Deserialize, Serialize};
@@ -50,6 +57,25 @@ pub enum SamplerSource {
         /// releases it.
         one_shot: bool,
     },
+    /// A drum machine's pads, each one sample on its pad's key (stage 18).
+    Drum {
+        /// The pads that hold a sample, in pad order.
+        pads: Vec<DrumPad>,
+    },
+}
+
+/// One loaded pad of a drum machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrumPad {
+    /// The pad, 0 to 15.
+    pub pad: u8,
+    /// The sample's path as the state's [`SampleRef`] names it.
+    pub path: String,
+    /// The sample's display name.
+    pub name: String,
+    /// Plays to its end whatever the key does (the default for drums); otherwise the
+    /// note-off releases it.
+    pub one_shot: bool,
 }
 
 /// A sample the SFZ text names and the project media item that holds it.
@@ -163,6 +189,117 @@ pub fn single_sample_sfz(path: &str, root_key: u8, one_shot: bool) -> String {
     )
 }
 
+/// The SFZ text of a drum machine's `pads`: one region on each pad's key, at its recorded
+/// pitch there (the pad's Tune parameter moves it), one-shot unless the pad says otherwise.
+/// Pads outside 0 to 15 are skipped.
+pub fn drum_sfz(pads: &[DrumPad]) -> String {
+    let mut text = String::from("// Drum machine pads, written by OpenWave Studio.\n");
+    for pad in pads.iter().filter(|p| usize::from(p.pad) < PADS) {
+        let key = pad_key(usize::from(pad.pad));
+        let play = if pad.one_shot {
+            " loop_mode=one_shot"
+        } else {
+            ""
+        };
+        text.push_str(&format!(
+            "<region> lokey={key} hikey={key} pitch_keycenter={key} pitch_keytrack=0{play} sample={}\n",
+            pad.path
+        ));
+    }
+    text
+}
+
+/// The path a drum state gives the sample of pad `pad` named `file`: unique per pad, and
+/// free of what would end the SFZ value early.
+pub fn pad_sample_path(pad: u8, file: &str) -> String {
+    let safe: String = file
+        .chars()
+        .map(|c| {
+            if c.is_control() || "=<>\\/".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let safe = safe.trim();
+    let safe = if safe.is_empty() || safe.starts_with('*') {
+        "sample.wav"
+    } else {
+        safe
+    };
+    format!("pad{}-{safe}", u32::from(pad) + 1)
+}
+
+/// The pads of `state` when it is a drum state (empty otherwise).
+pub fn drum_pads(state: Option<&SamplerState>) -> Vec<DrumPad> {
+    match state.map(|s| &s.source) {
+        Some(SamplerSource::Drum { pads }) => pads.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// `state` (a drum state, or `None`/another kind of state for an empty drum machine) with
+/// pad `pad` playing `sample` (`sample.path` should come from [`pad_sample_path`]). The other
+/// pads, their samples and their warnings are kept; the summary is recomputed.
+pub fn set_pad(
+    state: Option<&SamplerState>,
+    pad: u8,
+    sample: SampleRef,
+    one_shot: bool,
+) -> SamplerState {
+    let mut pads = drum_pads(state);
+    let mut samples: Vec<SampleRef> = state
+        .filter(|s| matches!(s.source, SamplerSource::Drum { .. }))
+        .map(|s| s.samples.clone())
+        .unwrap_or_default();
+    pads.retain(|p| p.pad != pad);
+    pads.push(DrumPad {
+        pad,
+        path: sample.path.clone(),
+        name: sample.name.clone(),
+        one_shot,
+    });
+    pads.sort_by_key(|p| p.pad);
+    samples.retain(|s| s.path != sample.path);
+    samples.push(sample);
+    drum_state(state, pads, samples)
+}
+
+/// `state` with pad `pad` empty; `None` when no pad is left (the device plays nothing).
+pub fn clear_pad(state: Option<&SamplerState>, pad: u8) -> Option<SamplerState> {
+    let mut pads = drum_pads(state);
+    pads.retain(|p| p.pad != pad);
+    if pads.is_empty() {
+        return None;
+    }
+    let samples = state.map(|s| s.samples.clone()).unwrap_or_default();
+    Some(drum_state(state, pads, samples))
+}
+
+/// A drum state of `pads` over `samples` (samples no pad names are dropped).
+fn drum_state(
+    previous: Option<&SamplerState>,
+    pads: Vec<DrumPad>,
+    mut samples: Vec<SampleRef>,
+) -> SamplerState {
+    samples.retain(|s| pads.iter().any(|p| p.path == s.path));
+    let sfz = drum_sfz(&pads);
+    let summary = summarize(&sfz, |path| samples.iter().any(|s| s.path == path));
+    let keep = |list: Option<&Vec<String>>| list.cloned().unwrap_or_default();
+    let drum = previous.filter(|s| matches!(s.source, SamplerSource::Drum { .. }));
+    SamplerState {
+        version: STATE_VERSION,
+        name: "Drum kit".into(),
+        source: SamplerSource::Drum { pads },
+        sfz,
+        samples,
+        missing: keep(drum.map(|s| &s.missing)),
+        warnings: keep(drum.map(|s| &s.warnings)),
+        summary,
+    }
+}
+
 /// Builds the program `state` describes for playback at `rate`. `load` returns a sample's
 /// audio (already at `rate`, with its loop applied) or why it cannot. The SFZ's frame opcodes
 /// are scaled from each sample's [`SampleRef::source_rate`] (else `media_rate(sample)`, the
@@ -180,7 +317,11 @@ where
 {
     let mut failed = Vec::new();
     let mut map = sfz::parse(&state.sfz);
-    let single = matches!(state.source, SamplerSource::Sample { .. });
+    // Single samples and drum pads follow the device's envelope parameters.
+    let single = matches!(
+        state.source,
+        SamplerSource::Sample { .. } | SamplerSource::Drum { .. }
+    );
     for region in &mut map.regions {
         if single {
             // A single sample follows the device's Attack, Decay, Sustain and Release.
@@ -478,6 +619,43 @@ mod tests {
             },
         );
         assert_eq!(program.zones()[0].envelope, ZoneEnvelope::default());
+    }
+
+    #[test]
+    fn drum_pads_set_and_clear_keep_the_other_pads() {
+        let kick = sample(&pad_sample_path(0, "kick.wav"), 5);
+        let snare = sample(&pad_sample_path(1, "snare=1.wav"), 6);
+        assert_eq!(snare.path, "pad2-snare_1.wav");
+        let one = set_pad(None, 0, kick.clone(), true);
+        let two = set_pad(Some(&one), 1, snare.clone(), false);
+        assert_eq!(drum_pads(Some(&two)).len(), 2);
+        assert_eq!(two.samples, vec![kick.clone(), snare.clone()]);
+        assert_eq!(two.summary.zones, 2);
+        assert_eq!(two.summary.keys, Some([36, 37]));
+        let map = sfz::parse(&two.sfz);
+        assert_eq!(map.regions.len(), 2);
+        let (first, second) = (&map.regions[0].zone, &map.regions[1].zone);
+        assert_eq!((first.lokey, first.hikey, first.keycenter), (36, 36, 36));
+        assert_eq!(first.keytrack, 0.0);
+        assert_eq!(first.loop_mode, Some(ow_dsp::program::LoopMode::OneShot));
+        assert_eq!(second.loop_mode, None);
+        // Replacing a pad's sample drops the old one; the state round-trips.
+        let other = sample(&pad_sample_path(0, "kick2.wav"), 7);
+        let three = set_pad(Some(&two), 0, other.clone(), true);
+        assert_eq!(three.samples, vec![snare.clone(), other]);
+        assert_eq!(
+            SamplerState::from_bytes(&three.to_bytes()),
+            Some(three.clone())
+        );
+        // Clearing keeps the rest; clearing the last pad leaves nothing.
+        let four = clear_pad(Some(&three), 0).unwrap();
+        assert_eq!(four.samples, vec![snare]);
+        assert!(clear_pad(Some(&four), 1).is_none());
+        // A sampler's own (non-drum) state is not mistaken for pads.
+        let sampler = state("<region> sample=a.wav", vec![sample("a.wav", 1)]);
+        let five = set_pad(Some(&sampler), 3, kick, true);
+        assert_eq!(drum_pads(Some(&five)).len(), 1);
+        assert_eq!(five.samples.len(), 1);
     }
 
     #[test]

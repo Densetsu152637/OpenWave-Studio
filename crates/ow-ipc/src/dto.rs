@@ -281,8 +281,9 @@ pub struct MediaImportReply {
     pub key: Option<KeyInfo>,
 }
 
-/// What `sampler_load` puts into a sampler device (a device whose kind plays sample programs,
-/// `builtin.sampler`).
+/// What `sampler_load` puts into a sampler device (a device whose kind plays sample programs:
+/// `builtin.sampler`, or the drum machine `builtin.drum`, whose pads `pad` and `clear_pad`
+/// load one at a time).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SamplerLoad {
@@ -306,6 +307,27 @@ pub enum SamplerLoad {
     },
     /// Removes the program: the sampler is silent.
     Clear,
+    /// One audio file onto a drum machine pad (`builtin.drum` only); the other pads keep
+    /// their samples.
+    Pad {
+        /// The pad, 0 to 15 (pad 1 plays key 36).
+        pad: u8,
+        /// Absolute path of the audio file.
+        path: String,
+        /// Plays to its end whatever the key does (the default); otherwise the note-off
+        /// releases it.
+        #[serde(default = "yes")]
+        one_shot: bool,
+    },
+    /// Empties one drum machine pad (`builtin.drum` only).
+    ClearPad {
+        /// The pad, 0 to 15.
+        pad: u8,
+    },
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// What `sampler_load` answers.

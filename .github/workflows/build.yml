@@ -119,6 +119,35 @@ jobs:
         with:
           tauriScript: bash scripts/ci/tauri.sh
           args: ${{ steps.prepare.outputs.args }}
+      # LV2 hosting (docs/plugins/lv2.md): the packages declare lilv, and the AppImage carries the
+      # license notices of the libraries it bundles.
+      - name: Check lilv dependencies and license notices
+        if: runner.os == 'Linux'
+        env:
+          TAURI_TARGET: ${{ matrix.tauri_target }}
+          ARGS: ${{ steps.prepare.outputs.args }}
+        run: |
+          set -euo pipefail
+          bundle="target/$TAURI_TARGET/release/bundle"
+          deb=$(find "$bundle/deb" -maxdepth 1 -name '*.deb' | head -n 1)
+          depends=$(dpkg-deb -f "$deb" Depends)
+          echo "deb Depends: $depends"
+          grep -qE '(^|, *)liblilv-0-0([ ,]|$)' <<<"$depends"
+          # A version with a hyphen builds no rpm (scripts/ci/prepare-build.sh).
+          if grep -q rpm <<<"$ARGS"; then
+            rpm=$(find "$bundle/rpm" -maxdepth 1 -name '*.rpm' | head -n 1)
+            requires=$(rpm -qp --requires "$rpm")
+            echo "rpm requires: $requires"
+            grep -qxF 'liblilv-0.so.0()(64bit)' <<<"$requires"
+          fi
+          appimage=$(realpath "$(find "$bundle/appimage" -maxdepth 1 -name '*.AppImage' | head -n 1)")
+          extract=$(mktemp -d)
+          (cd "$extract" && "$appimage" --appimage-extract >/dev/null)
+          notices=$(find "$extract/squashfs-root" -type f \( -iname '*copyright*' -o -iname '*license*' -o -iname 'COPYING*' \))
+          for library in lilv serd sord sratom; do
+            grep -i "$library" <<<"$notices"
+          done
+          rm -rf "$extract"
       - name: Launch smoke test
         env:
           ID: ${{ matrix.id }}
@@ -137,6 +166,13 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: bash scripts/ci/collect-dist.sh "$ID" "$TAURI_TARGET" "$VERSION"
+      # The built-in devices as CLAP and VST3 plugins, one zip per platform (docs/plugins/export.md).
+      # On macOS the script also builds the AUv2 components (scripts/ci/bundle-au.sh, needs CMake).
+      - name: Package plugins
+        env:
+          ID: ${{ matrix.id }}
+          VERSION: ${{ inputs.version }}
+        run: bash scripts/ci/bundle-plugins.sh "$ID" "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openwave-${{ inputs.channel }}-${{ matrix.id }}

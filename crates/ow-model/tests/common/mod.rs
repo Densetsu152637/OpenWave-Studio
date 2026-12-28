@@ -375,6 +375,7 @@ pub fn make_command(ed: &mut Editor, op: Op) -> Option<EditCommand> {
                     color: u32::from(op.b),
                     length: len_beats(op.c) * 4.0,
                     notes: vec![note(op.a), note(op.b)],
+                    ..grid(op.c)
                 },
             }
         }
@@ -770,6 +771,42 @@ pub fn reference_project_v5() -> Project {
     project
 }
 
+/// The v5 reference with version 6's step sequencer: the pattern gets a 16-step drum grid
+/// with swing, a seed, velocities, probabilities and pitch offsets (the v6 golden file).
+pub fn reference_project_v6() -> Project {
+    let mut project = reference_project_v5();
+    let pattern = project.patterns.values_mut().next().expect("a pattern");
+    pattern.swing = 0.5;
+    pattern.seed = 1234;
+    pattern.steps = 16;
+    pattern.step_length = 0.25;
+    let mut kick = StepChannel::new("Kick", 36, 16);
+    for at in [0, 4, 8, 12] {
+        kick.steps[at] = Step::hit(120);
+    }
+    let mut hat = StepChannel::new("Closed hat", 42, 16);
+    hat.gate = 0.25;
+    for (at, step) in hat.steps.iter_mut().enumerate() {
+        *step = Step {
+            on: at % 2 == 1,
+            velocity: 70 + (at as u8) * 2,
+            probability: if at % 4 == 3 { 0.5 } else { 1.0 },
+            pitch: 0,
+        };
+    }
+    let mut bass = StepChannel::new("Bass", 48, 16);
+    bass.muted = true;
+    bass.steps[2] = Step {
+        on: true,
+        velocity: 100,
+        probability: 0.75,
+        pitch: -12,
+    };
+    pattern.channels = vec![kick, hat, bass];
+    project.validate().expect("the v6 reference is valid");
+    project
+}
+
 /// A project that uses every entity kind, with fixed ids (the committed golden file).
 pub fn reference_project() -> Project {
     let mut ed = Editor::new(Project::new("Reference song"));
@@ -1001,6 +1038,7 @@ pub fn reference_project() -> Project {
                         velocity: 90,
                     },
                 ],
+                ..Pattern::new(pattern, "", 0, 4.0)
             },
         },
     );
@@ -1083,4 +1121,23 @@ pub fn reference_project() -> Project {
     let project = ed.into_project();
     project.validate().expect("reference project is valid");
     project
+}
+
+/// A random step grid (or none) for generated patterns.
+pub fn grid(seed: u16) -> Pattern {
+    let mut pattern = Pattern::new(PatternId(0), "", 0, 4.0);
+    pattern.steps = (seed % 64) as u8 + 1;
+    pattern.step_length = [0.25, 0.5, 1.0 / 3.0][usize::from(seed % 3)];
+    pattern.swing = f64::from(seed % 5) / 4.0;
+    pattern.seed = u32::from(seed);
+    if seed % 2 == 1 {
+        let mut channel = StepChannel::new("Kick", 36, pattern.steps);
+        for (at, step) in channel.steps.iter_mut().enumerate() {
+            step.on = (at + usize::from(seed)) % 3 == 0;
+            step.probability = f64::from((seed as u32 + at as u32) % 5) / 4.0;
+            step.pitch = ((seed as i32 + at as i32) % 25 - 12) as i8;
+        }
+        pattern.channels.push(channel);
+    }
+    pattern
 }

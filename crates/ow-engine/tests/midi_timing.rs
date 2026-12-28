@@ -351,12 +351,15 @@ fn a_loop_recording_gives_every_lap_its_own_pass_with_exact_positions() {
         // S % 24000. The loop wraps in the middle of a block for a block size of 70.
         let lap = BEAT;
         let mut rng = Rng(77);
-        let injected = random_notes(&mut rng, 40, 100, 3 * lap - 3_000, u64::from(block), 0);
+        // Nothing is injected after the middle of the third lap, so every message is in before
+        // the stop.
+        let injected = random_notes(&mut rng, 40, 100, 5 * lap / 2, u64::from(block), 0);
         let mut recording_plan = plan(track);
         recording_plan.loop_beats = Some((1.0, 2.0));
         let recording = start_from_beat(&rig, 1.0, &recording_plan);
-        // Whole blocks that end inside the third lap (a fourth pass would start otherwise).
-        let blocks = 3 * lap / u64::from(block);
+        // Stop well inside the third lap: the device keeps running until the stop arrives, so a
+        // stop near the lap's end would sometimes start a fourth pass.
+        let blocks = (2 * lap + 3 * lap / 4) / u64::from(block);
         run_injecting(&rig, &injected, blocks);
         let stopped = stop(&rig, recording);
 
@@ -371,9 +374,15 @@ fn a_loop_recording_gives_every_lap_its_own_pass_with_exact_positions() {
             if index < 2 {
                 assert_eq!(pass.end_sample, 2 * BEAT, "block {block}, lap {index}");
             } else {
+                // The stop takes effect on a block boundary, no earlier than the blocks
+                // run above and before the lap ends.
+                let frames = 2 * lap + (pass.end_sample - BEAT);
                 assert!(
-                    pass.end_sample > 2 * BEAT - u64::from(block) && pass.end_sample <= 2 * BEAT
+                    frames >= blocks * u64::from(block) && pass.end_sample < 2 * BEAT,
+                    "block {block}: stopped at {}",
+                    pass.end_sample
                 );
+                assert_eq!(frames % u64::from(block), 0, "block {block}");
             }
             let want = injected
                 .iter()

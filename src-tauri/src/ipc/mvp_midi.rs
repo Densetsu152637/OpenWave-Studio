@@ -13,11 +13,13 @@ use ow_io::mock::{MockBackend, MockConfig, MockDrive, MockHandle, MockMidiBacken
 use ow_io::{AudioBackend, AudioSelection, BackendRegistry, MidiBackend, StreamRequest};
 use ow_ipc::{EditCommand, UiCommand};
 use ow_model::midi::{MidiEdit, MidiRecordMode};
+use ow_model::pattern::{Pattern, Step, StepChannel};
 use ow_model::{
-    BeatRange, Clip, ClipContent, Device, DeviceId, Note, Owned, ProjectSettings, Strip, Track,
-    TrackId, TrackKind,
+    BeatRange, Clip, ClipContent, Device, DeviceId, Note, Owned, PatternId, ProjectSettings, Strip,
+    Track, TrackId, TrackKind,
 };
 
+use super::control::PlanTarget;
 use super::mvp::{CompilingTarget, command, edit};
 use super::{IpcState, lock};
 
@@ -112,6 +114,15 @@ impl Rig {
 }
 
 fn add_midi_track(state: &IpcState, engine: &Engine, clips: Vec<Clip>) -> TrackId {
+    add_instrument_track(state, engine, "builtin.synth", clips)
+}
+
+fn add_instrument_track(
+    state: &IpcState,
+    engine: &dyn PlanTarget,
+    kind: &str,
+    clips: Vec<Clip>,
+) -> TrackId {
     let ids = command(state, engine, UiCommand::AllocIds { count: 2 });
     let (track, synth) = (TrackId(ids[0]), DeviceId(ids[1]));
     let index = lock(&state.control).session().project().tracks.len();
@@ -143,7 +154,7 @@ fn add_midi_track(state: &IpcState, engine: &Engine, clips: Vec<Clip>) -> TrackI
                 clips,
                 devices: vec![Device {
                     id: synth,
-                    kind: "builtin.synth".into(),
+                    kind: kind.into(),
                     name: "Synth".into(),
                     enabled: true,
                     params: Default::default(),
@@ -598,5 +609,51 @@ fn midi_files_round_trip_through_export_and_import_with_path_guards() {
         state
             .midi_import(&file, Some(9_999), 0.0, false, &target)
             .is_err()
+    );
+}
+
+#[test]
+fn pattern_instances_are_exported_as_their_notes() {
+    let state = IpcState::new();
+    let target = CompilingTarget::default();
+    let track = add_instrument_track(&state, &target, "builtin.drum", vec![]);
+    let ids = command(&state, &target, UiCommand::AllocIds { count: 3 });
+    let mut pattern = Pattern::new(PatternId(ids[0]), "Beat", 0, 0.5);
+    pattern.steps = 2;
+    let mut kick = StepChannel::new("Kick", 36, 2);
+    kick.steps = vec![Step::hit(127); 2];
+    // A drum machine ignores a step's pitch: it must not reach another pad in the file.
+    kick.steps[1].pitch = 12;
+    pattern.channels = vec![kick];
+    edit(&state, &target, EditCommand::AddPattern { pattern });
+    for (id, start) in [(ids[1], 0.0), (ids[2], 4.0)] {
+        let mut clip = midi_clip(start, 0.5, vec![]);
+        clip.id = id.into();
+        clip.track = track;
+        clip.content = ClipContent::Pattern {
+            pattern: PatternId(ids[0]),
+        };
+        let clip = Box::new(clip);
+        edit(&state, &target, EditCommand::AddClip { clip });
+    }
+
+    let work = tempfile::tempdir().unwrap();
+    let exported = |name: &str, clips: &[u64], tracks: &[u64]| {
+        let path = work.path().join(name);
+        state.midi_export(&path, clips, tracks, false).unwrap();
+        let file = ow_model::midi::import(&std::fs::read(path).unwrap()).unwrap();
+        file.tracks
+            .iter()
+            .flat_map(|t| &t.notes)
+            .map(|n| (n.start, n.key))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        exported("track.mid", &[], &[track.0]),
+        [(0.0, 36), (0.25, 36), (4.0, 36), (4.25, 36)]
+    );
+    assert_eq!(
+        exported("clip.mid", &[ids[2]], &[]),
+        [(4.0, 36), (4.25, 36)]
     );
 }

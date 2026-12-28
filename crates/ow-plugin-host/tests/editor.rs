@@ -1,4 +1,4 @@
-//! Plugin editor windows (Windows and macOS): creating, attaching and closing an editor for a
+//! Plugin editor windows: creating, attaching and closing an editor for a
 //! CLAP and a VST3 plugin, honouring the editor's resize requests, and an editor-side parameter
 //! change arriving at the host with its gesture.
 //!
@@ -7,7 +7,9 @@
 //! the app's event loop (it runs the plugin main-thread jobs and the window messages) while the
 //! checks run on a second thread and call the plugins like the control layer does.
 //!
-//! On Linux (no editor windows) the test only checks that the editor is refused.
+//! The Linux checks need an X server (CI runs them under Xvfb) and fail without one. There the
+//! VST3 fixture leaves showing its view to the host (XEmbed): it counts as attached only once the
+//! host has mapped it.
 
 mod common;
 
@@ -92,6 +94,8 @@ fn run_checks(executor: &Arc<dyn MainThreadExecutor>) {
     }
     check_editor("CLAP", &cache, &gain_kind());
     check_editor("VST3", &cache, &vst3_gain_kind());
+    #[cfg(target_os = "linux")]
+    check_late_map(&cache, &vst3_gain_kind());
     println!("project close and device removal close the editors");
 }
 
@@ -262,6 +266,35 @@ fn check_editor(format: &str, cache: &PluginCache, kind: &str) {
     assert_eq!(hooks_state(cache, module_of(kind)).attached, 1);
     cache.clear();
     assert_eq!(hooks_state(cache, module_of(kind)).attached, 0);
+}
+
+/// XEmbed lets a child set `XEMBED_MAPPED` some time after it was embedded: the host maps it then.
+#[cfg(target_os = "linux")]
+fn check_late_map(cache: &PluginCache, kind: &str) {
+    println!("VST3: a view that asks to be mapped later");
+    let xembed_mapped = |mapped: bool| {
+        let module = module_of(kind);
+        on_main(cache, move || Hooks::of(&module).xembed_mapped(mapped));
+    };
+    let plugin = cache
+        .acquire(3, kind, &BTreeMap::new(), None, RATE, BLOCK)
+        .unwrap();
+    xembed_mapped(false);
+    plugin.open_editor().unwrap();
+    plugin.service();
+    assert_eq!(
+        hooks_state(cache, module_of(kind)).attached,
+        0,
+        "the view has not asked to be mapped"
+    );
+    xembed_mapped(true);
+    plugin.service();
+    assert_eq!(
+        hooks_state(cache, module_of(kind)).attached,
+        1,
+        "the view is mapped once it asks"
+    );
+    cache.clear();
 }
 
 fn module_of(kind: &str) -> std::path::PathBuf {

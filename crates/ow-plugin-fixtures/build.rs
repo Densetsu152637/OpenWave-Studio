@@ -16,6 +16,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// The Linux run-loop fixture, written to its own folder (`<bundles>-runloop`), so that the
+/// folder the other fixtures are scanned from holds the same files on every platform.
+const RUNLOOP_FIXTURE: (&str, &str, &str) = ("runloop", "ow-fixture-runloop", "clap");
+
+/// The VST3 run-loop fixture (Linux only), next to the CLAP one.
+const RUNLOOP_VST3_FIXTURE: (&str, &str, &str) = ("runloop_vst3", "ow-fixture-runloop", "vst3");
+
 /// (Cargo feature, bundle name without the extension, extension) of every fixture library.
 const FIXTURES: &[(&str, &str, &str)] = &[
     ("gain", "ow-fixture-gain", "clap"),
@@ -48,6 +55,65 @@ fn main() {
         let library = build_cdylib(feature, release, &nested_target);
         install(&library, &bundles, name, extension);
     }
+    if cfg!(target_os = "macos") {
+        let folder = suffixed(&bundles, "-au");
+        let library = build_cdylib("au-bad", release, &nested_target);
+        install_component(&library, &folder.join("ow-fixture-bad.component"));
+    }
+    if cfg!(target_os = "linux") {
+        let folder = runloop_dir(&bundles);
+        fs::create_dir_all(&folder).expect("create the run-loop fixture folder");
+        for (feature, name, extension) in [RUNLOOP_FIXTURE, RUNLOOP_VST3_FIXTURE] {
+            let library = build_cdylib(feature, release, &nested_target);
+            install(&library, &folder, name, extension);
+        }
+    }
+}
+
+fn runloop_dir(bundles: &Path) -> PathBuf {
+    suffixed(bundles, "-runloop")
+}
+
+fn suffixed(bundles: &Path, suffix: &str) -> PathBuf {
+    let mut name = bundles.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// An Audio Unit component bundle: the registry reads the units it offers from its
+/// `Info.plist`.
+fn install_component(library: &Path, bundle: &Path) {
+    let bytes = fs::read(library).expect("read the built fixture");
+    let contents = bundle.join("Contents");
+    fs::create_dir_all(contents.join("MacOS")).expect("create the bundle");
+    write_if_changed(&contents.join("MacOS").join("ow-fixture-bad"), &bytes);
+    let unit = |subtype: &str, name: &str, factory: &str| {
+        format!(
+            "<dict>\n\
+             <key>type</key><string>aufx</string>\n\
+             <key>subtype</key><string>{subtype}</string>\n\
+             <key>manufacturer</key><string>OwFx</string>\n\
+             <key>name</key><string>OpenWave: {name}</string>\n\
+             <key>version</key><integer>65536</integer>\n\
+             <key>factoryFunction</key><string>{factory}</string>\n\
+             </dict>\n"
+        )
+    };
+    let info = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n<dict>\n\
+         <key>CFBundleExecutable</key><string>ow-fixture-bad</string>\n\
+         <key>CFBundleIdentifier</key><string>com.openwave.fixture.bad.component</string>\n\
+         <key>CFBundleName</key><string>ow-fixture-bad</string>\n\
+         <key>CFBundlePackageType</key><string>BNDL</string>\n\
+         <key>CFBundleVersion</key><string>1.0.0</string>\n\
+         <key>AudioComponents</key>\n<array>\n{}{}</array>\n\
+         </dict>\n</plist>\n",
+        unit("owcr", "Fixture Crash", "OwFixtureAuCrashFactory"),
+        unit("owhg", "Fixture Hang", "OwFixtureAuHangFactory"),
+    );
+    write_if_changed(&contents.join("Info.plist"), info.as_bytes());
 }
 
 /// The Cargo target folder this build writes under (`<target>` or `<target>/<triple>`).

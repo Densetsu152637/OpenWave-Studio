@@ -5,6 +5,8 @@
   import { effectPanelFor } from "./effects";
   import SamplerPanel from "./sampler/SamplerPanel.svelte";
   import { SAMPLER_KIND } from "./sampler/state";
+  import DrumPanel from "./sampler/DrumPanel.svelte";
+  import { DRUM_KIND } from "../stepseq/grid";
 
   /**
    * The generic panel of one device: a slider per continuous parameter and a selector per choice
@@ -112,6 +114,8 @@
   {/if}
   {#if device.kind === SAMPLER_KIND}
     <SamplerPanel {device} {missingMedia} />
+  {:else if device.kind === DRUM_KIND}
+    <DrumPanel {device} {missingMedia} />
   {/if}
   {#if sectioned}
     {#each groups as group, index (group.name)}

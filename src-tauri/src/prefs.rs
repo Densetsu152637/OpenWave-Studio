@@ -16,6 +16,62 @@ use ow_io::{MAX_BUFFER_FRAMES, MIN_BUFFER_FRAMES};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Most projects the recent list remembers.
+pub const RECENT_LIMIT: usize = 20;
+/// The recent list's file name inside the config directory.
+pub const RECENT_FILE_NAME: &str = "recent.json";
+
+/// The projects opened or saved lately, newest first. A list of bundle paths in its own file, so
+/// it survives a restart without changing the preferences format. A file that cannot be read is
+/// an empty list: losing it costs only the shortcuts.
+pub struct RecentProjects {
+    file: PathBuf,
+}
+
+impl RecentProjects {
+    /// The list kept in `file`.
+    pub fn at(file: PathBuf) -> Self {
+        Self { file }
+    }
+
+    fn read(&self) -> Vec<String> {
+        fs::read(&self.file)
+            .ok()
+            .filter(|bytes| bytes.len() <= RECENT_LIMIT * (MAX_PATH_LEN * 2))
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    fn write(&self, paths: &[String]) -> io::Result<()> {
+        if let Some(parent) = self.file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        ow_model::bundle::write_atomic(&self.file, &serde_json::to_vec_pretty(paths)?)
+    }
+
+    /// Puts the bundle `path` at the front.
+    pub fn record(&self, path: &str) -> io::Result<()> {
+        let mut paths = self.read();
+        paths.retain(|known| known != path);
+        paths.insert(0, path.to_owned());
+        paths.truncate(RECENT_LIMIT);
+        self.write(&paths)
+    }
+
+    /// The bundles that still exist, newest first; the others are dropped from the file.
+    pub fn list(&self) -> Vec<String> {
+        let mut paths = self.read();
+        let known = paths.len();
+        paths.retain(|path| Path::new(path).join(ow_model::PROJECT_FILE).is_file());
+        paths.truncate(RECENT_LIMIT);
+        if paths.len() != known {
+            // The next read prunes again if this fails.
+            let _ = self.write(&paths);
+        }
+        paths
+    }
+}
+
 /// Current preferences format. Bump together with a step in [`migrate`].
 pub const PREFS_VERSION: u32 = 1;
 /// File name inside the config directory.

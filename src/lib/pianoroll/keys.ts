@@ -39,9 +39,10 @@ export const ROLL_SHORTCUTS: readonly { action: RollKeyAction; label: string; ke
  * The roll action for a key press, or null. These keys are only looked at while the roll is
  * the focused area, and the roll takes them before the arrangement's own shortcuts (which turn
  * Delete, S, 0 and Ctrl+D off while a roll is open; Ctrl+A and Escape it consumes itself).
+ * `modalOpen` (a dialog covers the roll) turns every key off.
  */
-export function rollKeyAction(event: KeyLike): RollKeyAction | null {
-  if (event.altKey) return null;
+export function rollKeyAction(event: KeyLike, context: { modalOpen?: boolean } = {}): RollKeyAction | null {
+  if (context.modalOpen || event.altKey) return null;
   if (event.ctrlKey || event.metaKey) {
     if (event.shiftKey) return null;
     const letter = event.key.toLowerCase();

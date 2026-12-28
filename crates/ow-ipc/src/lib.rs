@@ -46,11 +46,12 @@ pub mod mirror;
 pub mod peaks;
 pub mod readout;
 pub mod session;
+pub mod start;
 pub mod telemetry;
 
 pub use analysis::{
-    AnalysisReport, AnalysisRequest, BandEnergy, ExportOptions, ExportResult, NormalizationReport,
-    NormalizeOptions,
+    AnalysisReport, AnalysisRequest, BandEnergy, ExportFormat, ExportOptions, ExportResult,
+    ExportScope, NormalizationReport, NormalizeOptions,
 };
 pub use devices::{
     DeviceDescriptor, ParamDescriptorDto, ParamScale, ParamUnit, ParamVisibility,
@@ -68,6 +69,7 @@ pub use library::{
 pub use mirror::{Gap, Mirror, diff};
 pub use readout::{DeviceReadout, SpectrumReadout, TunerReadout};
 pub use session::{Outcome, Session};
+pub use start::{RecentProject, StartInfo, TemplateInfo};
 pub use telemetry::{
     FRAME_VERSION, Frame, FramePacker, HEADER_WORDS, MASTER_SLOT, METER_SLOTS, Overflow,
     STRIP_WORDS, StripMeter, Subscriptions, TRANSPORT_COUNTING_IN, TRANSPORT_PLAYING,

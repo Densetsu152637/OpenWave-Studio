@@ -30,6 +30,22 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "linux": {
+      "deb": {
+        "depends": ["liblilv-0-0"]
+      },
+      "rpm": {
+        "depends": ["liblilv-0.so.0()(64bit)"]
+      },
+      "appimage": {
+        "files": {
+          "/usr/share/doc/openwave-studio/licenses/lilv.copyright": "/usr/share/doc/liblilv-0-0/copyright",
+          "/usr/share/doc/openwave-studio/licenses/serd.copyright": "/usr/share/doc/libserd-0-0/copyright",
+          "/usr/share/doc/openwave-studio/licenses/sord.copyright": "/usr/share/doc/libsord-0-0/copyright",
+          "/usr/share/doc/openwave-studio/licenses/sratom.copyright": "/usr/share/doc/libsratom-0-0/copyright"
+        }
+      }
+    },
     "macOS": {
       "signingIdentity": "-",
       "infoPlist": "Info.plist",

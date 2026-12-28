@@ -81,11 +81,18 @@ jobs:
           components: rustfmt, clippy
       - if: runner.os == 'Linux'
         run: bash scripts/ci/install-linux-deps.sh
+      # The plugin editor tests open X11 windows and fail without an X server.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends xvfb xauth
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: pnpm install --frozen-lockfile
       # The app crate embeds the built frontend, so it must exist before fmt/clippy/test.
       - run: pnpm build
-      - run: bash scripts/check-rust.sh
+      - if: runner.os != 'Linux'
+        run: bash scripts/check-rust.sh
+      - name: Rust checks under an X server
+        if: runner.os == 'Linux'
+        run: xvfb-run -a bash scripts/check-rust.sh
       # Device stage 9: the source-build-only ASIO feature must keep compiling. Build only, never
       # published. bindgen needs the runner's LLVM. The ASIO SDK is pinned: asio-sys otherwise
       # downloads Steinberg's latest, and 2.3.5 changed include paths that asio-sys 0.4.0 cannot
@@ -139,6 +146,82 @@ jobs:
         timeout-minutes: 20
         run: cargo bench -p ow-engine --locked --bench tracks -- --quick
 
+  # The VST3 SDK's own example plugins, built from a pinned commit, hosted by ow-plugin-host.
+  vst3-sdk:
+    name: VST3 SDK examples
+    needs: detect
+    if: needs.detect.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      # vst3sdk v3.8.0_build_66. The commit pins its submodules as well.
+      VST3_SDK_COMMIT: 9fad9770f2ae8542ab1a548a68c1ad1ac690abe0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - if: runner.os == 'Linux'
+        run: bash scripts/ci/install-linux-deps.sh
+      # What the SDK's editor library (VSTGUI) builds against.
+      - if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get install -y --no-install-recommends cmake libx11-xcb-dev libxcb-util-dev
+          libxcb-cursor-dev libxcb-keysyms1-dev libxcb-xkb-dev libxkbcommon-dev
+          libxkbcommon-x11-dev libfontconfig1-dev libcairo2-dev libfreetype-dev libpango1.0-dev
+          libgtkmm-3.0-dev libsqlite3-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the VST3 SDK examples
+        timeout-minutes: 25
+        run: |
+          src="$RUNNER_TEMP/vst3sdk"
+          git init -q "$src"
+          cd "$src"
+          git remote add origin https://github.com/steinbergmedia/vst3sdk.git
+          git fetch -q --depth 1 origin "$VST3_SDK_COMMIT"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$VST3_SDK_COMMIT"
+          git submodule update -q --init --depth 1 base cmake pluginterfaces public.sdk vstgui4
+          generator=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            # VSTGUI makes its warnings errors and uses what the newer Xcode deprecates
+            # (wstring_convert). Deprecations stay warnings in this SDK build.
+            quiet="-Wno-error=deprecated -Wno-error=deprecated-declarations"
+            generator=(-G Xcode "-DCMAKE_CXX_FLAGS=$quiet" "-DCMAKE_OBJCXX_FLAGS=$quiet")
+          fi
+          cmake -S . -B build "${generator[@]}" -DCMAKE_BUILD_TYPE=Release \
+            -DSMTG_CREATE_PLUGIN_LINK=OFF -DSMTG_RUN_VST_VALIDATOR=OFF \
+            -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=OFF
+          cmake --build build --config Release --parallel 4 \
+            --target again adelay note-expression-synth host-checker
+          mkdir -p "$RUNNER_TEMP/vst3-sdk-plugins"
+          for name in again adelay note-expression-synth host-checker; do
+            module=$(find build/VST3 -name "$name.vst3" -prune -print | head -n 1)
+            test -n "$module"
+            cp -R "$module" "$RUNNER_TEMP/vst3-sdk-plugins/"
+          done
+      - name: Host the VST3 SDK examples
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          OW_VST3_SDK_PLUGINS="$RUNNER_TEMP/vst3-sdk-plugins" \
+            cargo test -p ow-plugin-host --locked --test vst3 sdk_ -- --nocapture --test-threads=1 |
+            tee sdk-tests.log
+          ran=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' sdk-tests.log)
+          if [ "${ran:-0}" -lt 4 ]; then
+            echo "::error::Fewer than 4 sdk_ tests ran (${ran:-0})."
+            exit 1
+          fi
+
   # Licenses of every platform's dependency graph (deny.toml): GPL, LGPL and AGPL are rejected.
   deny:
     needs: detect
@@ -152,6 +235,133 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2.1.3
         with:
           command: check licenses
+
+  # Every exported plugin, as built for release, against both plugin validators
+  # (docs/plugins/export.md).
+  plugins:
+    needs: detect
+    if: needs.detect.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            clap_validator: ubuntu-22.04
+            clap_validator_sha256: 49edadcfb407ea0dd946ce418300e853fbd2660fa4b0d00e4f19ff8eef24ad90
+          - os: windows-latest
+            clap_validator: windows
+            clap_validator_sha256: d935c3af0a45c3911ea2e900f4aa5d6709dac82bb485f0c4ce28648ab2cd0c10
+          - os: macos-latest
+            clap_validator: macos-universal
+            clap_validator_sha256: bbec8cd7d18274e549d5d8c12ece3cec54be966129388dd2e742b9957f2ba9f1
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      # free-audio/clap-validator release 0.4.1 (commit 152b9823e992d782c5c1fd33bca0295478b919aa).
+      CLAP_VALIDATOR: clap-validator-0.4.1-127-g152b982-${{ matrix.clap_validator }}
+      # steinbergmedia/vst3sdk 3.8.1.
+      VST3_SDK_SHA: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - if: runner.os == 'Linux'
+        run: bash scripts/ci/install-linux-deps.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: plugins
+      - name: Bundle every plugin
+        run: cargo xtask bundle-plugins
+      - name: Fetch clap-validator
+        env:
+          SHA256: ${{ matrix.clap_validator_sha256 }}
+        run: |
+          zip="$RUNNER_TEMP/clap-validator.zip"
+          curl -fsSL --retry 5 -o "$zip" \
+            "https://github.com/free-audio/clap-validator/releases/download/0.4.1/$CLAP_VALIDATOR.zip"
+          echo "$SHA256  $zip" | if command -v sha256sum > /dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi
+          mkdir "$RUNNER_TEMP/clap-validator"
+          if [ "$RUNNER_OS" = Windows ]; then
+            "$SYSTEMROOT/System32/tar.exe" -xf "$zip" -C "$RUNNER_TEMP/clap-validator"
+          else
+            unzip -q "$zip" -d "$RUNNER_TEMP/clap-validator"
+          fi
+          # The Linux and macOS archives hold a .tar.gz with the program in it.
+          for inner in "$RUNNER_TEMP"/clap-validator/*.tar.gz; do
+            [ -e "$inner" ] || continue
+            tar -xzf "$inner" -C "$RUNNER_TEMP/clap-validator"
+          done
+      - name: Build the VST3 SDK validator
+        # The validator is configured whatever the hosting examples option says; leaving the
+        # examples off skips the SDK's editor host, which needs gtkmm on Linux.
+        run: |
+          sdk="$RUNNER_TEMP/vst3sdk"
+          git init -q "$sdk"
+          git -C "$sdk" fetch -q --depth 1 https://github.com/steinbergmedia/vst3sdk.git "$VST3_SDK_SHA"
+          git -C "$sdk" checkout -q FETCH_HEAD
+          git -C "$sdk" remote add origin https://github.com/steinbergmedia/vst3sdk.git
+          git -C "$sdk" submodule update -q --init --depth 1 base cmake pluginterfaces public.sdk
+          cmake -S "$sdk" -B "$sdk/build" -DCMAKE_BUILD_TYPE=Release \
+            -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF \
+            -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=OFF -DSMTG_RUN_VST_VALIDATOR=OFF
+          cmake --build "$sdk/build" --config Release --target validator --parallel
+      - name: Validate every plugin
+        run: |
+          clap="$(find "$RUNNER_TEMP/clap-validator" -type f \( -name clap-validator -o -name clap-validator.exe \) | head -n 1)"
+          vst3="$(find "$RUNNER_TEMP/vst3sdk/build" -type f \( -name validator -o -name validator.exe \) | head -n 1)"
+          if [ -z "$clap" ] || [ -z "$vst3" ]; then
+            echo "::error::Validator not found (clap-validator: ${clap:-missing}, VST3 validator: ${vst3:-missing})."
+            find "$RUNNER_TEMP/clap-validator" -type f
+            exit 1
+          fi
+          chmod +x "$clap" "$vst3"
+          failed=()
+          count=0
+          while IFS= read -r name; do
+            count=$((count + 1))
+            echo "::group::$name"
+            if [ "$RUNNER_OS" = macOS ]; then
+              for format in clap vst3; do
+                codesign --verify --deep --strict --verbose=2 "target/bundled/$name.$format" || failed+=("$name.$format signature")
+              done
+            fi
+            "$clap" validate "target/bundled/$name.clap" || failed+=("$name.clap")
+            "$vst3" "target/bundled/$name.vst3" || failed+=("$name.vst3")
+            echo "::endgroup::"
+            echo "validated $name"
+          done < <(cargo xtask plugin-names | tr -d '\r')
+          if [ "$count" -eq 0 ] || [ "${#failed[@]}" -gt 0 ]; then
+            printf '::error::failed: %s\n' "${failed[@]:-no plugins found}"
+            exit 1
+          fi
+
+  # The Audio Units, built and packaged by the scripts build.yml uses, then validated from the zip.
+  auval:
+    needs: detect
+    if: needs.detect.outputs.rust == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: auval
+      - name: Package plugins
+        run: bash scripts/ci/bundle-plugins.sh macos-universal 0.1.0
+      - name: Validate the Audio Units
+        run: bash plugins/au-wrapper/verify-zip.sh release-dist/OpenWave-Plugins-0.1.0-macos-universal.zip
 
   web:
     needs: detect
@@ -191,11 +401,37 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [detect, docs, workflows, rust, deny, web, source]
+    needs: [detect, docs, workflows, rust, vst3-sdk, deny, plugins, auval, web, source]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
     steps:
       - name: Fail if any check failed
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
+      # A job that never got a runner ended cancelled while the step above was skipped, so the
+      # jobs themselves are asked too.
+      - name: Fail if any job did not succeed
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          GATE: CI gate
+        run: |
+          set -euo pipefail
+          jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | [.name, .conclusion // "unfinished"] | @tsv')
+          others=$(awk -F '\t' -v gate="$GATE" 'NF && $1 != gate' <<< "$jobs")
+          if [ -z "$others" ]; then
+            echo "::error::GitHub listed no jobs for this run attempt."
+            exit 1
+          fi
+          bad=$(awk -F '\t' '$2 != "success" && $2 != "skipped" { print $1 ": " $2 }' <<< "$others")
+          if [ -n "$bad" ]; then
+            while IFS= read -r line; do echo "::error::$line"; done <<< "$bad"
+            exit 1
+          fi
       - run: echo "All required checks passed or were not applicable."

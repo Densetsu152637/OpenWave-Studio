@@ -1,0 +1,7 @@
+// Fragments are list items that are merged into the changelog, so they have no top heading.
+// Merged with the root configuration.
+{
+  "config": {
+    "MD041": false
+  }
+}
