@@ -63,7 +63,7 @@
   "id": "S18",
   "issues": [],
   "kind": "pr",
-  "notes": "- Objective: drum machine device (16 sampler pads, choke groups); step sequencer (steps, velocity, probability, swing, per-step pitch); pattern editor and playlist (pattern instances, make unique, pattern length and color); channel-rack view.\n- Depends on (source text): stage 17\n- Owned paths: `crates/ow-dsp/src/instruments/drum.rs`, `crates/ow-model/src/pattern/`, `src/lib/stepseq/`, `src/lib/playlist/`\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: patterns are ordinary clips to the compiler.\n- Git re-verification 2026-12-27: in progress on branch worktree-agent-aa05b7f0396b72e83, not merged into experimental: `6a0e28c` (pattern step grids, format version 6), `7e20565` (builtin.drum and the step sequencer), `5258483` (pattern instances compiled as MIDI clips), `c37b916` (wip: drum pad loading through sampler_load and the MCP sampler tool), based on `f51226d`.\nWIP from a stopped agent on branch worktree-agent-aa05b7f0396b72e83 (6a0e28c, 7e20565, 5258483, c37b916, last commit 2026-11-29, unmerged); reuse it as starting material after review.",
+  "notes": "Tidy 2026-12-29: rescued WIP to branch rescue/stage-18-wip (c37b916, on base f51226d which is an ancestor of HEAD 9bb83f6; 154 commits since). Base moved: reuse as starting material after review against today's HEAD.",
   "paths": [
     "Cargo.lock",
     "crates/ow-dsp/src/instruments/drum.rs",
@@ -107,7 +107,7 @@
   "security": true,
   "securityReason": "Project format v6 parses untrusted project files (pattern data) and the drum pads load user sample files.",
   "size": "few-medium",
-  "status": "pending",
+  "status": "in progress",
   "title": "Step sequencer, drum machine and pattern workflow",
   "tree": "S18"
 }

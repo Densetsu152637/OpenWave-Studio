@@ -9,8 +9,8 @@ Nodes: 42. Revision: 82.
 
 | Status | Nodes |
 | ------ | ----- |
-| pending | 9 |
-| in progress | 0 |
+| pending | 7 |
+| in progress | 2 |
 | in review | 0 |
 | blocked | 0 |
 | done | 32 |
@@ -73,7 +73,7 @@ Stages 12-23: the full editor; done when G4 holds (a song recorded, arranged, mi
 | S15 | MIDI clips, piano roll and MIDI recording | pr | few-medium | done | S13 |  |  |
 | S16 | Device framework and synthesizers | pr | large | done | S15 |  |  |
 | S17 | Sampler and SFZ import | pr | few-medium | done | S16 |  |  |
-| S18 | Step sequencer, drum machine and pattern workflow | pr | few-medium | pending | S17 | yes |  |
+| S18 | Step sequencer, drum machine and pattern workflow | pr | few-medium | in progress | S17 | yes |  |
 | S19 | Mixer and routing | pr | large | done | S10, S16 |  |  |
 | S20 | Built-in effects suite | pr | few-medium | done | S19 |  |  |
 | S21 | Automation | pr | large | done | S19, S20 |  |  |
@@ -87,7 +87,7 @@ Stages 24-30: plugin hosting (CLAP, VST3, AU, LV2) and export (CLAP, VST3, AUv2)
 
 | ID | Title | Kind | Size | Status | Depends on | Security | PRs |
 | -- | ----- | ---- | ---- | ------ | ---------- | -------- | --- |
-| S24 | Plugin hosting I: CLAP processing core | pr | large | pending | M9, S16, S19, S21 | yes |  |
+| S24 | Plugin hosting I: CLAP processing core | pr | large | in progress | M9, S16, S19, S21 | yes |  |
 | S25 | Plugin hosting II: scanner, browser and editor windows | pr | few-medium | pending | M9, S24 | yes |  |
 | S26 | Plugin hosting III: VST3 | pr | large | pending | S25 | yes |  |
 | S27 | Plugin export: CLAP and VST3 | pr | large | pending | M9, S18, S20 | yes |  |
@@ -984,7 +984,7 @@ Acceptance:
 - Group: full-editor
 - Kind: pr
 - Size: few-medium
-- Status: pending
+- Status: in progress
 - Security: yes, Project format v6 parses untrusted project files (pattern data) and the drum pads load user sample files.
 - Depends on: `S17`
 - Aliases: `Stage-18`
@@ -993,14 +993,7 @@ Acceptance:
 - PRs: none
 - Issues: none
 
-> - Objective: drum machine device (16 sampler pads, choke groups); step sequencer (steps, velocity, probability, swing, per-step pitch); pattern editor and playlist (pattern instances, make unique, pattern length and color); channel-rack view.
-> - Depends on (source text): stage 17
-> - Owned paths: `crates/ow-dsp/src/instruments/drum.rs`, `crates/ow-model/src/pattern/`, `src/lib/stepseq/`, `src/lib/playlist/`
-> - Status in plan revision 6 (2026-11-29, superseded by the status field): pending
-> - Outcome: 
-> - Handoff notes: patterns are ordinary clips to the compiler.
-> - Git re-verification 2026-12-27: in progress on branch worktree-agent-aa05b7f0396b72e83, not merged into experimental: `6a0e28c` (pattern step grids, format version 6), `7e20565` (builtin.drum and the step sequencer), `5258483` (pattern instances compiled as MIDI clips), `c37b916` (wip: drum pad loading through sampler_load and the MCP sampler tool), based on `f51226d`.
-> WIP from a stopped agent on branch worktree-agent-aa05b7f0396b72e83 (6a0e28c, 7e20565, 5258483, c37b916, last commit 2026-11-29, unmerged); reuse it as starting material after review.
+> Tidy 2026-12-29: rescued WIP to branch rescue/stage-18-wip (c37b916, on base f51226d which is an ancestor of HEAD 9bb83f6; 154 commits since). Base moved: reuse as starting material after review against today's HEAD.
 
 Acceptance:
 - [ ] Editing a pattern changes every instance and "make unique" detaches one: `cargo test -p ow-model pattern` passes and at least 1 test runs.
@@ -1186,7 +1179,7 @@ Acceptance:
 - Group: plugins
 - Kind: pr
 - Size: large
-- Status: pending
+- Status: in progress
 - Security: yes, Loads and runs third-party native code over FFI and restores opaque plugin state.
 - Depends on: `M9`, `S16`, `S19`, `S21`
 - Aliases: `Stage-24`
@@ -1195,17 +1188,7 @@ Acceptance:
 - PRs: none
 - Issues: none
 
-> - Objective (remaining delta after M8/M9): working automation of hosted CLAP and VST3 parameters (in playback and export), the CLAP thread-pool extension, plugin-side thread-check coverage, and the CI check of the macOS library-validation entitlement.
-> - Depends on (source text): stages 16, 19, 21
-> - Owned paths: see the paths field (rewritten to the files M8/M9 created).
-> - Status in plan revision 6 (2026-11-29, superseded by the status field): pending
-> - Outcome: 
-> - Handoff notes: use clack's example plugins as fixtures until stage 27.
-> Base: S24 builds on S17b, S20b and S21, which are on local experimental only (on 2026-12-27: 25 commits ahead of and 2 behind origin/experimental; f51226d is on no remote branch). Push experimental, or branch from local experimental, before starting.
-> Already delivered (2026-12-27, checked against the checkout, no tests run; on origin/main): M8 `3be403a` (CI fixes `f4e26a4`, `0372bee`; CI run 45177497305) and M9 `6e3c6c0` (CI fix `5f912d6`; CI run 45186226078; gate fixes `b2336c0`, `c8be13b`, `8b05fc1`): `HostedPlugin`, CLAP hosting through `clack-host`, state, latency into PDC, `MainThreadExecutor`, and the entitlement key in `src-tauri/entitlements.plist`.
-> Former acceptance items now delivered: (1) CLAP load, process, parameter and state round trip on three OSes: `crates/ow-plugin-host/tests/hosting.rs`, run by `cargo test --workspace` in ci.yml. (2) Hosted PDC: `tests/engine.rs` `plugin_latency_reaches_delay_compensation` (64-frame fixture, not the 256 the item named) and `tests/latency.rs`. (4) Work runs on the designated thread: `src/executor.rs` unit tests and `hosting.rs` `main_thread_calls_run_on_the_executors_thread_and_a_fork_has_its_own_instances`; only the plugin-side answers stay open. (5) Entitlement present in the plist; `scripts/ci/smoke.sh` prints the entitlements but checks only audio-input.
-> Former item 3 (sample-accurate hosted automation) is NOT delivered: see the defect below.
-> Defect found 2026-12-27 (static reading, no test run): automation lanes on hosted plugin parameters have no effect. `DeviceNode` applies automation through `Device::set_param`, and `PluginDevice::set_param` (`crates/ow-plugin-host/src/device.rs`) is empty; no other path feeds lane values to the plugin. `compile.rs` `device_automation` builds the lanes anyway.
+> Tidy 2026-12-29: base note is stale — experimental now on origin at 9bb83f6 and f51226d is an ancestor of HEAD, so no push is needed before branching. Static re-read 2026-12-29: the defect below is FIXED in the checkout — PluginDevice::set_param forwards to PluginProcessor::set_param (device.rs:32-34), ClapProcessor::set_param fills Pending (clap.rs:1234) and run() drains Pending plus Releases into ParamValueEvents (clap.rs:1039-1046); the thread pool (clap.rs ThreadPool) and HostThreadCheck (clap.rs HostThreadCheckImpl) are implemented. Remaining delta: verification tests (thread_pool, main_thread, automation vst3/clap/restore, hosted_automation_range) and the smoke.sh entitlement grep. Verify by test run, not by re-implementation.
 
 Acceptance:
 - [ ] Thread pool: a fixture CLAP that calls `clap_host_thread_pool.request_exec` from `process` gets `exec` once for every task index before the call returns, without allocating: `cargo test -p ow-plugin-host --test thread_pool` passes (all three OSes, CI).

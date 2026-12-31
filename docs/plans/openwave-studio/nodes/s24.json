@@ -51,7 +51,7 @@
   "id": "S24",
   "issues": [],
   "kind": "pr",
-  "notes": "- Objective (remaining delta after M8/M9): working automation of hosted CLAP and VST3 parameters (in playback and export), the CLAP thread-pool extension, plugin-side thread-check coverage, and the CI check of the macOS library-validation entitlement.\n- Depends on (source text): stages 16, 19, 21\n- Owned paths: see the paths field (rewritten to the files M8/M9 created).\n- Status in plan revision 6 (2026-11-29, superseded by the status field): pending\n- Outcome: \n- Handoff notes: use clack's example plugins as fixtures until stage 27.\nBase: S24 builds on S17b, S20b and S21, which are on local experimental only (on 2026-12-27: 25 commits ahead of and 2 behind origin/experimental; f51226d is on no remote branch). Push experimental, or branch from local experimental, before starting.\nAlready delivered (2026-12-27, checked against the checkout, no tests run; on origin/main): M8 `3be403a` (CI fixes `f4e26a4`, `0372bee`; CI run 45177497305) and M9 `6e3c6c0` (CI fix `5f912d6`; CI run 45186226078; gate fixes `b2336c0`, `c8be13b`, `8b05fc1`): `HostedPlugin`, CLAP hosting through `clack-host`, state, latency into PDC, `MainThreadExecutor`, and the entitlement key in `src-tauri/entitlements.plist`.\nFormer acceptance items now delivered: (1) CLAP load, process, parameter and state round trip on three OSes: `crates/ow-plugin-host/tests/hosting.rs`, run by `cargo test --workspace` in ci.yml. (2) Hosted PDC: `tests/engine.rs` `plugin_latency_reaches_delay_compensation` (64-frame fixture, not the 256 the item named) and `tests/latency.rs`. (4) Work runs on the designated thread: `src/executor.rs` unit tests and `hosting.rs` `main_thread_calls_run_on_the_executors_thread_and_a_fork_has_its_own_instances`; only the plugin-side answers stay open. (5) Entitlement present in the plist; `scripts/ci/smoke.sh` prints the entitlements but checks only audio-input.\nFormer item 3 (sample-accurate hosted automation) is NOT delivered: see the defect below.\nDefect found 2026-12-27 (static reading, no test run): automation lanes on hosted plugin parameters have no effect. `DeviceNode` applies automation through `Device::set_param`, and `PluginDevice::set_param` (`crates/ow-plugin-host/src/device.rs`) is empty; no other path feeds lane values to the plugin. `compile.rs` `device_automation` builds the lanes anyway.",
+  "notes": "Tidy 2026-12-29: base note is stale — experimental now on origin at 9bb83f6 and f51226d is an ancestor of HEAD, so no push is needed before branching. Static re-read 2026-12-29: the defect below is FIXED in the checkout — PluginDevice::set_param forwards to PluginProcessor::set_param (device.rs:32-34), ClapProcessor::set_param fills Pending (clap.rs:1234) and run() drains Pending plus Releases into ParamValueEvents (clap.rs:1039-1046); the thread pool (clap.rs ThreadPool) and HostThreadCheck (clap.rs HostThreadCheckImpl) are implemented. Remaining delta: verification tests (thread_pool, main_thread, automation vst3/clap/restore, hosted_automation_range) and the smoke.sh entitlement grep. Verify by test run, not by re-implementation.",
   "paths": [
     "Cargo.lock",
     "crates/ow-engine/src/compile.rs",
@@ -79,7 +79,7 @@
   "security": true,
   "securityReason": "Loads and runs third-party native code over FFI and restores opaque plugin state.",
   "size": "large",
-  "status": "pending",
+  "status": "in progress",
   "title": "Plugin hosting I: CLAP processing core",
   "tree": "S24"
 }

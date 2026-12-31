@@ -29,14 +29,14 @@ digraph plan {
   "S15" [label="S15\ndone"];
   "S16" [label="S16\ndone"];
   "S17" [label="S17\ndone"];
-  "S18" [label="S18\npending"];
+  "S18" [label="S18\nin progress"];
   "S19" [label="S19\ndone"];
   "S20" [label="S20\ndone"];
   "S21" [label="S21\ndone"];
   "S22" [label="S22\ndone"];
   "S22c" [label="S22c\nowner-deferred"];
   "S23" [label="S23\npending"];
-  "S24" [label="S24\npending"];
+  "S24" [label="S24\nin progress"];
   "S25" [label="S25\npending"];
   "S26" [label="S26\npending"];
   "S27" [label="S27\npending"];
