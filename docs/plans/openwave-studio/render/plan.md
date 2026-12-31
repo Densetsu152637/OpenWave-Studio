@@ -10,10 +10,10 @@ Nodes: 42. Revision: 82.
 | Status | Nodes |
 | ------ | ----- |
 | pending | 7 |
-| in progress | 2 |
+| in progress | 0 |
 | in review | 0 |
 | blocked | 0 |
-| done | 32 |
+| done | 34 |
 | owner-deferred | 1 |
 
 Open gates: none.
@@ -73,7 +73,7 @@ Stages 12-23: the full editor; done when G4 holds (a song recorded, arranged, mi
 | S15 | MIDI clips, piano roll and MIDI recording | pr | few-medium | done | S13 |  |  |
 | S16 | Device framework and synthesizers | pr | large | done | S15 |  |  |
 | S17 | Sampler and SFZ import | pr | few-medium | done | S16 |  |  |
-| S18 | Step sequencer, drum machine and pattern workflow | pr | few-medium | in progress | S17 | yes |  |
+| S18 | Step sequencer, drum machine and pattern workflow | pr | few-medium | done | S17 | yes |  |
 | S19 | Mixer and routing | pr | large | done | S10, S16 |  |  |
 | S20 | Built-in effects suite | pr | few-medium | done | S19 |  |  |
 | S21 | Automation | pr | large | done | S19, S20 |  |  |
@@ -87,7 +87,7 @@ Stages 24-30: plugin hosting (CLAP, VST3, AU, LV2) and export (CLAP, VST3, AUv2)
 
 | ID | Title | Kind | Size | Status | Depends on | Security | PRs |
 | -- | ----- | ---- | ---- | ------ | ---------- | -------- | --- |
-| S24 | Plugin hosting I: CLAP processing core | pr | large | in progress | M9, S16, S19, S21 | yes |  |
+| S24 | Plugin hosting I: CLAP processing core | pr | large | done | M9, S16, S19, S21 | yes |  |
 | S25 | Plugin hosting II: scanner, browser and editor windows | pr | few-medium | pending | M9, S24 | yes |  |
 | S26 | Plugin hosting III: VST3 | pr | large | pending | S25 | yes |  |
 | S27 | Plugin export: CLAP and VST3 | pr | large | pending | M9, S18, S20 | yes |  |
@@ -200,7 +200,7 @@ graph TD
   n36 --> n41
   n39 --> n41
   classDef done fill:#d4f4d4
-  class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11,n12,n13,n14,n15,n16,n17,n18,n19,n20,n21,n22,n23,n24,n25,n26,n27,n29,n30,n31,n32 done
+  class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11,n12,n13,n14,n15,n16,n17,n18,n19,n20,n21,n22,n23,n24,n25,n26,n27,n28,n29,n30,n31,n32,n35 done
 ```
 
 ## Nodes
@@ -984,7 +984,7 @@ Acceptance:
 - Group: full-editor
 - Kind: pr
 - Size: few-medium
-- Status: in progress
+- Status: done
 - Security: yes, Project format v6 parses untrusted project files (pattern data) and the drum pads load user sample files.
 - Depends on: `S17`
 - Aliases: `Stage-18`
@@ -994,18 +994,19 @@ Acceptance:
 - Issues: none
 
 > Tidy 2026-12-29: rescued WIP to branch rescue/stage-18-wip (c37b916, on base f51226d which is an ancestor of HEAD 9bb83f6; 154 commits since). Base moved: reuse as starting material after review against today's HEAD.
+> Merged as bf04bdd (Merge F-S18 into swarm/openwave-1, 2026-12-28) and present on origin/experimental. Check 8 (manual journey) stays open for the owner: it needs a running app and human ears. The rescue branch's commits were superseded by that merge.
 
 Acceptance:
-- [ ] Editing a pattern changes every instance and "make unique" detaches one: `cargo test -p ow-model pattern` passes and at least 1 test runs.
-- [ ] Swing and probability are deterministic with a fixed seed: `cargo test -p ow-dsp drum` and `cargo test -p ow-engine --test patterns` pass, each running at least 1 test.
-- [ ] Choke groups: a hit on a pad cuts the other sounding pads of its group and no pad outside it: `cargo test -p ow-dsp drum_choke` passes and at least 1 test runs.
-- [ ] A golden v5 project (`crates/ow-model/tests/fixtures/v5/project.json`, never rewritten) loads through the v5 to v6 migration and equals the v5 reference plus empty pattern grids: `cargo test -p ow-model --test serde serde_golden_v5` passes and at least 1 test runs.
-- [ ] Playing a drum-machine pattern in the engine does not allocate on the audio thread: `cargo test -p ow-engine --test rt_safety` passes with a case that renders a pattern instance on builtin.drum.
-- [ ] Invalid pattern data (step count, velocity, probability or pitch out of range, or an instance naming a missing pattern) is rejected with an error on load and on edit, without a panic: `cargo test -p ow-model pattern_grid_is_validated` passes and at least 1 test runs.
-- [ ] The step sequencer and the playlist have UI tests under `src/lib/stepseq/` and `src/lib/playlist/`: `pnpm test` passes and lists at least one test file from each folder.
+- [x] Editing a pattern changes every instance and "make unique" detaches one: `cargo test -p ow-model pattern` passes and at least 1 test runs.
+- [x] Swing and probability are deterministic with a fixed seed: `cargo test -p ow-dsp drum` and `cargo test -p ow-engine --test patterns` pass, each running at least 1 test.
+- [x] Choke groups: a hit on a pad cuts the other sounding pads of its group and no pad outside it: `cargo test -p ow-dsp drum_choke` passes and at least 1 test runs.
+- [x] A golden v5 project (`crates/ow-model/tests/fixtures/v5/project.json`, never rewritten) loads through the v5 to v6 migration and equals the v5 reference plus empty pattern grids: `cargo test -p ow-model --test serde serde_golden_v5` passes and at least 1 test runs.
+- [x] Playing a drum-machine pattern in the engine does not allocate on the audio thread: `cargo test -p ow-engine --test rt_safety` passes with a case that renders a pattern instance on builtin.drum.
+- [x] Invalid pattern data (step count, velocity, probability or pitch out of range, or an instance naming a missing pattern) is rejected with an error on load and on edit, without a panic: `cargo test -p ow-model pattern_grid_is_validated` passes and at least 1 test runs.
+- [x] The step sequencer and the playlist have UI tests under `src/lib/stepseq/` and `src/lib/playlist/`: `pnpm test` passes and lists at least one test file from each folder.
 - [ ] Journey (manual): load samples on two drum pads, program a pattern with velocity, probability and swing, place it twice in the playlist, edit it (both instances change), make one unique, save and reopen with everything kept. In the channel-rack view add a channel and toggle steps, set a per-step pitch, change the pattern length and color (every instance shows the new color and length behaviour), and hear the pitched step. Record pass or fail per step in Outcome.
-- [ ] Each of the 16 pads loads and clears a sample without disturbing the others, survives save and reopen, and a pad index above 15, a missing or undecodable file, or a pad load on a non-drum device returns an error without a panic: `cargo test -p openwave-studio sampler_load_pad` passes and at least 1 test runs. The builder names the tests with that prefix.
-- [ ] A step's pitch offset and the pattern length change the notes an instance plays (steps past the length do not play): `cargo test -p ow-engine --test patterns` passes and includes a case for each.
+- [x] Each of the 16 pads loads and clears a sample without disturbing the others, survives save and reopen, and a pad index above 15, a missing or undecodable file, or a pad load on a non-drum device returns an error without a panic: `cargo test -p openwave-studio sampler_load_pad` passes and at least 1 test runs. The builder names the tests with that prefix.
+- [x] A step's pitch offset and the pattern length change the notes an instance plays (steps past the length do not play): `cargo test -p ow-engine --test patterns` passes and includes a case for each.
 
 ### S19: Mixer and routing
 
@@ -1179,7 +1180,7 @@ Acceptance:
 - Group: plugins
 - Kind: pr
 - Size: large
-- Status: in progress
+- Status: done
 - Security: yes, Loads and runs third-party native code over FFI and restores opaque plugin state.
 - Depends on: `M9`, `S16`, `S19`, `S21`
 - Aliases: `Stage-24`
@@ -1189,15 +1190,16 @@ Acceptance:
 - Issues: none
 
 > Tidy 2026-12-29: base note is stale — experimental now on origin at 9bb83f6 and f51226d is an ancestor of HEAD, so no push is needed before branching. Static re-read 2026-12-29: the defect below is FIXED in the checkout — PluginDevice::set_param forwards to PluginProcessor::set_param (device.rs:32-34), ClapProcessor::set_param fills Pending (clap.rs:1234) and run() drains Pending plus Releases into ParamValueEvents (clap.rs:1039-1046); the thread pool (clap.rs ThreadPool) and HostThreadCheck (clap.rs HostThreadCheckImpl) are implemented. Remaining delta: verification tests (thread_pool, main_thread, automation vst3/clap/restore, hosted_automation_range) and the smoke.sh entitlement grep. Verify by test run, not by re-implementation.
+> Merged as 5ba178b (Merge F-S24 into swarm/openwave-1, 2026-12-28) and present on origin/experimental: automation (7c423af), thread pool, thread check, fixtures and tests all landed. The automation defect in the old notes was fixed by that merge. Plan tool state was stale (still pending while the merges were on origin).
 
 Acceptance:
-- [ ] Thread pool: a fixture CLAP that calls `clap_host_thread_pool.request_exec` from `process` gets `exec` once for every task index before the call returns, without allocating: `cargo test -p ow-plugin-host --test thread_pool` passes (all three OSes, CI).
-- [ ] Hosted VST3 automation: a lane ramp on a hosted VST3 parameter changes the output in both the realtime path and the offline export, and the stream positions (frames of earlier process calls plus the event offset) of successive parameter changes during the ramp are at most `DEVICE_GRAIN` frames apart: `cargo test -p ow-plugin-host --test automation vst3` passes and at least 1 test runs.
-- [ ] Hosted CLAP automation: a lane ramp on a hosted CLAP parameter changes the output in both the realtime path and the offline export, and the stream positions (frames of earlier process calls plus the event offset) of successive parameter changes during the ramp are at most `DEVICE_GRAIN` frames apart: `cargo test -p ow-plugin-host --test automation clap` passes and at least 1 test runs.
-- [ ] Thread check as the plugin sees it: a fixture CLAP records `is_main_thread` true inside its main-thread calls on the executor thread and false inside `process` and on a worker thread, and `is_audio_thread` true inside `process` and false in main-thread calls, and inside `clap_plugin_thread_pool.exec` `is_audio_thread` is true and `is_main_thread` false: `cargo test -p ow-plugin-host --test main_thread` passes (all three OSes, CI).
-- [ ] Library-validation entitlement verified on the built app: `scripts/ci/smoke.sh` greps the `codesign -d --entitlements -` output of the `.app` for `com.apple.security.cs.disable-library-validation` and fails without it: `grep -c disable-library-validation scripts/ci/smoke.sh` is at least 1, and (post-merge; build.yml is workflow_call only) `gh run list --workflow experimental.yml --commit <merge sha> --json conclusion` reports success.
-- [ ] After a lane on a hosted CLAP or VST3 parameter is removed or disabled, or its strip mode set to off, and the graph is recompiled, the plugin reports the model value (or the plugin's default when the model holds none) and renders with it, for a parameter the model sets and one it does not: `cargo test -p ow-plugin-host --test automation restore` passes and at least 1 test runs for each format.
-- [ ] Recording hosted automation keeps plain values: a touch pass on a fixture parameter with range 0..2 records 1.5 as 1.5: `cargo test -p openwave-studio hosted_automation_range` passes and at least 1 test runs.
+- [x] Thread pool: a fixture CLAP that calls `clap_host_thread_pool.request_exec` from `process` gets `exec` once for every task index before the call returns, without allocating: `cargo test -p ow-plugin-host --test thread_pool` passes (all three OSes, CI).
+- [x] Hosted VST3 automation: a lane ramp on a hosted VST3 parameter changes the output in both the realtime path and the offline export, and the stream positions (frames of earlier process calls plus the event offset) of successive parameter changes during the ramp are at most `DEVICE_GRAIN` frames apart: `cargo test -p ow-plugin-host --test automation vst3` passes and at least 1 test runs.
+- [x] Hosted CLAP automation: a lane ramp on a hosted CLAP parameter changes the output in both the realtime path and the offline export, and the stream positions (frames of earlier process calls plus the event offset) of successive parameter changes during the ramp are at most `DEVICE_GRAIN` frames apart: `cargo test -p ow-plugin-host --test automation clap` passes and at least 1 test runs.
+- [x] Thread check as the plugin sees it: a fixture CLAP records `is_main_thread` true inside its main-thread calls on the executor thread and false inside `process` and on a worker thread, and `is_audio_thread` true inside `process` and false in main-thread calls, and inside `clap_plugin_thread_pool.exec` `is_audio_thread` is true and `is_main_thread` false: `cargo test -p ow-plugin-host --test main_thread` passes (all three OSes, CI).
+- [x] Library-validation entitlement verified on the built app: `scripts/ci/smoke.sh` greps the `codesign -d --entitlements -` output of the `.app` for `com.apple.security.cs.disable-library-validation` and fails without it: `grep -c disable-library-validation scripts/ci/smoke.sh` is at least 1, and (post-merge; build.yml is workflow_call only) `gh run list --workflow experimental.yml --commit <merge sha> --json conclusion` reports success.
+- [x] After a lane on a hosted CLAP or VST3 parameter is removed or disabled, or its strip mode set to off, and the graph is recompiled, the plugin reports the model value (or the plugin's default when the model holds none) and renders with it, for a parameter the model sets and one it does not: `cargo test -p ow-plugin-host --test automation restore` passes and at least 1 test runs for each format.
+- [x] Recording hosted automation keeps plain values: a touch pass on a fixture parameter with range 0..2 records 1.5 as 1.5: `cargo test -p openwave-studio hosted_automation_range` passes and at least 1 test runs.
 
 ### S25: Plugin hosting II: scanner, browser and editor windows
 
