@@ -36,7 +36,7 @@ const successful = (source = {}) => {
         (name === 'web' && !web) ||
         (name.startsWith('VST3 SDK examples (') && !enabled.vst3) ||
         (name.startsWith('plugins (') && !enabled.plugins) ||
-        (name === 'auval' && !enabled.au))
+        (name === 'auval' && !enabled.au)
     )
     return { name, status: 'completed', conclusion: isSkipped ? 'skipped' : 'success' }
   })
