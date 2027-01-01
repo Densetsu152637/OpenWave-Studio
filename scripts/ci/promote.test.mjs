@@ -7,15 +7,39 @@ const sha = (digit) => digit.repeat(40)
 const tuple = { promotion_pr: '42', promotion_head: sha('1'), promotion_base: sha('2'), promotion_merge_sha: sha('4'), promotion_tree: sha('3') }
 const workflowHead = sha('c')
 const ciWorkflow = (await readFile(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8')).replace(/\r\n/g, '\n')
+const bootstrapPaths = [
+  '.github/workflows/ci.yml', '.github/workflows/promote.yml', 'crates/ow-engine/src/record/mod.rs',
+  'docs/promotion.md', 'docs/releasing.md', 'scripts/ci/promote.mjs', 'scripts/ci/promote.test.mjs',
+]
+const inventoryName = ({ rust = true, web = true, vst3 = false, plugins = false, au = false } = {}) =>
+  `source inventory full=true rust=${rust} web=${web} vst3=${vst3} plugins=${plugins} au=${au}`
 const required = [
-  'promotion candidate', 'detect', 'source inventory full=true rust=true web=true vst3=true plugins=true au=true', 'docs', 'workflows', 'promotion fixtures (ubuntu-latest)', 'promotion fixtures (windows-latest)', 'source branch', 'rust (ubuntu-22.04)', 'rust (windows-latest)', 'rust (macos-latest)',
+  'promotion candidate', 'detect', inventoryName(), 'docs', 'workflows', 'promotion fixtures (ubuntu-latest)', 'promotion fixtures (windows-latest)', 'source branch', 'rust (ubuntu-22.04)', 'rust (windows-latest)', 'rust (macos-latest)',
   'VST3 SDK examples (ubuntu-22.04)', 'VST3 SDK examples (windows-latest)', 'VST3 SDK examples (macos-latest)',
   'deny', 'plugins (ubuntu-22.04)', 'plugins (windows-latest)', 'plugins (macos-latest)', 'auval', 'web', 'CI gate',
 ]
-const successful = () => [
-  ...required.map((name) => ({ name, status: 'completed', conclusion: 'success' })),
+const successful = (source = {}) => {
+  const inventory = inventoryName(source)
+  const rust = source.rust ?? true
+  const web = source.web ?? true
+  const enabled = {
+    rust,
+    web,
+    vst3: source.vst3 ?? false,
+    plugins: source.plugins ?? false,
+    au: source.au ?? false,
+  }
+  const jobs = required.map((baseName) => {
+    const name = baseName.startsWith('source inventory ') ? inventory : baseName
+    const isSkipped = (name.startsWith('rust (') || name === 'deny') && !rust || name === 'web' && !web ||
+      name.startsWith('VST3 SDK examples (') && !enabled.vst3 || name.startsWith('plugins (') && !enabled.plugins || name === 'auval' && !enabled.au)
+    return { name, status: 'completed', conclusion: isSkipped ? 'skipped' : 'success' }
+  })
+  return [
+    ...jobs,
   { name: proofName(tuple), status: 'completed', conclusion: 'success', check_run_url: 'https://api.github.test/repos/owner/repo/check-runs/1' },
-]
+  ]
+}
 const run = (overrides = {}) => ({ id: 77, path: '.github/workflows/ci.yml', event: 'workflow_dispatch', head_branch: 'main', head_sha: workflowHead, display_title: promotionRunTitle(tuple), status: 'completed', conclusion: 'success', run_attempt: 1, ...overrides })
 const github = (jobs) => ({
   getWorkflowRunJobs: async () => jobs,
@@ -39,6 +63,9 @@ test('routes only main candidates through heavy CI and makes the gate enforce it
   assert.match(ciWorkflow, /Enforce detector and candidate source inventory/)
   assert.match(ciWorkflow, /promotion proof pr=\$\{\{ inputs\.promotion_pr \}\} head=/)
   assert.match(ciWorkflow, /test "\$EVENT" = workflow_dispatch/)
+  const guardedPaths = ciWorkflow.match(/expected=\$\(printf '%s\\n' \\\n([\s\S]*?) \| sort\)/)
+  assert.ok(guardedPaths, 'bootstrap path allowlist must remain present')
+  assert.deepEqual(guardedPaths[1].split('\n').map((line) => line.trim().replace(/\\$/, '')).filter(Boolean), bootstrapPaths)
 })
 
 test('classifies renamed SDK test markers and rejects partial or ambiguous families', () => {
@@ -101,13 +128,10 @@ test('trusted writer requires the helper on refs/heads/main', async (t) => {
   ]) await t.test(name, async () => assert.throws(() => assertTrustedMainHelper(ref, present), (error) => error.code === 'missing_trusted_helper'))
 })
 
-test('accepts exact full proof and classifier-controlled source-family skips', async () => {
+test('accepts exact main-base proof and classifier-controlled source-family skips', async () => {
   assert.equal(await verifyRun(run(), tuple, workflowHead, github(successful())), true)
-  const disabled = new Set(['rust (ubuntu-22.04)', 'rust (windows-latest)', 'rust (macos-latest)', 'deny', 'web', 'VST3 SDK examples (ubuntu-22.04)', 'VST3 SDK examples (windows-latest)', 'VST3 SDK examples (macos-latest)', 'plugins (ubuntu-22.04)', 'plugins (windows-latest)', 'plugins (macos-latest)', 'auval'])
-  const jobs = successful().map((job) => {
-    if (job.name === 'source inventory full=true rust=true web=true vst3=true plugins=true au=true') return { ...job, name: 'source inventory full=true rust=false web=false vst3=false plugins=false au=false' }
-    return disabled.has(job.name) ? { ...job, conclusion: 'skipped' } : job
-  })
+  assert.equal(await verifyRun(run(), tuple, workflowHead, github(successful({ vst3: true, plugins: true, au: true }))), true)
+  const jobs = successful({ rust: false, web: false })
   assert.equal(await verifyRun(run(), tuple, workflowHead, github(jobs)), true)
 })
 
@@ -143,10 +167,13 @@ test('rejects missing, duplicate, failed and wrong proof evidence', async (t) =>
     ['skipped Windows promotion fixtures', (jobs) => jobs.map((job) => job.name === 'promotion fixtures (windows-latest)' ? { ...job, conclusion: 'skipped' } : job)],
     ['skipped unconditional docs', (jobs) => jobs.map((job) => job.name === 'docs' ? { ...job, conclusion: 'skipped' } : job)],
     ['skipped required matrix leg', (jobs) => jobs.map((job) => job.name === 'rust (macos-latest)' ? { ...job, conclusion: 'skipped' } : job)],
-    ['failed full matrix leg', (jobs) => jobs.map((job) => job.name === 'plugins (windows-latest)' ? { ...job, conclusion: 'failure' } : job)],
+    ['failed enabled plugin matrix leg', (jobs) => jobs.map((job) => job.name === 'plugins (windows-latest)' ? { ...job, conclusion: 'failure' } : job)],
     ['cancelled job', (jobs) => jobs.map((job) => job.name === 'auval' ? { ...job, conclusion: 'cancelled' } : job)],
   ]
-  for (const [name, mutate] of cases) await t.test(name, async () => assert.equal(await verifyRun(run(), tuple, workflowHead, github(mutate(successful()))), false))
+  for (const [name, mutate] of cases) await t.test(name, async () => {
+    const source = name === 'failed enabled plugin matrix leg' ? { vst3: true, plugins: true, au: true } : {}
+    assert.equal(await verifyRun(run(), tuple, workflowHead, github(mutate(successful(source)))), false)
+  })
 })
 
 test('rejects an absent, unsuccessful or wrong-name live proof check run', async () => {

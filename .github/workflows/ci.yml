@@ -67,13 +67,13 @@ jobs:
           CHECKOUT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          enabled=false
           if [ -z "$PR" ]; then
             if [ -n "$EXPECTED_HEAD$EXPECTED_BASE$EXPECTED_TREE$EXPECTED_MERGE" ]; then
               echo '::error::Promotion tuple fields require promotion_pr.'
               exit 1
             fi
             checkout_sha="$CHECKOUT_SHA"
-            echo 'enabled=false' >> "$GITHUB_OUTPUT"
           else
             [[ "$PR" =~ ^[1-9][0-9]*$ ]]
             [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]]
@@ -95,7 +95,7 @@ jobs:
             checkout_sha=$(jq -r '.merge_commit_sha // empty' <<< "$pr")
             [[ "$checkout_sha" =~ ^[0-9a-f]{40}$ ]]
             test "$checkout_sha" = "$EXPECTED_MERGE"
-            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+            enabled=true
           fi
           commit=$(gh api "repos/$REPO/commits/$checkout_sha")
           test "$(jq -r '.sha' <<< "$commit")" = "$checkout_sha"
@@ -105,7 +105,6 @@ jobs:
           tree=$(gh api "repos/$REPO/git/trees/$tree_sha?recursive=1")
           test "$(jq -r '.sha' <<< "$tree")" = "$tree_sha"
           test "$(jq -r '.truncated' <<< "$tree")" = false
-          echo "checkout_sha=$checkout_sha" >> "$GITHUB_OUTPUT"
           has_path() { jq -e --arg wanted "$1" '[.tree[] | select(.path == $wanted)] | length == 1' <<< "$tree" > /dev/null; }
           count_paths() { local count=0 path; for path in "$@"; do if has_path "$path"; then count=$((count + 1)); fi; done; echo "$count"; }
           vst3_blob=$(jq -r '[.tree[] | select(.path == "crates/ow-plugin-host/tests/vst3.rs") | .sha] | if length == 1 then .[0] else empty end' <<< "$tree")
@@ -129,9 +128,13 @@ jobs:
           au_count=$(count_paths "${au_paths[@]}")
           au_validation=false
           if [ "$au_count" = 4 ] && [ "$plugin_validation" = true ]; then au_validation=true; elif [ "$au_count" != 0 ]; then echo '::error::Audio Unit source family is partial.'; exit 1; fi
-          echo "vst3_sdk=$vst3_sdk" >> "$GITHUB_OUTPUT"
-          echo "plugin_validation=$plugin_validation" >> "$GITHUB_OUTPUT"
-          echo "au_validation=$au_validation" >> "$GITHUB_OUTPUT"
+          {
+            echo "enabled=$enabled"
+            echo "checkout_sha=$checkout_sha"
+            echo "vst3_sdk=$vst3_sdk"
+            echo "plugin_validation=$plugin_validation"
+            echo "au_validation=$au_validation"
+          } >> "$GITHUB_OUTPUT"
 
   detect:
     needs: candidate
@@ -563,12 +566,13 @@ jobs:
           expected=$(printf '%s\n' \
             .github/workflows/ci.yml \
             .github/workflows/promote.yml \
+            crates/ow-engine/src/record/mod.rs \
             docs/promotion.md \
             docs/releasing.md \
             scripts/ci/promote.mjs \
             scripts/ci/promote.test.mjs | sort)
           if [ "$actual" != "$expected" ]; then
-            echo '::error::Bootstrap PR must change exactly the six reviewed promotion paths.'
+            echo '::error::Bootstrap PR must change exactly the seven reviewed paths.'
             printf 'Actual paths:\n%s\nExpected paths:\n%s\n' "$actual" "$expected"
             exit 1
           fi

@@ -343,6 +343,38 @@ pub struct TakeFailure {
     pub error: String,
 }
 
+/// One finished take file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinishedTake {
+    /// The track the take was recorded for.
+    pub track: TrackId,
+    /// The WAV file (32-bit float, `channels` channels at `sample_rate`).
+    pub path: PathBuf,
+    /// Frames in the file.
+    pub frames: u64,
+    /// Frames the take's ring had no room for (the writer fell behind); 0 when healthy.
+    pub dropped_frames: u64,
+    /// Where the take starts on the timeline, in samples at `sample_rate`: recording start minus
+    /// the round-trip latency, at least 0.
+    pub start_sample: u64,
+    /// Sample rate of the file (the audio stream's).
+    pub sample_rate: u32,
+    /// Channels in the file.
+    pub channels: u16,
+}
+
+/// What [`Engine::stop_recording`](crate::Engine::stop_recording) returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stopped {
+    /// The take files, in the order they were requested.
+    pub takes: Vec<FinishedTake>,
+    /// False when the audio thread did not confirm the stop in time, or the tap skipped input
+    /// ([`RecordShared::skipped`]), so parts of the takes may be missing.
+    pub complete: bool,
+    /// Takes whose files could not be finished; the others are in `takes`.
+    pub failures: Vec<TakeFailure>,
+}
+
 #[cfg(test)]
 mod tests {
     use std::io;
@@ -408,36 +440,4 @@ mod tests {
                 .all(|t| t.dropped_frames == 7 && t.start_sample == 10)
         );
     }
-}
-
-/// One finished take file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FinishedTake {
-    /// The track the take was recorded for.
-    pub track: TrackId,
-    /// The WAV file (32-bit float, `channels` channels at `sample_rate`).
-    pub path: PathBuf,
-    /// Frames in the file.
-    pub frames: u64,
-    /// Frames the take's ring had no room for (the writer fell behind); 0 when healthy.
-    pub dropped_frames: u64,
-    /// Where the take starts on the timeline, in samples at `sample_rate`: recording start minus
-    /// the round-trip latency, at least 0.
-    pub start_sample: u64,
-    /// Sample rate of the file (the audio stream's).
-    pub sample_rate: u32,
-    /// Channels in the file.
-    pub channels: u16,
-}
-
-/// What [`Engine::stop_recording`](crate::Engine::stop_recording) returns.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Stopped {
-    /// The take files, in the order they were requested.
-    pub takes: Vec<FinishedTake>,
-    /// False when the audio thread did not confirm the stop in time, or the tap skipped input
-    /// ([`RecordShared::skipped`]), so parts of the takes may be missing.
-    pub complete: bool,
-    /// Takes whose files could not be finished; the others are in `takes`.
-    pub failures: Vec<TakeFailure>,
 }
