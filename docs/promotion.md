@@ -1,6 +1,6 @@
 # Experimental to main promotion
 
-When a same-repository pull request closes as merged into `experimental`, promotion opens or reuses one open pull request from `experimental` to `main`. Documentation-only merges use the same flow. The writer validates the event against the live source pull request and requires the current experimental branch tip to remain at that merge commit.
+After a successful `CI` push run on `experimental`, the trusted default-branch workflow looks up the run's exact commit and proceeds only when GitHub associates it with one same-repository pull request merged into `experimental`. Documentation-only merges use the same flow. The writer validates the live source pull request and requires the current experimental branch tip to remain at that merge commit. Its privileged helper is checked out from `refs/heads/main`, never from the experimental commit.
 
 ## Exact candidate proof
 
@@ -11,3 +11,7 @@ The writer accepts only the exact CI workflow dispatch run on `experimental`, wi
 ## Failure and recovery
 
 An identical branch tree returns `no_change`. Existing unique promotion pull requests are reused. Any stale identity, duplicate candidate, changed base/head/tree, missing or failed proof, or merge race stops without merging. A later source event can dispatch a fresh serialized CI attempt; only its exact successful proof can qualify. No tags, releases, deployments, bypasses, or background merges are created.
+
+## Bootstrap
+
+The `workflow_run` writer must first be present on the repository's trusted default `main` branch. Root enables it through the ordinary pull request and full equivalent main CI review path. Until that PR lands, experimental merges do not run the privileged writer. If the trusted main checkout lacks `scripts/ci/promote.mjs`, the writer fails closed.

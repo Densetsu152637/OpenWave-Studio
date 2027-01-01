@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { access, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -8,6 +8,25 @@ const fail = (code, message) => { const error = new Error(message); error.code =
 
 export function proofName(tuple) {
   return `promotion proof pr=${tuple.promotion_pr} head=${tuple.promotion_head} base=${tuple.promotion_base} tree=${tuple.promotion_tree}`
+}
+
+export function assertTrustedMainHelper(checkedOutRef, helperPresent) {
+  if (checkedOutRef !== 'refs/heads/main' || helperPresent !== true) fail('missing_trusted_helper', 'Promotion helper must exist on the trusted main branch.')
+}
+
+export async function resolveMergedSource(event, github, repository) {
+  const run = event?.workflow_run
+  if (event?.eventName !== 'workflow_run' || event.action !== 'completed' || run?.name !== 'CI' || run.event !== 'push' ||
+      run.conclusion !== 'success' || run.head_branch !== 'experimental' || !sha(run.head_sha) ||
+      !sameRepo(run.repository?.full_name, repository) || !sameRepo(run.head_repository?.full_name, repository)) {
+    fail('invalid_source_run', 'Expected a successful same-repository CI push to experimental.')
+  }
+  const pulls = await github.getPullRequestsForCommit(run.head_sha)
+  const merged = pulls.filter((pr) => pr.merged === true && pr.state === 'closed' && pr.merge_commit_sha === run.head_sha &&
+    pr.base?.ref === 'experimental' && sameRepo(pr.head?.repo?.full_name, repository) && sameRepo(pr.base?.repo?.full_name, repository))
+  if (merged.length > 1) fail('duplicate_source', 'More than one merged experimental pull request matches this CI push.')
+  if (merged.length === 0) return null
+  return { eventName: 'pull_request', action: 'closed', repository: run.repository, pull_request: merged[0] }
 }
 
 const fullJobs = [
@@ -87,6 +106,7 @@ export async function runPromotion(event, deps) {
       if (!jobs.some((job) => job.name === proofName(tuple))) continue
       if (run.status !== 'completed') activeExact.push(run)
       else if (await verifyRun(run, tuple, tips.experimental, deps.github)) found.push(run)
+      else fail('failed_proof', `Exact CI proof run ${run.id} completed without the full required job evidence.`)
     }
     if (activeExact.length > 1 || (activeExact.length > 0 && found.length > 0)) fail('duplicate_proof', 'Concurrent exact CI proof runs are ambiguous.')
     if (found.length > 1) fail('duplicate_proof', 'More than one exact successful CI proof exists.')
@@ -112,6 +132,7 @@ function api(repository, token, apiUrl) {
   }
   return {
     getPullRequest: (n) => request(`/pulls/${n}`),
+    getPullRequestsForCommit: (s) => request(`/commits/${encodeURIComponent(s)}/pulls`),
     async getBranchHeads() { const [e, m] = await Promise.all([request('/branches/experimental'), request('/branches/main')]); return { experimental: e.commit.sha, main: m.commit.sha } },
     listOpenPullRequests: (head, base) => request(`/pulls?state=open&head=${encodeURIComponent(`${repository.split('/')[0]}:${head}`)}&base=${base}&per_page=100`),
     getCommit: (s) => request(`/commits/${encodeURIComponent(s)}`),
@@ -128,9 +149,14 @@ function api(repository, token, apiUrl) {
 async function main() {
   const { GITHUB_REPOSITORY: repository, GITHUB_TOKEN: token, GITHUB_EVENT_PATH: path } = process.env
   if (!repository || !token || !path) throw new Error('Missing GitHub event or token environment.')
+  let helperPresent = true
+  try { await access(resolve('scripts/ci/promote.mjs')) } catch { helperPresent = false }
+  assertTrustedMainHelper(process.env.GITHUB_REF, helperPresent)
   const payload = JSON.parse(await readFile(path, 'utf8'))
   const github = api(repository, token, process.env.GITHUB_API_URL ?? 'https://api.github.com')
-  const output = await runPromotion({ eventName: process.env.GITHUB_EVENT_NAME, action: payload.action, repository: payload.repository, pull_request: payload.pull_request }, { repository, github, now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), polls: 180, pollDelay: 60_000 })
+  const event = await resolveMergedSource({ eventName: process.env.GITHUB_EVENT_NAME, action: payload.action, workflow_run: payload.workflow_run }, github, repository)
+  if (!event) { console.info(JSON.stringify({ status: 'no_merged_source' })); return }
+  const output = await runPromotion(event, { repository, github, now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), polls: 180, pollDelay: 60_000 })
   console.info(JSON.stringify(output))
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) main().catch((error) => { console.error(`${error.code ?? 'promotion_error'}: ${error.message}`); process.exitCode = 1 })

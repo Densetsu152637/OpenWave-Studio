@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { proofName, runPromotion, verifyRun } from './promote.mjs'
+import { assertTrustedMainHelper, proofName, resolveMergedSource, runPromotion, verifyRun } from './promote.mjs'
 
 const sha = (digit) => digit.repeat(40)
 const tuple = { promotion_pr: '42', promotion_head: sha('1'), promotion_base: sha('2'), promotion_tree: sha('3') }
@@ -29,7 +29,7 @@ function promotionFixture(overrides = {}) {
   const source = { number: 17, state: 'closed', merged: true, merge_commit_sha: sourceSha, head: { sha: sourceHead, repo: { full_name: repo } }, base: { ref: 'experimental', repo: { full_name: repo } } }
   const promotion = { number: 42, state: 'open', draft: false, head: { ref: 'experimental', sha: sourceSha, repo: { full_name: repo } }, base: { ref: 'main', sha: mainSha, repo: { full_name: repo } }, merge_commit_sha: mergeSha }
   const inputTuple = { promotion_pr: '42', promotion_head: sourceSha, promotion_base: mainSha, promotion_tree: mergeTree }
-  const dispatchedRun = { id: 99, path: '.github/workflows/ci.yml', event: 'workflow_dispatch', head_branch: 'experimental', head_sha: sourceSha, status: 'completed', conclusion: 'success', run_attempt: 1 }
+  const dispatchedRun = { id: 99, path: '.github/workflows/ci.yml', event: 'workflow_dispatch', head_branch: 'experimental', head_sha: sourceSha, status: 'completed', conclusion: 'success', run_attempt: 1, created_at: '1970-01-01T00:00:00.002Z' }
   const calls = []
   const state = { source, promotion, runs: [dispatchedRun], jobs: successful().map((job) => job.name === proofName(tuple) ? { ...job, name: proofName(inputTuple) } : job), tips: { experimental: sourceSha, main: mainSha }, ...overrides }
   const client = {
@@ -39,7 +39,7 @@ function promotionFixture(overrides = {}) {
     getCommit: async (commit) => ({ sha: commit, tree: { sha: commit === mergeSha ? mergeTree : commit === mainSha ? sha('a') : sha('b') } }),
     createPullRequest: async () => state.promotion,
     dispatchWorkflow: async (value) => { calls.push(['dispatch', value]) },
-    listWorkflowRuns: async () => state.runs,
+    listWorkflowRuns: async ({ createdAfter }) => state.runs.filter((run) => Date.parse(run.created_at ?? '1970-01-01T00:00:00.000Z') >= createdAfter),
     getWorkflowRunJobs: async () => state.jobs,
     getCheckRun: async () => ({ name: proofName(inputTuple), status: 'completed', conclusion: 'success' }),
     getWorkflowRun: async () => state.runs.at(-1),
@@ -53,6 +53,14 @@ function promotionFixture(overrides = {}) {
 test('binds proof name to every promotion tuple field', () => {
   assert.equal(proofName(tuple), `promotion proof pr=42 head=${sha('1')} base=${sha('2')} tree=${sha('3')}`)
   assert.notEqual(proofName({ ...tuple, promotion_tree: sha('4') }), proofName(tuple))
+})
+
+test('trusted writer requires the helper on refs/heads/main', async (t) => {
+  assertTrustedMainHelper('refs/heads/main', true)
+  for (const [name, ref, present] of [
+    ['missing helper', 'refs/heads/main', false],
+    ['experimental checkout', 'refs/heads/experimental', true],
+  ]) await t.test(name, async () => assert.throws(() => assertTrustedMainHelper(ref, present), (error) => error.code === 'missing_trusted_helper'))
 })
 
 test('accepts the exact full candidate suite and explicit detector-controlled skips', async () => {
@@ -126,7 +134,7 @@ test('no tree change does not dispatch or merge', async () => {
 
 test('only a serialized latest successful attempt is eligible after an earlier failed run', async () => {
   const f = promotionFixture()
-  f.state.runs = [{ ...f.state.runs[0], id: 98, conclusion: 'failure' }, ...f.state.runs]
+  f.state.runs = [{ ...f.state.runs[0], id: 98, conclusion: 'failure', created_at: '1970-01-01T00:00:00.000Z' }, { ...f.state.runs[0], created_at: '1970-01-01T00:00:00.002Z' }]
   const result = await runPromotion(f.event, f.deps)
   assert.equal(result.status, 'merged')
 })
@@ -136,6 +144,22 @@ test('duplicate exact proof runs fail closed', async () => {
   f.state.runs = [...f.state.runs, { ...f.state.runs[0], id: 100 }]
   await assert.rejects(runPromotion(f.event, f.deps), (error) => error.code === 'duplicate_proof')
   assert.equal(f.calls.some(([kind]) => kind === 'merge'), false)
+})
+
+test('resolves only a successful default-branch workflow_run for the exact merged experimental PR', async (t) => {
+  const repo = 'owner/repo'
+  const commit = sha('a')
+  const pull = { number: 9, state: 'closed', merged: true, merge_commit_sha: commit, head: { sha: sha('b'), repo: { full_name: repo } }, base: { ref: 'experimental', repo: { full_name: repo } } }
+  const event = { eventName: 'workflow_run', action: 'completed', workflow_run: { name: 'CI', event: 'push', conclusion: 'success', head_branch: 'experimental', head_sha: commit, repository: { full_name: repo }, head_repository: { full_name: repo } } }
+  const client = { getPullRequestsForCommit: async () => [pull] }
+  assert.equal((await resolveMergedSource(event, client, repo)).pull_request.number, 9)
+  for (const [name, changed] of [
+    ['wrong branch', { head_branch: 'main' }],
+    ['failed CI', { conclusion: 'failure' }],
+    ['fork', { head_repository: { full_name: 'fork/repo' } }],
+  ]) await t.test(name, async () => assert.rejects(resolveMergedSource({ ...event, workflow_run: { ...event.workflow_run, ...changed } }, client, repo)))
+  await t.test('no associated merged PR is a safe no-op', async () => assert.equal(await resolveMergedSource(event, { getPullRequestsForCommit: async () => [] }, repo), null))
+  await t.test('ambiguous associated merged PRs fail closed', async () => assert.rejects(resolveMergedSource(event, { getPullRequestsForCommit: async () => [pull, { ...pull, number: 10 }] }, repo), (error) => error.code === 'duplicate_source'))
 })
 
 test('an active duplicate proof run makes an otherwise successful proof ambiguous', async () => {
