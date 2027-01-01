@@ -3,7 +3,7 @@ import test from 'node:test'
 import { assertTrustedMainHelper, collectPages, proofName, promotionRunTitle, resolveMergedSource, runPromotion, verifyRun } from './promote.mjs'
 
 const sha = (digit) => digit.repeat(40)
-const tuple = { promotion_pr: '42', promotion_head: sha('1'), promotion_base: sha('2'), promotion_tree: sha('3') }
+const tuple = { promotion_pr: '42', promotion_head: sha('1'), promotion_base: sha('2'), promotion_merge_sha: sha('4'), promotion_tree: sha('3') }
 const workflowHead = sha('c')
 const required = [
   'promotion candidate', 'detect', 'docs', 'workflows', 'promotion fixtures (ubuntu-latest)', 'promotion fixtures (windows-latest)', 'source branch', 'rust (ubuntu-22.04)', 'rust (windows-latest)', 'rust (macos-latest)',
@@ -29,7 +29,7 @@ function promotionFixture(overrides = {}) {
   const mergeTree = sha('9')
   const source = { number: 17, state: 'closed', merged: true, merged_at: '2027-01-01T00:00:00Z', merge_commit_sha: sourceSha, head: { sha: sourceHead, repo: { full_name: repo } }, base: { ref: 'experimental', repo: { full_name: repo } } }
   const promotion = { number: 42, state: 'open', draft: false, head: { ref: 'experimental', sha: sourceSha, repo: { full_name: repo } }, base: { ref: 'main', sha: mainSha, repo: { full_name: repo } }, merge_commit_sha: mergeSha }
-  const inputTuple = { promotion_pr: '42', promotion_head: sourceSha, promotion_base: mainSha, promotion_tree: mergeTree }
+  const inputTuple = { promotion_pr: '42', promotion_head: sourceSha, promotion_base: mainSha, promotion_merge_sha: mergeSha, promotion_tree: mergeTree }
   const dispatchedRun = { id: 99, path: '.github/workflows/ci.yml', event: 'workflow_dispatch', head_branch: 'main', head_sha: mainSha, display_title: promotionRunTitle(inputTuple), status: 'completed', conclusion: 'success', run_attempt: 1, created_at: '1970-01-01T00:00:02.600Z' }
   const calls = []
   const state = { source, promotion, runs: [dispatchedRun], jobs: successful().map((job) => job.name === proofName(tuple) ? { ...job, name: proofName(inputTuple) } : job), tips: { experimental: sourceSha, main: mainSha }, ...overrides }
@@ -53,8 +53,9 @@ function promotionFixture(overrides = {}) {
 }
 
 test('binds proof name to every promotion tuple field', () => {
-  assert.equal(proofName(tuple), `promotion proof pr=42 head=${sha('1')} base=${sha('2')} tree=${sha('3')}`)
+  assert.equal(proofName(tuple), `promotion proof pr=42 head=${sha('1')} base=${sha('2')} merge=${sha('4')} tree=${sha('3')}`)
   assert.notEqual(proofName({ ...tuple, promotion_tree: sha('4') }), proofName(tuple))
+  assert.notEqual(proofName({ ...tuple, promotion_merge_sha: sha('5') }), proofName(tuple))
 })
 
 test('trusted writer requires the helper on refs/heads/main', async (t) => {
@@ -78,6 +79,7 @@ test('rejects stale workflow, event, branch, source SHA, attempt, or failed run'
     ['wrong trusted workflow head', { head_sha: sha('9') }],
     ['candidate branch workflow', { path: '.github/workflows/ci.yml@refs/heads/experimental' }],
     ['wrong tuple title', { display_title: promotionRunTitle({ ...tuple, promotion_tree: sha('4') }) }],
+    ['wrong tuple merge commit', { display_title: promotionRunTitle({ ...tuple, promotion_merge_sha: sha('5') }) }],
     ['missing title', { display_title: '' }],
     ['not completed', { status: 'in_progress' }],
     ['failed', { conclusion: 'failure' }],
@@ -118,8 +120,23 @@ test('valid merged source dispatches the exact tuple then merges with the expect
   const result = await runPromotion(f.event, f.deps)
   assert.equal(result.status, 'merged')
   assert.equal(result.candidateSha, sha('8'))
+  assert.equal(f.calls.find(([kind]) => kind === 'dispatch')[1].inputs.promotion_merge_sha, sha('8'))
   assert.deepEqual(f.calls[0], ['dispatch', { workflow: 'ci.yml', ref: 'main', inputs: f.inputTuple }])
   assert.deepEqual(f.calls[1], ['merge', 42, { sha: f.sourceSha, method: 'merge' }])
+})
+
+test('rejects a changed synthetic merge commit even when its tree is unchanged', async () => {
+  const f = promotionFixture()
+  const originalGetPullRequest = f.deps.github.getPullRequest
+  let promotionReads = 0
+  f.deps.github.getPullRequest = async (number) => {
+    const pr = await originalGetPullRequest(number)
+    if (number === 42 && ++promotionReads > 1) return { ...pr, merge_commit_sha: sha('d') }
+    return pr
+  }
+  f.deps.github.getCommit = async (commit) => ({ sha: commit, tree: { sha: commit === sha('8') || commit === sha('d') ? f.mergeTree : sha('b') } })
+  await assert.rejects(runPromotion(f.event, f.deps), (error) => error.code === 'merge_race')
+  assert.equal(f.calls.some(([kind]) => kind === 'merge'), false)
 })
 
 test('rejects event, source identity, stale base or ambiguous promotion candidates', async (t) => {

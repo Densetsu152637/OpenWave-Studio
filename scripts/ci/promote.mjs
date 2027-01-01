@@ -7,11 +7,11 @@ const sameRepo = (a, b) => typeof a === 'string' && typeof b === 'string' && a.t
 const fail = (code, message) => { const error = new Error(message); error.code = code; throw error }
 
 export function proofName(tuple) {
-  return `promotion proof pr=${tuple.promotion_pr} head=${tuple.promotion_head} base=${tuple.promotion_base} tree=${tuple.promotion_tree}`
+  return `promotion proof pr=${tuple.promotion_pr} head=${tuple.promotion_head} base=${tuple.promotion_base} merge=${tuple.promotion_merge_sha} tree=${tuple.promotion_tree}`
 }
 
 export function promotionRunTitle(tuple) {
-  return `CI promotion pr=${tuple.promotion_pr} head=${tuple.promotion_head} base=${tuple.promotion_base} tree=${tuple.promotion_tree}`
+  return `CI promotion pr=${tuple.promotion_pr} head=${tuple.promotion_head} base=${tuple.promotion_base} merge=${tuple.promotion_merge_sha} tree=${tuple.promotion_tree}`
 }
 
 const isMergedPullRequest = (pr) => pr?.state === 'closed' && (pr.merged === true || (pr.merged !== false && typeof pr.merged_at === 'string'))
@@ -151,8 +151,8 @@ export async function runPromotion(event, deps) {
   const prepared = await deps.github.getPullRequest(pr.number)
   if (prepared.state !== 'open' || prepared.draft || prepared.head?.ref !== 'experimental' || prepared.base?.ref !== 'main' || !sameRepo(prepared.head?.repo?.full_name, repo) || !sameRepo(prepared.base?.repo?.full_name, repo) || prepared.head?.sha !== tips.experimental || prepared.base?.sha !== tips.main || !sha(prepared.merge_commit_sha)) fail('stale_candidate', 'Promotion pull request head, base or merge candidate changed.')
   const candidate = await deps.github.getCommit(prepared.merge_commit_sha)
-  const tuple = { promotion_pr: String(prepared.number), promotion_head: prepared.head.sha, promotion_base: prepared.base.sha, promotion_tree: candidate.tree?.sha }
-  if (!sha(tuple.promotion_tree)) fail('missing_tree', 'Synthetic merge candidate has no valid tree.')
+  const tuple = { promotion_pr: String(prepared.number), promotion_head: prepared.head.sha, promotion_base: prepared.base.sha, promotion_merge_sha: prepared.merge_commit_sha, promotion_tree: candidate.tree?.sha }
+  if (!sha(tuple.promotion_merge_sha) || candidate.sha !== tuple.promotion_merge_sha || !sha(tuple.promotion_tree)) fail('missing_candidate_identity', 'Synthetic merge candidate has no valid commit SHA and tree.')
   const dispatchedAt = deps.now()
   await deps.github.dispatchWorkflow({ workflow: 'ci.yml', ref: 'main', inputs: tuple })
   let proofRun
@@ -189,7 +189,7 @@ export async function runPromotion(event, deps) {
   const latestTips = await deps.github.getBranchHeads()
   const latest = await deps.github.getPullRequest(prepared.number)
   const latestCandidate = latest?.merge_commit_sha ? await deps.github.getCommit(latest.merge_commit_sha) : null
-  if (latestTips.experimental !== tips.experimental || latestTips.main !== tips.main || latest?.head?.sha !== tuple.promotion_head || latest?.base?.sha !== tuple.promotion_base || latestCandidate?.tree?.sha !== tuple.promotion_tree) fail('merge_race', 'Branch tips or synthetic merge tree changed after CI.')
+  if (latestTips.experimental !== tips.experimental || latestTips.main !== tips.main || latest?.head?.sha !== tuple.promotion_head || latest?.base?.sha !== tuple.promotion_base || latest?.merge_commit_sha !== tuple.promotion_merge_sha || latestCandidate?.sha !== tuple.promotion_merge_sha || latestCandidate?.tree?.sha !== tuple.promotion_tree) fail('merge_race', 'Branch tips, synthetic merge commit or tree changed after CI.')
   if (!await verifyRun(await deps.github.getWorkflowRun(proofRun.id), tuple, tips.main, deps.github)) fail('stale_proof', 'Exact CI proof is no longer successful.')
   const result = await deps.github.mergePullRequest(prepared.number, { sha: tuple.promotion_head, method: 'merge' })
   return { status: 'merged', pr: prepared.number, runId: proofRun.id, candidateSha: prepared.merge_commit_sha, mergeSha: result.sha }

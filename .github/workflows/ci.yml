@@ -1,6 +1,6 @@
 name: CI
 run-name: >-
-  ${{ inputs.promotion_pr != '' && format('CI promotion pr={0} head={1} base={2} tree={3}', inputs.promotion_pr, inputs.promotion_head, inputs.promotion_base, inputs.promotion_tree) || format('CI {0} {1}', github.event_name, github.ref) }}
+  ${{ inputs.promotion_pr != '' && format('CI promotion pr={0} head={1} base={2} merge={3} tree={4}', inputs.promotion_pr, inputs.promotion_head, inputs.promotion_base, inputs.promotion_merge_sha, inputs.promotion_tree) || format('CI {0} {1}', github.event_name, github.ref) }}
 
 on:
   pull_request:
@@ -24,6 +24,10 @@ on:
         type: string
       promotion_tree:
         description: Expected synthetic merge tree SHA
+        required: false
+        type: string
+      promotion_merge_sha:
+        description: Expected synthetic merge commit SHA
         required: false
         type: string
 
@@ -55,11 +59,12 @@ jobs:
           EXPECTED_HEAD: ${{ inputs.promotion_head }}
           EXPECTED_BASE: ${{ inputs.promotion_base }}
           EXPECTED_TREE: ${{ inputs.promotion_tree }}
+          EXPECTED_MERGE: ${{ inputs.promotion_merge_sha }}
           EVENT_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           if [ -z "$PR" ]; then
-            if [ -n "$EXPECTED_HEAD$EXPECTED_BASE$EXPECTED_TREE" ]; then
+            if [ -n "$EXPECTED_HEAD$EXPECTED_BASE$EXPECTED_TREE$EXPECTED_MERGE" ]; then
               echo '::error::Promotion tuple fields require promotion_pr.'
               exit 1
             fi
@@ -71,6 +76,7 @@ jobs:
           [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]]
           [[ "$EXPECTED_BASE" =~ ^[0-9a-f]{40}$ ]]
           [[ "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$EXPECTED_MERGE" =~ ^[0-9a-f]{40}$ ]]
           test "$EVENT_REF" = refs/heads/main
           pr=$(gh api "repos/$REPO/pulls/$PR")
           test "$(jq -r '.state' <<< "$pr")" = open
@@ -85,6 +91,7 @@ jobs:
           test "$(gh api "repos/$REPO/branches/main" --jq '.commit.sha')" = "$EXPECTED_BASE"
           merge_sha=$(jq -r '.merge_commit_sha // empty' <<< "$pr")
           [[ "$merge_sha" =~ ^[0-9a-f]{40}$ ]]
+          test "$merge_sha" = "$EXPECTED_MERGE"
           tree=$(gh api "repos/$REPO/commits/$merge_sha" --jq '.commit.tree.sha')
           test "$tree" = "$EXPECTED_TREE"
           echo "checkout_sha=$merge_sha" >> "$GITHUB_OUTPUT"
@@ -542,7 +549,7 @@ jobs:
       - run: echo "All required checks passed or were not applicable."
 
   promotion-proof:
-    name: promotion proof pr=${{ inputs.promotion_pr }} head=${{ inputs.promotion_head }} base=${{ inputs.promotion_base }} tree=${{ inputs.promotion_tree }}
+    name: promotion proof pr=${{ inputs.promotion_pr }} head=${{ inputs.promotion_head }} base=${{ inputs.promotion_base }} merge=${{ inputs.promotion_merge_sha }} tree=${{ inputs.promotion_tree }}
     if: always() && inputs.promotion_pr != ''
     needs: [candidate, detect, docs, workflows, promotion-fixtures, rust, vst3-sdk, deny, plugins, auval, web, source, gate]
     runs-on: ubuntu-latest
