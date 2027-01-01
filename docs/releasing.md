@@ -18,7 +18,8 @@ Re-running an old workflow cannot roll a channel back: before creating a release
 
 ## Branch rules
 
-- Work lands on `experimental`. A pull request into `main` must come from `experimental` in this repository; the `source branch` check in `ci.yml` fails otherwise.
+- Work lands on `experimental`. A pull request into `main` must come from `experimental` in this repository, except for the exact reviewed `ci/bootstrap-tested-promotion` bootstrap pull request, whose changed paths are limited to the six promotion files; the `source branch` check in `ci.yml` enforces both rules.
+- After a merged pull request into `experimental` passes its branch CI, the trusted default-branch workflow starts the [tested experimental-to-main promotion](promotion.md), which reuses or opens the single promotion pull request and requires full CI on its exact synthetic merge candidate before asking GitHub to merge it.
 - Ancestry rule: `prepare` checks out the full history and fails unless the built commit is an ancestor of `origin/main` (release tags) or `origin/experimental` (experimental builds). A tag on a commit that is not on `main` therefore never produces a release.
 - To ship a stable release: merge `experimental` into `main` through a pull request, wait for `CI gate`, then tag the merge commit (`git tag vX.Y.Z <sha>; git push origin vX.Y.Z`). Bump `version` in `Cargo.toml`, `package.json` and `src-tauri/tauri.conf.json` first so experimental versions (`X.Y.N`) follow the app version.
 
