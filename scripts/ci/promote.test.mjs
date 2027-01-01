@@ -31,8 +31,13 @@ const successful = (source = {}) => {
   }
   const jobs = required.map((baseName) => {
     const name = baseName.startsWith('source inventory ') ? inventory : baseName
-    const isSkipped = (name.startsWith('rust (') || name === 'deny') && !rust || name === 'web' && !web ||
-      name.startsWith('VST3 SDK examples (') && !enabled.vst3 || name.startsWith('plugins (') && !enabled.plugins || name === 'auval' && !enabled.au
+    const isSkipped = (
+      ((name.startsWith('rust (') || name === 'deny') && !rust) ||
+        (name === 'web' && !web) ||
+        (name.startsWith('VST3 SDK examples (') && !enabled.vst3) ||
+        (name.startsWith('plugins (') && !enabled.plugins) ||
+        (name === 'auval' && !enabled.au))
+    )
     return { name, status: 'completed', conclusion: isSkipped ? 'skipped' : 'success' }
   })
   return [
