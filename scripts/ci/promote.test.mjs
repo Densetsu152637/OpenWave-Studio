@@ -96,6 +96,7 @@ test('rejects missing, duplicate, failed and wrong proof evidence', async (t) =>
     ['skipped unconditional docs', (jobs) => jobs.map((job) => job.name === 'docs' ? { ...job, conclusion: 'skipped' } : job)],
     ['partial detector-controlled matrix skip', (jobs) => jobs.map((job) => job.name === 'rust (macos-latest)' ? { ...job, conclusion: 'skipped' } : job)],
     ['failed full matrix leg', (jobs) => jobs.map((job) => job.name === 'plugins (windows-latest)' ? { ...job, conclusion: 'failure' } : job)],
+    ['failed Windows promotion fixtures', (jobs) => jobs.map((job) => job.name === 'promotion fixtures (windows-latest)' ? { ...job, conclusion: 'failure' } : job)],
     ['cancelled job', (jobs) => jobs.map((job) => job.name === 'auval' ? { ...job, conclusion: 'cancelled' } : job)],
   ]
   for (const [name, mutate] of cases) await t.test(name, async () => assert.equal(await verifyRun(run(), tuple, workflowHead, github(mutate(successful()))), false))

@@ -134,6 +134,21 @@ jobs:
         uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
         with:
           args: -color
+
+  promotion-fixtures:
+    needs: candidate
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    name: promotion fixtures (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
       - name: Promotion contract fixtures
         run: node --test scripts/ci/promote.test.mjs
 
@@ -491,7 +506,7 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [candidate, detect, docs, workflows, rust, vst3-sdk, deny, plugins, auval, web, source]
+    needs: [candidate, detect, docs, workflows, promotion-fixtures, rust, vst3-sdk, deny, plugins, auval, web, source]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -529,7 +544,7 @@ jobs:
   promotion-proof:
     name: promotion proof pr=${{ inputs.promotion_pr }} head=${{ inputs.promotion_head }} base=${{ inputs.promotion_base }} tree=${{ inputs.promotion_tree }}
     if: always() && inputs.promotion_pr != ''
-    needs: [candidate, detect, docs, workflows, rust, vst3-sdk, deny, plugins, auval, web, source, gate]
+    needs: [candidate, detect, docs, workflows, promotion-fixtures, rust, vst3-sdk, deny, plugins, auval, web, source, gate]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
