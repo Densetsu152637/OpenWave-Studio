@@ -69,7 +69,7 @@ jobs:
           [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]]
           [[ "$EXPECTED_BASE" =~ ^[0-9a-f]{40}$ ]]
           [[ "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]]
-          test "$EVENT_REF" = refs/heads/experimental
+          test "$EVENT_REF" = refs/heads/main
           pr=$(gh api "repos/$REPO/pulls/$PR")
           test "$(jq -r '.state' <<< "$pr")" = open
           test "$(jq -r '.draft' <<< "$pr")" = false

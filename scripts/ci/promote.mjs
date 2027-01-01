@@ -39,7 +39,8 @@ const conditionalGroups = [
   ['web'],
 ]
 const conditionalNames = new Set(conditionalGroups.flat())
-const isExactRun = (run, sourceSha) => run && ['.github/workflows/ci.yml', '.github/workflows/ci.yml@refs/heads/experimental'].includes(run.path) && run.event === 'workflow_dispatch' && run.head_branch === 'experimental' && run.head_sha === sourceSha
+const isExactRun = (run, workflowSha) => run && ['.github/workflows/ci.yml', '.github/workflows/ci.yml@refs/heads/main'].includes(run.path) && run.event === 'workflow_dispatch' && run.head_branch === 'main' && run.head_sha === workflowSha
+const secondFloorIso = (timeMs) => new Date(Math.floor(timeMs / 1_000) * 1_000).toISOString()
 
 export async function verifyRun(run, tuple, sourceSha, github) {
   if (!isExactRun(run, sourceSha) || run.status !== 'completed' ||
@@ -94,23 +95,25 @@ export async function runPromotion(event, deps) {
   const tuple = { promotion_pr: String(prepared.number), promotion_head: prepared.head.sha, promotion_base: prepared.base.sha, promotion_tree: candidate.tree?.sha }
   if (!sha(tuple.promotion_tree)) fail('missing_tree', 'Synthetic merge candidate has no valid tree.')
   const dispatchedAt = deps.now()
-  await deps.github.dispatchWorkflow({ workflow: 'ci.yml', ref: 'experimental', inputs: tuple })
+  await deps.github.dispatchWorkflow({ workflow: 'ci.yml', ref: 'main', inputs: tuple })
   let proofRun
   for (let i = 0; i < deps.polls; i += 1) {
-    const runs = await deps.github.listWorkflowRuns({ workflow: 'ci.yml', event: 'workflow_dispatch', branch: 'experimental', createdAfter: dispatchedAt })
+    const runs = await deps.github.listWorkflowRuns({ workflow: 'ci.yml', event: 'workflow_dispatch', branch: 'main', createdAfter: dispatchedAt })
     const found = []
     const activeExact = []
+    const failedExact = []
     for (const run of runs) {
-      if (!isExactRun(run, tips.experimental)) continue
+      if (!isExactRun(run, tips.main)) continue
       const jobs = await deps.github.getWorkflowRunJobs(run.id)
       if (!jobs.some((job) => job.name === proofName(tuple))) continue
       if (run.status !== 'completed') activeExact.push(run)
-      else if (await verifyRun(run, tuple, tips.experimental, deps.github)) found.push(run)
-      else fail('failed_proof', `Exact CI proof run ${run.id} completed without the full required job evidence.`)
+      else if (await verifyRun(run, tuple, tips.main, deps.github)) found.push(run)
+      else failedExact.push(run)
     }
     if (activeExact.length > 1 || (activeExact.length > 0 && found.length > 0)) fail('duplicate_proof', 'Concurrent exact CI proof runs are ambiguous.')
     if (found.length > 1) fail('duplicate_proof', 'More than one exact successful CI proof exists.')
     if (found.length === 1) { proofRun = found[0]; break }
+    if (activeExact.length === 0 && failedExact.length > 0) fail('failed_proof', `Exact CI proof run ${failedExact.at(-1).id} completed without the full required job evidence.`)
     await deps.sleep(deps.pollDelay)
   }
   if (!proofRun) fail('proof_timeout', 'No exact successful full CI proof arrived before timeout.')
@@ -118,9 +121,9 @@ export async function runPromotion(event, deps) {
   const latest = await deps.github.getPullRequest(prepared.number)
   const latestCandidate = latest?.merge_commit_sha ? await deps.github.getCommit(latest.merge_commit_sha) : null
   if (latestTips.experimental !== tips.experimental || latestTips.main !== tips.main || latest?.head?.sha !== tuple.promotion_head || latest?.base?.sha !== tuple.promotion_base || latestCandidate?.tree?.sha !== tuple.promotion_tree) fail('merge_race', 'Branch tips or synthetic merge tree changed after CI.')
-  if (!await verifyRun(await deps.github.getWorkflowRun(proofRun.id), tuple, tips.experimental, deps.github)) fail('stale_proof', 'Exact CI proof is no longer successful.')
+  if (!await verifyRun(await deps.github.getWorkflowRun(proofRun.id), tuple, tips.main, deps.github)) fail('stale_proof', 'Exact CI proof is no longer successful.')
   const result = await deps.github.mergePullRequest(prepared.number, { sha: tuple.promotion_head, method: 'merge' })
-  return { status: 'merged', pr: prepared.number, runId: proofRun.id, mergeSha: result.sha }
+  return { status: 'merged', pr: prepared.number, runId: proofRun.id, candidateSha: prepared.merge_commit_sha, mergeSha: result.sha }
 }
 
 function api(repository, token, apiUrl) {
@@ -132,13 +135,13 @@ function api(repository, token, apiUrl) {
   }
   return {
     getPullRequest: (n) => request(`/pulls/${n}`),
-    getPullRequestsForCommit: (s) => request(`/commits/${encodeURIComponent(s)}/pulls`),
+    getPullRequestsForCommit: (s) => request(`/commits/${encodeURIComponent(s)}/pulls?per_page=100`),
     async getBranchHeads() { const [e, m] = await Promise.all([request('/branches/experimental'), request('/branches/main')]); return { experimental: e.commit.sha, main: m.commit.sha } },
     listOpenPullRequests: (head, base) => request(`/pulls?state=open&head=${encodeURIComponent(`${repository.split('/')[0]}:${head}`)}&base=${base}&per_page=100`),
     getCommit: (s) => request(`/commits/${encodeURIComponent(s)}`),
     createPullRequest: (body) => request('/pulls', { method: 'POST', body: JSON.stringify(body) }),
     dispatchWorkflow: ({ workflow, ref, inputs }) => request(`/actions/workflows/${workflow}/dispatches`, { method: 'POST', body: JSON.stringify({ ref, inputs }) }),
-    async listWorkflowRuns({ workflow, event, branch, createdAfter }) { const q = new URLSearchParams({ event, branch, created: `>=${new Date(createdAfter).toISOString()}`, per_page: '100' }); const r = await request(`/actions/workflows/${workflow}/runs?${q}`); return r.workflow_runs ?? [] },
+    async listWorkflowRuns({ workflow, event, branch, createdAfter }) { const q = new URLSearchParams({ event, branch, created: `>=${secondFloorIso(createdAfter)}`, per_page: '100' }); const r = await request(`/actions/workflows/${workflow}/runs?${q}`); return r.workflow_runs ?? [] },
     async getWorkflowRunJobs(id) { const r = await request(`/actions/runs/${id}/jobs?per_page=100`); return r.jobs ?? [] },
     getWorkflowRun: (id) => request(`/actions/runs/${id}`),
     async getCheckRun(url) { if (typeof url !== 'string' || !url.startsWith(`${root}/`)) fail('invalid_check_url', 'Proof check URL is outside this repository.'); return request(url.slice(root.length)) },

@@ -4,6 +4,7 @@ import { assertTrustedMainHelper, proofName, resolveMergedSource, runPromotion, 
 
 const sha = (digit) => digit.repeat(40)
 const tuple = { promotion_pr: '42', promotion_head: sha('1'), promotion_base: sha('2'), promotion_tree: sha('3') }
+const workflowHead = sha('c')
 const required = [
   'promotion candidate', 'detect', 'docs', 'workflows', 'source branch', 'rust (ubuntu-22.04)', 'rust (windows-latest)', 'rust (macos-latest)',
   'VST3 SDK examples (ubuntu-22.04)', 'VST3 SDK examples (windows-latest)', 'VST3 SDK examples (macos-latest)',
@@ -13,7 +14,7 @@ const successful = () => [
   ...required.map((name) => ({ name, status: 'completed', conclusion: 'success' })),
   { name: proofName(tuple), status: 'completed', conclusion: 'success', check_run_url: 'https://api.github.test/repos/owner/repo/check-runs/1' },
 ]
-const run = (overrides = {}) => ({ id: 77, path: '.github/workflows/ci.yml', event: 'workflow_dispatch', head_branch: 'experimental', head_sha: tuple.promotion_head, status: 'completed', conclusion: 'success', run_attempt: 1, ...overrides })
+const run = (overrides = {}) => ({ id: 77, path: '.github/workflows/ci.yml', event: 'workflow_dispatch', head_branch: 'main', head_sha: workflowHead, status: 'completed', conclusion: 'success', run_attempt: 1, ...overrides })
 const github = (jobs) => ({
   getWorkflowRunJobs: async () => jobs,
   getCheckRun: async () => ({ name: proofName(tuple), status: 'completed', conclusion: 'success' }),
@@ -29,7 +30,7 @@ function promotionFixture(overrides = {}) {
   const source = { number: 17, state: 'closed', merged: true, merge_commit_sha: sourceSha, head: { sha: sourceHead, repo: { full_name: repo } }, base: { ref: 'experimental', repo: { full_name: repo } } }
   const promotion = { number: 42, state: 'open', draft: false, head: { ref: 'experimental', sha: sourceSha, repo: { full_name: repo } }, base: { ref: 'main', sha: mainSha, repo: { full_name: repo } }, merge_commit_sha: mergeSha }
   const inputTuple = { promotion_pr: '42', promotion_head: sourceSha, promotion_base: mainSha, promotion_tree: mergeTree }
-  const dispatchedRun = { id: 99, path: '.github/workflows/ci.yml', event: 'workflow_dispatch', head_branch: 'experimental', head_sha: sourceSha, status: 'completed', conclusion: 'success', run_attempt: 1, created_at: '1970-01-01T00:00:00.002Z' }
+  const dispatchedRun = { id: 99, path: '.github/workflows/ci.yml', event: 'workflow_dispatch', head_branch: 'main', head_sha: mainSha, status: 'completed', conclusion: 'success', run_attempt: 1, created_at: '1970-01-01T00:00:02.600Z' }
   const calls = []
   const state = { source, promotion, runs: [dispatchedRun], jobs: successful().map((job) => job.name === proofName(tuple) ? { ...job, name: proofName(inputTuple) } : job), tips: { experimental: sourceSha, main: mainSha }, ...overrides }
   const client = {
@@ -39,14 +40,14 @@ function promotionFixture(overrides = {}) {
     getCommit: async (commit) => ({ sha: commit, tree: { sha: commit === mergeSha ? mergeTree : commit === mainSha ? sha('a') : sha('b') } }),
     createPullRequest: async () => state.promotion,
     dispatchWorkflow: async (value) => { calls.push(['dispatch', value]) },
-    listWorkflowRuns: async ({ createdAfter }) => state.runs.filter((run) => Date.parse(run.created_at ?? '1970-01-01T00:00:00.000Z') >= createdAfter),
+    listWorkflowRuns: async ({ createdAfter }) => state.runs.filter((run) => Math.floor(Date.parse(run.created_at ?? '1970-01-01T00:00:00.000Z') / 1_000) >= Math.floor(createdAfter / 1_000)),
     getWorkflowRunJobs: async () => state.jobs,
     getCheckRun: async () => ({ name: proofName(inputTuple), status: 'completed', conclusion: 'success' }),
     getWorkflowRun: async () => state.runs.at(-1),
     mergePullRequest: async (...args) => { calls.push(['merge', ...args]); return { sha: sourceSha } },
   }
   const event = { eventName: 'pull_request', action: 'closed', repository: { full_name: repo }, pull_request: source }
-  const deps = { repository: repo, github: client, now: () => 1, sleep: async () => {}, polls: 2, pollDelay: 0 }
+  const deps = { repository: repo, github: client, now: () => 2_500, sleep: async () => {}, polls: 2, pollDelay: 0 }
   return { calls, state, event, deps, sourceSha, mainSha, mergeTree, inputTuple }
 }
 
@@ -65,20 +66,21 @@ test('trusted writer requires the helper on refs/heads/main', async (t) => {
 
 test('accepts the exact full candidate suite and explicit detector-controlled skips', async () => {
   const jobs = successful().map((job) => ['rust (macos-latest)', 'web'].includes(job.name) ? { ...job, conclusion: 'skipped' } : job)
-  assert.equal(await verifyRun(run(), tuple, tuple.promotion_head, github(jobs)), true)
+  assert.equal(await verifyRun(run(), tuple, workflowHead, github(jobs)), true)
 })
 
 test('rejects stale workflow, event, branch, source SHA, attempt, or failed run', async (t) => {
   const cases = [
     ['wrong workflow', { path: '.github/workflows/release.yml' }],
     ['wrong event', { event: 'push' }],
-    ['wrong branch', { head_branch: 'main' }],
-    ['wrong source', { head_sha: sha('9') }],
+    ['wrong branch', { head_branch: 'experimental' }],
+    ['wrong trusted workflow head', { head_sha: sha('9') }],
+    ['candidate branch workflow', { path: '.github/workflows/ci.yml@refs/heads/experimental' }],
     ['not completed', { status: 'in_progress' }],
     ['failed', { conclusion: 'failure' }],
     ['invalid attempt', { run_attempt: 0 }],
   ]
-  for (const [name, override] of cases) await t.test(name, async () => assert.equal(await verifyRun(run(override), tuple, tuple.promotion_head, github(successful())), false))
+  for (const [name, override] of cases) await t.test(name, async () => assert.equal(await verifyRun(run(override), tuple, workflowHead, github(successful())), false))
 })
 
 test('rejects missing, duplicate, failed and wrong proof evidence', async (t) => {
@@ -93,20 +95,21 @@ test('rejects missing, duplicate, failed and wrong proof evidence', async (t) =>
     ['failed full matrix leg', (jobs) => jobs.map((job) => job.name === 'plugins (windows-latest)' ? { ...job, conclusion: 'failure' } : job)],
     ['cancelled job', (jobs) => jobs.map((job) => job.name === 'auval' ? { ...job, conclusion: 'cancelled' } : job)],
   ]
-  for (const [name, mutate] of cases) await t.test(name, async () => assert.equal(await verifyRun(run(), tuple, tuple.promotion_head, github(mutate(successful()))), false))
+  for (const [name, mutate] of cases) await t.test(name, async () => assert.equal(await verifyRun(run(), tuple, workflowHead, github(mutate(successful()))), false))
 })
 
 test('rejects an absent, unsuccessful or wrong-name live proof check run', async () => {
   const jobs = successful()
   const broken = { ...github(jobs), getCheckRun: async () => ({ name: 'promotion proof other tree', status: 'completed', conclusion: 'success' }) }
-  assert.equal(await verifyRun(run(), tuple, tuple.promotion_head, broken), false)
+  assert.equal(await verifyRun(run(), tuple, workflowHead, broken), false)
 })
 
 test('valid merged source dispatches the exact tuple then merges with the expected head', async () => {
   const f = promotionFixture()
   const result = await runPromotion(f.event, f.deps)
   assert.equal(result.status, 'merged')
-  assert.deepEqual(f.calls[0], ['dispatch', { workflow: 'ci.yml', ref: 'experimental', inputs: f.inputTuple }])
+  assert.equal(result.candidateSha, sha('8'))
+  assert.deepEqual(f.calls[0], ['dispatch', { workflow: 'ci.yml', ref: 'main', inputs: f.inputTuple }])
   assert.deepEqual(f.calls[1], ['merge', 42, { sha: f.sourceSha, method: 'merge' }])
 })
 
@@ -132,9 +135,9 @@ test('no tree change does not dispatch or merge', async () => {
   assert.equal(f.calls.length, 0)
 })
 
-test('only a serialized latest successful attempt is eligible after an earlier failed run', async () => {
+test('same-second admission selects only the serialized latest successful exact proof', async () => {
   const f = promotionFixture()
-  f.state.runs = [{ ...f.state.runs[0], id: 98, conclusion: 'failure', created_at: '1970-01-01T00:00:00.000Z' }, { ...f.state.runs[0], created_at: '1970-01-01T00:00:00.002Z' }]
+  f.state.runs = [{ ...f.state.runs[0], id: 98, conclusion: 'failure', created_at: '1970-01-01T00:00:02.000Z' }, { ...f.state.runs[0], created_at: '1970-01-01T00:00:02.600Z' }]
   const result = await runPromotion(f.event, f.deps)
   assert.equal(result.status, 'merged')
 })
