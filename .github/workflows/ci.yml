@@ -1,4 +1,6 @@
 name: CI
+run-name: >-
+  ${{ inputs.promotion_pr != '' && format('CI promotion pr={0} head={1} base={2} merge={3} tree={4}', inputs.promotion_pr, inputs.promotion_head, inputs.promotion_base, inputs.promotion_merge_sha, inputs.promotion_tree) || format('CI {0} {1}', github.event_name, github.ref) }}
 
 on:
   pull_request:
@@ -6,6 +8,28 @@ on:
   push:
     branches: [main, experimental]
   merge_group:
+  workflow_dispatch:
+    inputs:
+      promotion_pr:
+        description: Promotion pull request number
+        required: false
+        type: string
+      promotion_head:
+        description: Expected experimental head SHA
+        required: false
+        type: string
+      promotion_base:
+        description: Expected main base SHA
+        required: false
+        type: string
+      promotion_tree:
+        description: Expected synthetic merge tree SHA
+        required: false
+        type: string
+      promotion_merge_sha:
+        description: Expected synthetic merge commit SHA
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -15,26 +39,145 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  candidate:
+    name: promotion candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      checkout_sha: ${{ steps.resolve.outputs.checkout_sha }}
+      enabled: ${{ steps.resolve.outputs.enabled }}
+      vst3_sdk: ${{ steps.resolve.outputs.vst3_sdk }}
+      plugin_validation: ${{ steps.resolve.outputs.plugin_validation }}
+      au_validation: ${{ steps.resolve.outputs.au_validation }}
+    steps:
+      - id: resolve
+        name: Validate candidate identity and classify source families
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ inputs.promotion_pr }}
+          EXPECTED_HEAD: ${{ inputs.promotion_head }}
+          EXPECTED_BASE: ${{ inputs.promotion_base }}
+          EXPECTED_TREE: ${{ inputs.promotion_tree }}
+          EXPECTED_MERGE: ${{ inputs.promotion_merge_sha }}
+          EVENT_REF: ${{ github.ref }}
+          CHECKOUT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$PR" ]; then
+            if [ -n "$EXPECTED_HEAD$EXPECTED_BASE$EXPECTED_TREE$EXPECTED_MERGE" ]; then
+              echo '::error::Promotion tuple fields require promotion_pr.'
+              exit 1
+            fi
+            checkout_sha="$CHECKOUT_SHA"
+            echo 'enabled=false' >> "$GITHUB_OUTPUT"
+          else
+            [[ "$PR" =~ ^[1-9][0-9]*$ ]]
+            [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$EXPECTED_BASE" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$EXPECTED_MERGE" =~ ^[0-9a-f]{40}$ ]]
+            test "$EVENT_REF" = refs/heads/main
+            pr=$(gh api "repos/$REPO/pulls/$PR")
+            test "$(jq -r '.state' <<< "$pr")" = open
+            test "$(jq -r '.draft' <<< "$pr")" = false
+            test "$(jq -r '.head.ref' <<< "$pr")" = experimental
+            test "$(jq -r '.base.ref' <<< "$pr")" = main
+            test "$(jq -r '.head.repo.full_name' <<< "$pr")" = "$REPO"
+            test "$(jq -r '.base.repo.full_name' <<< "$pr")" = "$REPO"
+            test "$(jq -r '.head.sha' <<< "$pr")" = "$EXPECTED_HEAD"
+            test "$(jq -r '.base.sha' <<< "$pr")" = "$EXPECTED_BASE"
+            test "$(gh api "repos/$REPO/branches/experimental" --jq '.commit.sha')" = "$EXPECTED_HEAD"
+            test "$(gh api "repos/$REPO/branches/main" --jq '.commit.sha')" = "$EXPECTED_BASE"
+            checkout_sha=$(jq -r '.merge_commit_sha // empty' <<< "$pr")
+            [[ "$checkout_sha" =~ ^[0-9a-f]{40}$ ]]
+            test "$checkout_sha" = "$EXPECTED_MERGE"
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          fi
+          commit=$(gh api "repos/$REPO/commits/$checkout_sha")
+          test "$(jq -r '.sha' <<< "$commit")" = "$checkout_sha"
+          tree_sha=$(jq -r '.commit.tree.sha' <<< "$commit")
+          [[ "$tree_sha" =~ ^[0-9a-f]{40}$ ]]
+          if [ -n "$EXPECTED_TREE" ]; then test "$tree_sha" = "$EXPECTED_TREE"; fi
+          tree=$(gh api "repos/$REPO/git/trees/$tree_sha?recursive=1")
+          test "$(jq -r '.sha' <<< "$tree")" = "$tree_sha"
+          test "$(jq -r '.truncated' <<< "$tree")" = false
+          echo "checkout_sha=$checkout_sha" >> "$GITHUB_OUTPUT"
+          has_path() { jq -e --arg wanted "$1" '[.tree[] | select(.path == $wanted)] | length == 1' <<< "$tree" > /dev/null; }
+          count_paths() { local count=0 path; for path in "$@"; do if has_path "$path"; then count=$((count + 1)); fi; done; echo "$count"; }
+          vst3_blob=$(jq -r '[.tree[] | select(.path == "crates/ow-plugin-host/tests/vst3.rs") | .sha] | if length == 1 then .[0] else empty end' <<< "$tree")
+          vst3_sdk=false
+          if [ -n "$vst3_blob" ]; then
+            file=$(gh api "repos/$REPO/contents/crates/ow-plugin-host/tests/vst3.rs?ref=$checkout_sha")
+            test "$(jq -r '.sha' <<< "$file")" = "$vst3_blob"
+            encoded=$(jq -r '.content' <<< "$file" | tr -d '\n')
+            source=$(printf '%s' "$encoded" | base64 --decode)
+            sdk_count=$(printf '%s\n' "$source" | grep -Ec '^fn sdk_(again|adelay|note_expression_synth|host_checker)\(' || true)
+            if [ "$sdk_count" = 4 ]; then vst3_sdk=true; elif [ "$sdk_count" != 0 ]; then echo '::error::VST3 SDK test source is partial.'; exit 1; fi
+          fi
+          plugin_paths=(plugins/ow-plugins/Cargo.toml xtask/Cargo.toml xtask/src/main.rs scripts/ci/bundle-plugins.sh)
+          plugin_count=$(count_paths "${plugin_paths[@]}")
+          plugin_validation=false
+          if [ "$plugin_count" = 4 ]; then plugin_validation=true; elif [ "$plugin_count" != 0 ]; then echo '::error::Plugin validation source family is partial.'; exit 1; fi
+          au_paths=(plugins/au-wrapper/CMakeLists.txt plugins/au-wrapper/list-plugins.c plugins/au-wrapper/verify-zip.sh scripts/ci/bundle-au.sh)
+          au_count=$(count_paths "${au_paths[@]}")
+          au_validation=false
+          if [ "$au_count" = 4 ] && [ "$plugin_validation" = true ]; then au_validation=true; elif [ "$au_count" != 0 ]; then echo '::error::Audio Unit source family is partial.'; exit 1; fi
+          echo "vst3_sdk=$vst3_sdk" >> "$GITHUB_OUTPUT"
+          echo "plugin_validation=$plugin_validation" >> "$GITHUB_OUTPUT"
+          echo "au_validation=$au_validation" >> "$GITHUB_OUTPUT"
+
   detect:
+    needs: candidate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      full: ${{ github.ref == 'refs/heads/main' || github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main' }}
       rust: ${{ steps.detect.outputs.rust }}
       web: ${{ steps.detect.outputs.web }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
       - id: detect
         run: bash scripts/ci/detect.sh
 
+  source-inventory:
+    name: source inventory full=${{ needs.detect.outputs.full }} rust=${{ needs.detect.outputs.rust }} web=${{ needs.detect.outputs.web }} vst3=${{ needs.candidate.outputs.vst3_sdk }} plugins=${{ needs.candidate.outputs.plugin_validation }} au=${{ needs.candidate.outputs.au_validation }}
+    needs: [candidate, detect]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Validate the classifier state
+        env:
+          FULL: ${{ needs.detect.outputs.full }}
+          RUST: ${{ needs.detect.outputs.rust }}
+          WEB: ${{ needs.detect.outputs.web }}
+          VST3: ${{ needs.candidate.outputs.vst3_sdk }}
+          PLUGINS: ${{ needs.candidate.outputs.plugin_validation }}
+          AU: ${{ needs.candidate.outputs.au_validation }}
+        run: |
+          set -euo pipefail
+          for state in "$FULL" "$RUST" "$WEB" "$VST3" "$PLUGINS" "$AU"; do
+            if [ "$state" != true ] && [ "$state" != false ]; then
+              echo '::error::Candidate source classifier returned an unknown state.'
+              exit 1
+            fi
+          done
+
   docs:
+    needs: candidate
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
       - uses: DavidAnson/markdownlint-cli2-action@696eb3f2509270d7b882d2aa68347bc676e7af34 # v25.0.0
         with:
           globs: "**/*.md"
@@ -43,20 +186,39 @@ jobs:
         run: python3 scripts/ci/check-links.py .
 
   workflows:
+    needs: candidate
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
       - name: actionlint
         uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
         with:
           args: -color
 
+  promotion-fixtures:
+    needs: candidate
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    name: promotion fixtures (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
+      - name: Promotion contract fixtures
+        run: node --test scripts/ci/promote.test.mjs
+
   rust:
-    needs: detect
-    if: needs.detect.outputs.rust == 'true'
+    needs: [candidate, detect]
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -70,6 +232,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -126,27 +289,29 @@ jobs:
 
   # Licenses of every platform's dependency graph (deny.toml): GPL, LGPL and AGPL are rejected.
   deny:
-    needs: detect
-    if: needs.detect.outputs.rust == 'true'
+    needs: [candidate, detect]
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
       - uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2.1.3
         with:
           command: check licenses
 
   web:
-    needs: detect
-    if: needs.detect.outputs.web == 'true'
+    needs: [candidate, detect]
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -155,9 +320,219 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: bash scripts/check-web.sh
 
+  vst3-sdk:
+    name: VST3 SDK examples
+    needs: [candidate, detect]
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.rust == 'true' && needs.candidate.outputs.vst3_sdk == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      # vst3sdk v3.8.0_build_66. The commit pins its submodules as well.
+      VST3_SDK_COMMIT: 9fad9770f2ae8542ab1a548a68c1ad1ac690abe0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - if: runner.os == 'Linux'
+        run: bash scripts/ci/install-linux-deps.sh
+      # What the SDK's editor library (VSTGUI) builds against.
+      - if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get install -y --no-install-recommends cmake libx11-xcb-dev libxcb-util-dev
+          libxcb-cursor-dev libxcb-keysyms1-dev libxcb-xkb-dev libxkbcommon-dev
+          libxkbcommon-x11-dev libfontconfig1-dev libcairo2-dev libfreetype-dev libpango1.0-dev
+          libgtkmm-3.0-dev libsqlite3-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the VST3 SDK examples
+        timeout-minutes: 25
+        run: |
+          src="$RUNNER_TEMP/vst3sdk"
+          git init -q "$src"
+          cd "$src"
+          git remote add origin https://github.com/steinbergmedia/vst3sdk.git
+          git fetch -q --depth 1 origin "$VST3_SDK_COMMIT"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$VST3_SDK_COMMIT"
+          git submodule update -q --init --depth 1 base cmake pluginterfaces public.sdk vstgui4
+          generator=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            # VSTGUI makes its warnings errors and uses what the newer Xcode deprecates
+            # (wstring_convert). Deprecations stay warnings in this SDK build.
+            quiet="-Wno-error=deprecated -Wno-error=deprecated-declarations"
+            generator=(-G Xcode "-DCMAKE_CXX_FLAGS=$quiet" "-DCMAKE_OBJCXX_FLAGS=$quiet")
+          fi
+          cmake -S . -B build "${generator[@]}" -DCMAKE_BUILD_TYPE=Release \
+            -DSMTG_CREATE_PLUGIN_LINK=OFF -DSMTG_RUN_VST_VALIDATOR=OFF \
+            -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=OFF
+          cmake --build build --config Release --parallel 4 \
+            --target again adelay note-expression-synth host-checker
+          mkdir -p "$RUNNER_TEMP/vst3-sdk-plugins"
+          for name in again adelay note-expression-synth host-checker; do
+            module=$(find build/VST3 -name "$name.vst3" -prune -print | head -n 1)
+            test -n "$module"
+            cp -R "$module" "$RUNNER_TEMP/vst3-sdk-plugins/"
+          done
+      - name: Host the VST3 SDK examples
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          OW_VST3_SDK_PLUGINS="$RUNNER_TEMP/vst3-sdk-plugins" \
+            cargo test -p ow-plugin-host --locked --test vst3 sdk_ -- --nocapture --test-threads=1 |
+            tee sdk-tests.log
+          ran=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' sdk-tests.log)
+          if [ "${ran:-0}" -lt 4 ]; then
+            echo "::error::Fewer than 4 sdk_ tests ran (${ran:-0})."
+            exit 1
+          fi
+
+  # Licenses of every platform's dependency graph (deny.toml): GPL, LGPL and AGPL are rejected.
+
+  plugins:
+    needs: [candidate, detect]
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.rust == 'true' && needs.candidate.outputs.plugin_validation == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            clap_validator: ubuntu-22.04
+            clap_validator_sha256: 49edadcfb407ea0dd946ce418300e853fbd2660fa4b0d00e4f19ff8eef24ad90
+          - os: windows-latest
+            clap_validator: windows
+            clap_validator_sha256: d935c3af0a45c3911ea2e900f4aa5d6709dac82bb485f0c4ce28648ab2cd0c10
+          - os: macos-latest
+            clap_validator: macos-universal
+            clap_validator_sha256: bbec8cd7d18274e549d5d8c12ece3cec54be966129388dd2e742b9957f2ba9f1
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      # free-audio/clap-validator release 0.4.1 (commit 152b9823e992d782c5c1fd33bca0295478b919aa).
+      CLAP_VALIDATOR: clap-validator-0.4.1-127-g152b982-${{ matrix.clap_validator }}
+      # steinbergmedia/vst3sdk 3.8.1.
+      VST3_SDK_SHA: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - if: runner.os == 'Linux'
+        run: bash scripts/ci/install-linux-deps.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: plugins
+      - name: Bundle every plugin
+        run: cargo xtask bundle-plugins
+      - name: Fetch clap-validator
+        env:
+          SHA256: ${{ matrix.clap_validator_sha256 }}
+        run: |
+          zip="$RUNNER_TEMP/clap-validator.zip"
+          curl -fsSL --retry 5 -o "$zip" \
+            "https://github.com/free-audio/clap-validator/releases/download/0.4.1/$CLAP_VALIDATOR.zip"
+          echo "$SHA256  $zip" | if command -v sha256sum > /dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi
+          mkdir "$RUNNER_TEMP/clap-validator"
+          if [ "$RUNNER_OS" = Windows ]; then
+            "$SYSTEMROOT/System32/tar.exe" -xf "$zip" -C "$RUNNER_TEMP/clap-validator"
+          else
+            unzip -q "$zip" -d "$RUNNER_TEMP/clap-validator"
+          fi
+          # The Linux and macOS archives hold a .tar.gz with the program in it.
+          for inner in "$RUNNER_TEMP"/clap-validator/*.tar.gz; do
+            [ -e "$inner" ] || continue
+            tar -xzf "$inner" -C "$RUNNER_TEMP/clap-validator"
+          done
+      - name: Build the VST3 SDK validator
+        # The validator is configured whatever the hosting examples option says; leaving the
+        # examples off skips the SDK's editor host, which needs gtkmm on Linux.
+        run: |
+          sdk="$RUNNER_TEMP/vst3sdk"
+          git init -q "$sdk"
+          git -C "$sdk" fetch -q --depth 1 https://github.com/steinbergmedia/vst3sdk.git "$VST3_SDK_SHA"
+          git -C "$sdk" checkout -q FETCH_HEAD
+          git -C "$sdk" remote add origin https://github.com/steinbergmedia/vst3sdk.git
+          git -C "$sdk" submodule update -q --init --depth 1 base cmake pluginterfaces public.sdk
+          cmake -S "$sdk" -B "$sdk/build" -DCMAKE_BUILD_TYPE=Release \
+            -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF \
+            -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=OFF -DSMTG_RUN_VST_VALIDATOR=OFF
+          cmake --build "$sdk/build" --config Release --target validator --parallel
+      - name: Validate every plugin
+        run: |
+          clap="$(find "$RUNNER_TEMP/clap-validator" -type f \( -name clap-validator -o -name clap-validator.exe \) | head -n 1)"
+          vst3="$(find "$RUNNER_TEMP/vst3sdk/build" -type f \( -name validator -o -name validator.exe \) | head -n 1)"
+          if [ -z "$clap" ] || [ -z "$vst3" ]; then
+            echo "::error::Validator not found (clap-validator: ${clap:-missing}, VST3 validator: ${vst3:-missing})."
+            find "$RUNNER_TEMP/clap-validator" -type f
+            exit 1
+          fi
+          chmod +x "$clap" "$vst3"
+          failed=()
+          count=0
+          while IFS= read -r name; do
+            count=$((count + 1))
+            echo "::group::$name"
+            if [ "$RUNNER_OS" = macOS ]; then
+              for format in clap vst3; do
+                codesign --verify --deep --strict --verbose=2 "target/bundled/$name.$format" || failed+=("$name.$format signature")
+              done
+            fi
+            "$clap" validate "target/bundled/$name.clap" || failed+=("$name.clap")
+            "$vst3" "target/bundled/$name.vst3" || failed+=("$name.vst3")
+            echo "::endgroup::"
+            echo "validated $name"
+          done < <(cargo xtask plugin-names | tr -d '\r')
+          if [ "$count" -eq 0 ] || [ "${#failed[@]}" -gt 0 ]; then
+            printf '::error::failed: %s\n' "${failed[@]:-no plugins found}"
+            exit 1
+          fi
+
+  # The Audio Units, built and packaged by the scripts build.yml uses, then validated from the zip.
+
+  auval:
+    needs: [candidate, detect]
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.rust == 'true' && needs.candidate.outputs.au_validation == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: auval
+      - name: Package plugins
+        run: bash scripts/ci/bundle-plugins.sh macos-universal 0.1.0
+      - name: Validate the Audio Units
+        run: bash plugins/au-wrapper/verify-zip.sh release-dist/OpenWave-Plugins-0.1.0-macos-universal.zip
+
+
   # Work lands on experimental; main only takes experimental, once it has been released there.
   source:
     name: source branch
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -167,20 +542,83 @@ jobs:
           HEAD: ${{ github.head_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$BASE" = main ] && { [ "$HEAD" != experimental ] || [ "$HEAD_REPO" != "$REPO" ]; }; then
-            echo "::error::Pull requests into main must come from experimental. Target experimental instead."
+          set -euo pipefail
+          if [ "$BASE" != main ]; then exit 0; fi
+          if [ "$HEAD_REPO" != "$REPO" ]; then
+            echo '::error::Pull requests into main must come from this repository.'
+            exit 1
+          fi
+          if [ "$HEAD" = experimental ]; then exit 0; fi
+          if [ "$HEAD" != ci/bootstrap-tested-promotion ]; then
+            echo '::error::Pull requests into main must come from experimental, except for the exact reviewed bootstrap branch.'
+            exit 1
+          fi
+          actual=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename' | sort)
+          expected=$(printf '%s\n' \
+            .github/workflows/ci.yml \
+            .github/workflows/promote.yml \
+            docs/promotion.md \
+            docs/releasing.md \
+            scripts/ci/promote.mjs \
+            scripts/ci/promote.test.mjs | sort)
+          if [ "$actual" != "$expected" ]; then
+            echo '::error::Bootstrap PR must change exactly the six reviewed promotion paths.'
+            printf 'Actual paths:\n%s\nExpected paths:\n%s\n' "$actual" "$expected"
             exit 1
           fi
 
   gate:
     name: CI gate
     if: always()
-    needs: [detect, docs, workflows, rust, deny, web, source]
+    needs: [candidate, detect, source-inventory, docs, workflows, promotion-fixtures, rust, vst3-sdk, deny, plugins, auval, web, source]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Fail if any check failed
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
-      - run: echo "All required checks passed or were not applicable."
+      - name: Enforce detector and candidate source inventory
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          FULL: ${{ needs.detect.outputs.full }}
+          RUST: ${{ needs.detect.outputs.rust }}
+          WEB: ${{ needs.detect.outputs.web }}
+          VST3: ${{ needs.candidate.outputs.vst3_sdk }}
+          PLUGINS: ${{ needs.candidate.outputs.plugin_validation }}
+          AU: ${{ needs.candidate.outputs.au_validation }}
+        run: |
+          set -euo pipefail
+          for state in "$FULL" "$RUST" "$WEB" "$VST3" "$PLUGINS" "$AU"; do
+            test "$state" = true || test "$state" = false
+          done
+          require() { test "$(jq -r --arg id "$1" '.[$id].result // "missing"' <<< "$NEEDS_JSON")" = "$2" || { echo "::error::$1 must be $2."; exit 1; }; }
+          for id in candidate detect source-inventory docs workflows promotion-fixtures source; do require "$id" success; done
+          expected() { if [ "$1" = true ] && [ "$2" = true ]; then echo success; else echo skipped; fi; }
+          expected_source() { if [ "$FULL" = true ] && [ "$RUST" = true ] && [ "$1" = true ]; then echo success; else echo skipped; fi; }
+          require rust "$(expected "$FULL" "$RUST")"
+          require deny "$(expected "$FULL" "$RUST")"
+          require web "$(expected "$FULL" "$WEB")"
+          require vst3-sdk "$(expected_source "$VST3")"
+          require plugins "$(expected_source "$PLUGINS")"
+          require auval "$(expected_source "$AU")"
+          echo 'All enabled checks passed; disabled groups were explicitly skipped.'
+
+  promotion-proof:
+    name: promotion proof pr=${{ inputs.promotion_pr }} head=${{ inputs.promotion_head }} base=${{ inputs.promotion_base }} merge=${{ inputs.promotion_merge_sha }} tree=${{ inputs.promotion_tree }}
+    if: always() && inputs.promotion_pr != '' && needs.gate.result == 'success'
+    needs: [candidate, detect, source-inventory, docs, workflows, promotion-fixtures, rust, vst3-sdk, deny, plugins, auval, web, source, gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Confirm trusted main proof context
+        env:
+          REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
+          ENABLED: ${{ needs.candidate.outputs.enabled }}
+          GATE: ${{ needs.gate.result }}
+        run: |
+          set -euo pipefail
+          test "$REF" = refs/heads/main
+          test "$EVENT" = workflow_dispatch
+          test "$ENABLED" = true
+          test "$GATE" = success
