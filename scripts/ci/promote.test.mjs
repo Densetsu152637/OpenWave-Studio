@@ -83,7 +83,7 @@ test('routes only main candidates through heavy CI and makes the gate enforce it
   assert.match(ciWorkflow, /CXXFLAGS="\/I\$CPAL_ASIO_DIR"/)
   const guardedPaths = ciWorkflow.match(/expected=\$\(printf '%s\\n' \\\n([\s\S]*?) \| sort\)/)
   assert.ok(guardedPaths, 'bootstrap path allowlist must remain present')
-  assert.deepEqual(guardedPaths[1].split('\n').map((line) => line.trim().replace(/\\$/, '')).filter(Boolean), bootstrapPaths)
+  assert.deepEqual(guardedPaths[1].split('\n').map((line) => line.trim().replace(/\\$/, '').trim()).filter(Boolean), bootstrapPaths)
 })
 
 test('classifies renamed SDK test markers and rejects partial or ambiguous families', () => {
