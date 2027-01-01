@@ -104,6 +104,7 @@ export async function runPromotion(event, deps) {
     const exactById = new Map()
     for (const run of runs) {
       if (!isExactRun(run, tips.main)) continue
+      if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) fail('invalid_run_attempt', 'Exact CI run has no valid current attempt number.')
       const jobs = await deps.github.getWorkflowRunJobs(run.id)
       if (!jobs.some((job) => job.name === proofName(tuple))) continue
       const prior = exactById.get(run.id)
