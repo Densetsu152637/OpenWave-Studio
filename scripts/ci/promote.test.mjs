@@ -159,10 +159,28 @@ test('resolves only a successful default-branch workflow_run for the exact merge
   for (const [name, changed] of [
     ['wrong branch', { head_branch: 'main' }],
     ['failed CI', { conclusion: 'failure' }],
+    ['forged workflow name', { name: 'untrusted CI' }],
+    ['wrong upstream event', { event: 'workflow_dispatch' }],
+    ['foreign workflow repository', { repository: { full_name: 'fork/repo' } }],
     ['fork', { head_repository: { full_name: 'fork/repo' } }],
   ]) await t.test(name, async () => assert.rejects(resolveMergedSource({ ...event, workflow_run: { ...event.workflow_run, ...changed } }, client, repo)))
+  await t.test('unmerged associated PR is a safe no-op', async () => assert.equal(await resolveMergedSource(event, { getPullRequestsForCommit: async () => [{ ...pull, merged: false, state: 'open' }] }, repo), null))
   await t.test('no associated merged PR is a safe no-op', async () => assert.equal(await resolveMergedSource(event, { getPullRequestsForCommit: async () => [] }, repo), null))
   await t.test('ambiguous associated merged PRs fail closed', async () => assert.rejects(resolveMergedSource(event, { getPullRequestsForCommit: async () => [pull, { ...pull, number: 10 }] }, repo), (error) => error.code === 'duplicate_source'))
+})
+
+test('live source PR must still be merged, same-repository and target experimental before promotion effects', async (t) => {
+  const cases = [
+    ['unmerged now', (f) => { f.state.source = { ...f.state.source, merged: false } }],
+    ['changed merge commit', (f) => { f.state.source = { ...f.state.source, merge_commit_sha: sha('4') } }],
+    ['changed base', (f) => { f.state.source = { ...f.state.source, base: { ...f.state.source.base, ref: 'main' } } }],
+    ['forked live head', (f) => { f.state.source = { ...f.state.source, head: { ...f.state.source.head, repo: { full_name: 'fork/repo' } } } }],
+  ]
+  for (const [name, mutate] of cases) await t.test(name, async () => {
+    const f = promotionFixture(); mutate(f)
+    await assert.rejects(runPromotion(f.event, f.deps), (error) => error.code === 'stale_source')
+    assert.equal(f.calls.length, 0)
+  })
 })
 
 test('an active duplicate proof run makes an otherwise successful proof ambiguous', async () => {
