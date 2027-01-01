@@ -533,7 +533,6 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           GATE: CI gate
-          PROMOTION_PROOF_JOB: promotion proof pr=${{ inputs.promotion_pr }} head=${{ inputs.promotion_head }} base=${{ inputs.promotion_base }} merge=${{ inputs.promotion_merge_sha }} tree=${{ inputs.promotion_tree }}
           FULL_CI: ${{ needs.detect.outputs.full }}
           RUST_ENABLED: ${{ needs.detect.outputs.rust }}
           WEB_ENABLED: ${{ needs.detect.outputs.web }}
@@ -546,6 +545,7 @@ jobs:
           conditional=("rust (ubuntu-22.04)" "rust (windows-latest)" "rust (macos-latest)" \
             "VST3 SDK examples (ubuntu-22.04)" "VST3 SDK examples (windows-latest)" "VST3 SDK examples (macos-latest)" \
             deny "plugins (ubuntu-22.04)" "plugins (windows-latest)" "plugins (macos-latest)" auval web)
+          summaries=(rust web auval "VST3 SDK examples" plugins deny)
           if [ "$FULL_CI" = true ]; then
             if [ "$RUST_ENABLED" = true ]; then expected+=("${conditional[@]:0:11}"); fi
             if [ "$WEB_ENABLED" = true ]; then expected+=(web); fi
@@ -561,7 +561,22 @@ jobs:
           done
           while IFS=$'\t' read -r name result; do
             [ -n "$name" ] || continue
-            if [ "$name" = "$PROMOTION_PROOF_JOB" ]; then continue; fi
+            case "$name" in
+              "promotion proof pr="*) continue ;;
+            esac
+            is_summary=false
+            for summary in "${summaries[@]}"; do
+              if [ "$name" = "$summary" ]; then is_summary=true; break; fi
+            done
+            if [ "$is_summary" = true ]; then
+              summary_required=false
+              if [ "$FULL_CI" = true ] && [ "$RUST_ENABLED" = true ] && [ "$name" != web ]; then summary_required=true; fi
+              if [ "$FULL_CI" = true ] && [ "$WEB_ENABLED" = true ] && [ "$name" = web ]; then summary_required=true; fi
+              if [ "$summary_required" = true ] && [ "$result" = success ]; then continue; fi
+              if [ "$summary_required" != true ] && [ "$result" = skipped ]; then continue; fi
+              echo "::error::Unexpected conditional summary result: $name: $result"
+              exit 1
+            fi
             allowed=false
             for maybe_skipped in "${conditional[@]}"; do
               if [ "$name" = "$maybe_skipped" ]; then allowed=true; break; fi
