@@ -262,7 +262,20 @@ jobs:
         timeout-minutes: 20
         env:
           LIBCLANG_PATH: 'C:/Program Files/LLVM/bin'
-        run: cargo build -p ow-io --features asio --locked
+          ASIO_SDK_URL: https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip
+          ASIO_SDK_SHA256: d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/asio-sdk.zip" "$ASIO_SDK_URL"
+          echo "$ASIO_SDK_SHA256  $RUNNER_TEMP/asio-sdk.zip" | sha256sum -c -
+          # Windows' tar (bsdtar) reads zip archives; the archive's top folder is ASIOSDK.
+          "$SYSTEMROOT/System32/tar.exe" -xf "$RUNNER_TEMP/asio-sdk.zip" -C "$RUNNER_TEMP"
+          test -f "$RUNNER_TEMP/ASIOSDK/host/pc/asiolist.h"
+          export CPAL_ASIO_DIR="$RUNNER_TEMP/ASIOSDK"
+          # asio-sys lists the SDK's subdirectories but omits its root; this header includes
+          # host/pc/asiolist.h by its SDK-relative path for bindgen and the C++ helper build.
+          export BINDGEN_EXTRA_CLANG_ARGS="-I$CPAL_ASIO_DIR"
+          export CXXFLAGS="/I$CPAL_ASIO_DIR"
+          cargo build -p ow-io --features asio --locked
       # Engine stage 6: the RT-safety suite again with eight DSP workers (allocation guard on
       # every worker and the callback thread).
       - name: RT safety with 8 DSP workers

@@ -32,7 +32,7 @@ const successful = (source = {}) => {
   const jobs = required.map((baseName) => {
     const name = baseName.startsWith('source inventory ') ? inventory : baseName
     const isSkipped = (name.startsWith('rust (') || name === 'deny') && !rust || name === 'web' && !web ||
-      name.startsWith('VST3 SDK examples (') && !enabled.vst3 || name.startsWith('plugins (') && !enabled.plugins || name === 'auval' && !enabled.au)
+      name.startsWith('VST3 SDK examples (') && !enabled.vst3 || name.startsWith('plugins (') && !enabled.plugins || name === 'auval' && !enabled.au
     return { name, status: 'completed', conclusion: isSkipped ? 'skipped' : 'success' }
   })
   return [
@@ -63,6 +63,10 @@ test('routes only main candidates through heavy CI and makes the gate enforce it
   assert.match(ciWorkflow, /Enforce detector and candidate source inventory/)
   assert.match(ciWorkflow, /promotion proof pr=\$\{\{ inputs\.promotion_pr \}\} head=/)
   assert.match(ciWorkflow, /test "\$EVENT" = workflow_dispatch/)
+  assert.match(ciWorkflow, /ASIO_SDK_URL: https:\/\/download\.steinberg\.net\/sdk_downloads\/ASIO-SDK_2\.3\.4_2025-10-15\.zip/)
+  assert.match(ciWorkflow, /ASIO_SDK_SHA256: d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca/)
+  assert.match(ciWorkflow, /BINDGEN_EXTRA_CLANG_ARGS="-I\$CPAL_ASIO_DIR"/)
+  assert.match(ciWorkflow, /CXXFLAGS="\/I\$CPAL_ASIO_DIR"/)
   const guardedPaths = ciWorkflow.match(/expected=\$\(printf '%s\\n' \\\n([\s\S]*?) \| sort\)/)
   assert.ok(guardedPaths, 'bootstrap path allowlist must remain present')
   assert.deepEqual(guardedPaths[1].split('\n').map((line) => line.trim().replace(/\\$/, '')).filter(Boolean), bootstrapPaths)
