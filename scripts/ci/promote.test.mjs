@@ -6,7 +6,7 @@ import { assertTrustedMainHelper, collectPages, proofName, promotionRunTitle, re
 const sha = (digit) => digit.repeat(40)
 const tuple = { promotion_pr: '42', promotion_head: sha('1'), promotion_base: sha('2'), promotion_merge_sha: sha('4'), promotion_tree: sha('3') }
 const workflowHead = sha('c')
-const ciWorkflow = await readFile(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8')
+const ciWorkflow = (await readFile(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8')).replace(/\r\n/g, '\n')
 const required = [
   'promotion candidate', 'detect', 'docs', 'workflows', 'promotion fixtures (ubuntu-latest)', 'promotion fixtures (windows-latest)', 'source branch', 'rust (ubuntu-22.04)', 'rust (windows-latest)', 'rust (macos-latest)',
   'VST3 SDK examples (ubuntu-22.04)', 'VST3 SDK examples (windows-latest)', 'VST3 SDK examples (macos-latest)',
