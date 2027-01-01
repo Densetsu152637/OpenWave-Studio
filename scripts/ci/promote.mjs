@@ -97,26 +97,31 @@ export async function runPromotion(event, deps) {
   const dispatchedAt = deps.now()
   await deps.github.dispatchWorkflow({ workflow: 'ci.yml', ref: 'main', inputs: tuple })
   let proofRun
+  let expectedRunId
+  let highestAttempt = 0
   for (let i = 0; i < deps.polls; i += 1) {
     const runs = await deps.github.listWorkflowRuns({ workflow: 'ci.yml', event: 'workflow_dispatch', branch: 'main', createdAfter: dispatchedAt })
-    const found = []
-    const activeExact = []
-    const failedExact = []
+    const exactById = new Map()
     for (const run of runs) {
       if (!isExactRun(run, tips.main)) continue
       const jobs = await deps.github.getWorkflowRunJobs(run.id)
       if (!jobs.some((job) => job.name === proofName(tuple))) continue
-      if (run.status !== 'completed') activeExact.push(run)
-      else if (await verifyRun(run, tuple, tips.main, deps.github)) found.push(run)
-      else failedExact.push(run)
+      const prior = exactById.get(run.id)
+      if (prior && prior.run_attempt === run.run_attempt) fail('duplicate_proof', `CI run ${run.id} returned duplicate attempt ${run.run_attempt}.`)
+      if (!prior || run.run_attempt > prior.run_attempt) exactById.set(run.id, run)
     }
-    if (activeExact.length > 1 || (activeExact.length > 0 && found.length > 0)) fail('duplicate_proof', 'Concurrent exact CI proof runs are ambiguous.')
-    if (found.length > 1) fail('duplicate_proof', 'More than one exact successful CI proof exists.')
-    if (found.length === 1) { proofRun = found[0]; break }
-    if (activeExact.length === 0 && failedExact.length > 0) fail('failed_proof', `Exact CI proof run ${failedExact.at(-1).id} completed without the full required job evidence.`)
+    if (exactById.size > 1) fail('duplicate_proof', 'Distinct CI workflow runs carry the exact promotion tuple.')
+    const current = [...exactById.values()][0]
+    if (current) {
+      if (expectedRunId !== undefined && current.id !== expectedRunId) fail('duplicate_proof', 'A second CI workflow run replaced the original promotion run.')
+      if (current.run_attempt < highestAttempt) fail('stale_proof', 'CI workflow run attempt moved backwards.')
+      expectedRunId = current.id
+      highestAttempt = Math.max(highestAttempt, current.run_attempt)
+      if (await verifyRun(current, tuple, tips.main, deps.github)) { proofRun = current; break }
+    }
     await deps.sleep(deps.pollDelay)
   }
-  if (!proofRun) fail('proof_timeout', 'No exact successful full CI proof arrived before timeout.')
+  if (!proofRun) fail('proof_timeout', expectedRunId === undefined ? 'No exact full CI proof run arrived before timeout.' : `CI run ${expectedRunId} did not produce a successful latest attempt before timeout.`)
   const latestTips = await deps.github.getBranchHeads()
   const latest = await deps.github.getPullRequest(prepared.number)
   const latestCandidate = latest?.merge_commit_sha ? await deps.github.getCommit(latest.merge_commit_sha) : null

@@ -10,7 +10,7 @@ The writer accepts only the exact CI workflow dispatch run on trusted `main`, wi
 
 ## Failure and recovery
 
-An identical branch tree returns `no_change`. Existing unique promotion pull requests are reused. Any stale identity, duplicate candidate, changed base/head/tree, missing or failed proof, or merge race stops without merging. A later source event can dispatch a fresh serialized CI attempt; only its exact successful proof can qualify. No tags, releases, deployments, bypasses, or background merges are created.
+An identical branch tree returns `no_change`. Existing unique promotion pull requests are reused. Any stale identity, duplicate candidate, changed base/head/tree, missing or failed proof, or merge race stops without merging. A CI retry must rerun the original workflow run ID, which creates a higher `run_attempt`; only that run's latest successful attempt can qualify. A second distinct dispatch run carrying the same exact tuple is ambiguous and blocks promotion. If the tuple is stale, recover with a new experimental source tip and candidate tuple. No tags, releases, deployments, bypasses, or background merges are created.
 
 ## Bootstrap
 

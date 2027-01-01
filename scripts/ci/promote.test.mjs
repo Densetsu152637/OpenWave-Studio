@@ -137,12 +137,19 @@ test('no tree change does not dispatch or merge', async () => {
 
 test('same-second admission selects only the serialized latest successful exact proof', async () => {
   const f = promotionFixture()
-  f.state.runs = [{ ...f.state.runs[0], id: 98, conclusion: 'failure', created_at: '1970-01-01T00:00:02.000Z' }, { ...f.state.runs[0], created_at: '1970-01-01T00:00:02.600Z' }]
+  f.state.runs = [{ ...f.state.runs[0], run_attempt: 1, conclusion: 'failure', created_at: '1970-01-01T00:00:02.000Z' }, { ...f.state.runs[0], run_attempt: 2, created_at: '1970-01-01T00:00:02.600Z' }]
   const result = await runPromotion(f.event, f.deps)
   assert.equal(result.status, 'merged')
 })
 
-test('duplicate exact proof runs fail closed', async () => {
+test('a successful earlier attempt cannot override the current higher failed attempt', async () => {
+  const f = promotionFixture()
+  f.state.runs = [{ ...f.state.runs[0], run_attempt: 1, created_at: '1970-01-01T00:00:02.000Z' }, { ...f.state.runs[0], run_attempt: 2, conclusion: 'failure', created_at: '1970-01-01T00:00:02.600Z' }]
+  await assert.rejects(runPromotion(f.event, f.deps), (error) => error.code === 'proof_timeout')
+  assert.equal(f.calls.some(([kind]) => kind === 'merge'), false)
+})
+
+test('a second distinct run ID for the exact tuple fails closed', async () => {
   const f = promotionFixture()
   f.state.runs = [...f.state.runs, { ...f.state.runs[0], id: 100 }]
   await assert.rejects(runPromotion(f.event, f.deps), (error) => error.code === 'duplicate_proof')
