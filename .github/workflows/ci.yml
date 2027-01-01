@@ -115,8 +115,9 @@ jobs:
             test "$(jq -r '.sha' <<< "$file")" = "$vst3_blob"
             encoded=$(jq -r '.content' <<< "$file" | tr -d '\n')
             source=$(printf '%s' "$encoded" | base64 --decode)
-            sdk_count=$(printf '%s\n' "$source" | awk '/^fn sdk_[[:alnum:]_]+\(/ { count += 1 } END { print count + 0 }')
-            sdk_unique=$(printf '%s\n' "$source" | sed -nE 's/^fn (sdk_[[:alnum:]_]+)\(.*/\1/p' | sort -u | awk 'NF { count += 1 } END { print count + 0 }')
+            sdk_names=$(printf '%s\n' "$source" | awk '/^[[:space:]]*(pub([[:space:]]*\([^)]*\))?[[:space:]]+|async[[:space:]]+|unsafe[[:space:]]+|const[[:space:]]+|extern([[:space:]]+"[^"]+")?[[:space:]]+)*fn[[:space:]]+sdk_[[:alnum:]_]+[[:space:]]*\(/ { line = $0; sub(/^.*fn[[:space:]]+/, "", line); sub(/[[:space:]]*\(.*/, "", line); print line }')
+            sdk_count=$(printf '%s\n' "$sdk_names" | awk 'NF { count += 1 } END { print count + 0 }')
+            sdk_unique=$(printf '%s\n' "$sdk_names" | sort -u | awk 'NF { count += 1 } END { print count + 0 }')
             if [ "$sdk_count" != "$sdk_unique" ]; then echo '::error::VST3 SDK test source has duplicate markers.'; exit 1; fi
             if [ "$sdk_count" = 0 ]; then vst3_sdk=false; elif [ "$sdk_count" -lt 4 ]; then echo '::error::VST3 SDK test source is partial.'; exit 1; else vst3_sdk=true; fi
           fi
