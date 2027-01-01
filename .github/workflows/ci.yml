@@ -1,4 +1,6 @@
 name: CI
+run-name: >-
+  ${{ inputs.promotion_pr != '' && format('CI promotion pr={0} head={1} base={2} merge={3} tree={4}', inputs.promotion_pr, inputs.promotion_head, inputs.promotion_base, inputs.promotion_merge_sha, inputs.promotion_tree) || format('CI {0} {1}', github.event_name, github.ref) }}
 
 on:
   pull_request:
@@ -6,6 +8,28 @@ on:
   push:
     branches: [main, experimental]
   merge_group:
+  workflow_dispatch:
+    inputs:
+      promotion_pr:
+        description: Promotion pull request number
+        required: false
+        type: string
+      promotion_head:
+        description: Expected experimental head SHA
+        required: false
+        type: string
+      promotion_base:
+        description: Expected main base SHA
+        required: false
+        type: string
+      promotion_tree:
+        description: Expected synthetic merge tree SHA
+        required: false
+        type: string
+      promotion_merge_sha:
+        description: Expected synthetic merge commit SHA
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -15,26 +39,89 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  candidate:
+    name: promotion candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      checkout_sha: ${{ steps.resolve.outputs.checkout_sha }}
+      enabled: ${{ steps.resolve.outputs.enabled }}
+    steps:
+      - id: resolve
+        name: Validate the exact promotion tuple
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ inputs.promotion_pr }}
+          EXPECTED_HEAD: ${{ inputs.promotion_head }}
+          EXPECTED_BASE: ${{ inputs.promotion_base }}
+          EXPECTED_TREE: ${{ inputs.promotion_tree }}
+          EXPECTED_MERGE: ${{ inputs.promotion_merge_sha }}
+          EVENT_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ -z "$PR" ]; then
+            if [ -n "$EXPECTED_HEAD$EXPECTED_BASE$EXPECTED_TREE$EXPECTED_MERGE" ]; then
+              echo '::error::Promotion tuple fields require promotion_pr.'
+              exit 1
+            fi
+            echo "checkout_sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            echo 'enabled=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$PR" =~ ^[1-9][0-9]*$ ]]
+          [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$EXPECTED_BASE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$EXPECTED_MERGE" =~ ^[0-9a-f]{40}$ ]]
+          test "$EVENT_REF" = refs/heads/main
+          pr=$(gh api "repos/$REPO/pulls/$PR")
+          test "$(jq -r '.state' <<< "$pr")" = open
+          test "$(jq -r '.draft' <<< "$pr")" = false
+          test "$(jq -r '.head.ref' <<< "$pr")" = experimental
+          test "$(jq -r '.base.ref' <<< "$pr")" = main
+          test "$(jq -r '.head.repo.full_name' <<< "$pr")" = "$REPO"
+          test "$(jq -r '.base.repo.full_name' <<< "$pr")" = "$REPO"
+          test "$(jq -r '.head.sha' <<< "$pr")" = "$EXPECTED_HEAD"
+          test "$(jq -r '.base.sha' <<< "$pr")" = "$EXPECTED_BASE"
+          test "$(gh api "repos/$REPO/branches/experimental" --jq '.commit.sha')" = "$EXPECTED_HEAD"
+          test "$(gh api "repos/$REPO/branches/main" --jq '.commit.sha')" = "$EXPECTED_BASE"
+          merge_sha=$(jq -r '.merge_commit_sha // empty' <<< "$pr")
+          [[ "$merge_sha" =~ ^[0-9a-f]{40}$ ]]
+          test "$merge_sha" = "$EXPECTED_MERGE"
+          tree=$(gh api "repos/$REPO/commits/$merge_sha" --jq '.commit.tree.sha')
+          test "$tree" = "$EXPECTED_TREE"
+          echo "checkout_sha=$merge_sha" >> "$GITHUB_OUTPUT"
+          echo 'enabled=true' >> "$GITHUB_OUTPUT"
+
   detect:
+    needs: candidate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      full: ${{ github.ref == 'refs/heads/main' || github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main' }}
       rust: ${{ steps.detect.outputs.rust }}
       web: ${{ steps.detect.outputs.web }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
       - id: detect
         run: bash scripts/ci/detect.sh
 
   docs:
+    needs: candidate
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
       - uses: DavidAnson/markdownlint-cli2-action@696eb3f2509270d7b882d2aa68347bc676e7af34 # v25.0.0
         with:
           globs: "**/*.md"
@@ -43,20 +130,39 @@ jobs:
         run: python3 scripts/ci/check-links.py .
 
   workflows:
+    needs: candidate
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
       - name: actionlint
         uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
         with:
           args: -color
 
+  promotion-fixtures:
+    needs: candidate
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    name: promotion fixtures (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
+      - name: Promotion contract fixtures
+        run: node --test scripts/ci/promote.test.mjs
+
   rust:
-    needs: detect
-    if: needs.detect.outputs.rust == 'true'
+    needs: [candidate, detect]
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -70,6 +176,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -149,8 +256,8 @@ jobs:
   # The VST3 SDK's own example plugins, built from a pinned commit, hosted by ow-plugin-host.
   vst3-sdk:
     name: VST3 SDK examples
-    needs: detect
-    if: needs.detect.outputs.rust == 'true'
+    needs: [candidate, detect]
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -167,6 +274,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
@@ -224,14 +332,15 @@ jobs:
 
   # Licenses of every platform's dependency graph (deny.toml): GPL, LGPL and AGPL are rejected.
   deny:
-    needs: detect
-    if: needs.detect.outputs.rust == 'true'
+    needs: [candidate, detect]
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
       - uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2.1.3
         with:
           command: check licenses
@@ -239,8 +348,8 @@ jobs:
   # Every exported plugin, as built for release, against both plugin validators
   # (docs/plugins/export.md).
   plugins:
-    needs: detect
-    if: needs.detect.outputs.rust == 'true'
+    needs: [candidate, detect]
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -268,6 +377,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
@@ -343,14 +453,15 @@ jobs:
 
   # The Audio Units, built and packaged by the scripts build.yml uses, then validated from the zip.
   auval:
-    needs: detect
-    if: needs.detect.outputs.rust == 'true'
+    needs: [candidate, detect]
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.rust == 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
@@ -364,14 +475,15 @@ jobs:
         run: bash plugins/au-wrapper/verify-zip.sh release-dist/OpenWave-Plugins-0.1.0-macos-universal.zip
 
   web:
-    needs: detect
-    if: needs.detect.outputs.web == 'true'
+    needs: [candidate, detect]
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.candidate.outputs.checkout_sha }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -383,6 +495,7 @@ jobs:
   # Work lands on experimental; main only takes experimental, once it has been released there.
   source:
     name: source branch
+    needs: candidate
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -401,7 +514,7 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [detect, docs, workflows, rust, vst3-sdk, deny, plugins, auval, web, source]
+    needs: [candidate, detect, docs, workflows, promotion-fixtures, rust, vst3-sdk, deny, plugins, auval, web, source]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -420,18 +533,76 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           GATE: CI gate
+          FULL_CI: ${{ needs.detect.outputs.full }}
+          RUST_ENABLED: ${{ needs.detect.outputs.rust }}
+          WEB_ENABLED: ${{ needs.detect.outputs.web }}
         run: |
           set -euo pipefail
           jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
             --jq '.jobs[] | [.name, .conclusion // "unfinished"] | @tsv')
           others=$(awk -F '\t' -v gate="$GATE" 'NF && $1 != gate' <<< "$jobs")
-          if [ -z "$others" ]; then
-            echo "::error::GitHub listed no jobs for this run attempt."
-            exit 1
+          expected=("promotion candidate" detect docs workflows "promotion fixtures (ubuntu-latest)" "promotion fixtures (windows-latest)" "source branch")
+          conditional=("rust (ubuntu-22.04)" "rust (windows-latest)" "rust (macos-latest)" \
+            "VST3 SDK examples (ubuntu-22.04)" "VST3 SDK examples (windows-latest)" "VST3 SDK examples (macos-latest)" \
+            deny "plugins (ubuntu-22.04)" "plugins (windows-latest)" "plugins (macos-latest)" auval web)
+          summaries=(rust web auval "VST3 SDK examples" plugins deny)
+          if [ "$FULL_CI" = true ]; then
+            if [ "$RUST_ENABLED" = true ]; then expected+=("${conditional[@]:0:11}"); fi
+            if [ "$WEB_ENABLED" = true ]; then expected+=(web); fi
           fi
-          bad=$(awk -F '\t' '$2 != "success" && $2 != "skipped" { print $1 ": " $2 }' <<< "$others")
-          if [ -n "$bad" ]; then
-            while IFS= read -r line; do echo "::error::$line"; done <<< "$bad"
-            exit 1
-          fi
+          for wanted in "${expected[@]}"; do
+            match=$(awk -F '\t' -v wanted="$wanted" '$1 == wanted { count++; result=$2 } END { print count+0 "\t" result }' <<< "$others")
+            count=${match%%$'\t'*}
+            result=${match#*$'\t'}
+            if [ "$count" != 1 ] || [ "$result" != success ]; then
+              echo "::error::Expected one successful job named $wanted (found $count, ${result:-missing})."
+              exit 1
+            fi
+          done
+          while IFS=$'\t' read -r name result; do
+            [ -n "$name" ] || continue
+            case "$name" in
+              "promotion proof pr="*) continue ;;
+            esac
+            is_summary=false
+            for summary in "${summaries[@]}"; do
+              if [ "$name" = "$summary" ]; then is_summary=true; break; fi
+            done
+            if [ "$is_summary" = true ]; then
+              summary_required=false
+              if [ "$FULL_CI" = true ] && [ "$RUST_ENABLED" = true ] && [ "$name" != web ]; then summary_required=true; fi
+              if [ "$FULL_CI" = true ] && [ "$WEB_ENABLED" = true ] && [ "$name" = web ]; then summary_required=true; fi
+              if [ "$summary_required" = true ] && [ "$result" = success ]; then continue; fi
+              if [ "$summary_required" != true ] && [ "$result" = skipped ]; then continue; fi
+              echo "::error::Unexpected conditional summary result: $name: $result"
+              exit 1
+            fi
+            allowed=false
+            for maybe_skipped in "${conditional[@]}"; do
+              if [ "$name" = "$maybe_skipped" ]; then allowed=true; break; fi
+            done
+            if [ "$allowed" = true ] && [ "$result" = skipped ]; then continue; fi
+            found=false
+            for wanted in "${expected[@]}"; do
+              if [ "$name" = "$wanted" ]; then found=true; break; fi
+            done
+            if [ "$found" != true ]; then
+              echo "::error::Unexpected CI job result: $name: $result"
+              exit 1
+            fi
+          done <<< "$others"
       - run: echo "All required checks passed or were not applicable."
+
+  promotion-proof:
+    name: promotion proof pr=${{ inputs.promotion_pr }} head=${{ inputs.promotion_head }} base=${{ inputs.promotion_base }} merge=${{ inputs.promotion_merge_sha }} tree=${{ inputs.promotion_tree }}
+    if: always() && inputs.promotion_pr != ''
+    needs: [candidate, detect, docs, workflows, promotion-fixtures, rust, vst3-sdk, deny, plugins, auval, web, source, gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require the complete candidate check set
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          node -e 'const n=JSON.parse(process.env.NEEDS); for (const [id,j] of Object.entries(n)) { const ok=j.result==="success" || (j.result==="skipped" && ["rust","vst3-sdk","deny","plugins","auval","web"].includes(id)); if (!ok) { console.error(id + ": " + j.result); process.exitCode=1 } }'
