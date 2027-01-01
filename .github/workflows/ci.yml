@@ -115,8 +115,10 @@ jobs:
             test "$(jq -r '.sha' <<< "$file")" = "$vst3_blob"
             encoded=$(jq -r '.content' <<< "$file" | tr -d '\n')
             source=$(printf '%s' "$encoded" | base64 --decode)
-            sdk_count=$(printf '%s\n' "$source" | grep -Ec '^fn sdk_(again|adelay|note_expression_synth|host_checker)\(' || true)
-            if [ "$sdk_count" = 4 ]; then vst3_sdk=true; elif [ "$sdk_count" != 0 ]; then echo '::error::VST3 SDK test source is partial.'; exit 1; fi
+            sdk_count=$(printf '%s\n' "$source" | awk '/^fn sdk_[[:alnum:]_]+\(/ { count += 1 } END { print count + 0 }')
+            sdk_unique=$(printf '%s\n' "$source" | sed -nE 's/^fn (sdk_[[:alnum:]_]+)\(.*/\1/p' | sort -u | awk 'NF { count += 1 } END { print count + 0 }')
+            if [ "$sdk_count" != "$sdk_unique" ]; then echo '::error::VST3 SDK test source has duplicate markers.'; exit 1; fi
+            if [ "$sdk_count" = 0 ]; then vst3_sdk=false; elif [ "$sdk_count" -lt 4 ]; then echo '::error::VST3 SDK test source is partial.'; exit 1; else vst3_sdk=true; fi
           fi
           plugin_paths=(plugins/ow-plugins/Cargo.toml xtask/Cargo.toml xtask/src/main.rs scripts/ci/bundle-plugins.sh)
           plugin_count=$(count_paths "${plugin_paths[@]}")

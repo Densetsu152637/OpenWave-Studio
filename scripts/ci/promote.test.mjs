@@ -29,11 +29,27 @@ test('routes only main candidates through heavy CI and makes the gate enforce it
   }
   assert.match(ciWorkflow, /^  web:\n(?:(?!^  [a-z][a-z0-9-]*:\n)[\s\S])*?^    if: needs\.detect\.outputs\.full == 'true' && needs\.detect\.outputs\.web == 'true'/m)
   assert.match(ciWorkflow, /vst3_sdk: \$\{\{ steps\.resolve\.outputs\.vst3_sdk \}\}/)
+  assert.ok(ciWorkflow.includes("sdk_[[:alnum:]_]+\\("))
+  assert.ok(ciWorkflow.includes('sdk_unique='))
+  assert.match(ciWorkflow, /VST3 SDK test source has duplicate markers/)
   assert.match(ciWorkflow, /plugin_validation: \$\{\{ steps\.resolve\.outputs\.plugin_validation \}\}/)
   assert.match(ciWorkflow, /au_validation: \$\{\{ steps\.resolve\.outputs\.au_validation \}\}/)
   assert.match(ciWorkflow, /Enforce detector and candidate source inventory/)
   assert.match(ciWorkflow, /promotion proof pr=\$\{\{ inputs\.promotion_pr \}\} head=/)
   assert.match(ciWorkflow, /test "\$EVENT" = workflow_dispatch/)
+})
+
+test('classifies renamed SDK test markers and rejects partial or ambiguous families', () => {
+  const classify = (source) => {
+    const names = [...source.matchAll(/^fn (sdk_[A-Za-z0-9_]+)\(/gm)].map((match) => match[1])
+    if (new Set(names).size !== names.length) throw new Error('duplicate markers')
+    if (names.length === 0) return false
+    if (names.length < 4) throw new Error('partial SDK test source')
+    return true
+  }
+  assert.equal(classify('fn sdk_alpha() {}\nfn sdk_beta() {}\nfn sdk_gamma() {}\nfn sdk_delta() {}'), true)
+  assert.throws(() => classify('fn sdk_alpha() {}\nfn sdk_beta() {}\nfn sdk_gamma() {}'), /partial/)
+  assert.throws(() => classify('fn sdk_alpha() {}\nfn sdk_alpha() {}\nfn sdk_beta() {}\nfn sdk_gamma() {}'), /duplicate/)
 })
 
 function promotionFixture(overrides = {}) {
