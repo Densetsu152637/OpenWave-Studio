@@ -29,13 +29,22 @@ const successful = (source = {}) => {
     plugins: source.plugins ?? false,
     au: source.au ?? false,
   }
-  const jobs = required.map((baseName) => {
+  const matrixNames = { rust: 'rust', vst3: 'VST3 SDK examples', plugins: 'plugins' }
+  const selected = required.flatMap((name) => {
+    for (const [group, prefix] of Object.entries(matrixNames)) {
+      if (!enabled[group] && name.startsWith(`${prefix} (`)) {
+        return name.endsWith('(ubuntu-22.04)') ? [prefix] : []
+      }
+    }
+    return [name]
+  })
+  const jobs = selected.map((baseName) => {
     const name = baseName.startsWith('source inventory ') ? inventory : baseName
     const isSkipped = (
-      ((name.startsWith('rust (') || name === 'deny') && !rust) ||
+      ((name === 'rust' || name.startsWith('rust (') || name === 'deny') && !rust) ||
         (name === 'web' && !web) ||
-        (name.startsWith('VST3 SDK examples (') && !enabled.vst3) ||
-        (name.startsWith('plugins (') && !enabled.plugins) ||
+        ((name === 'VST3 SDK examples' || name.startsWith('VST3 SDK examples (')) && !enabled.vst3) ||
+        ((name === 'plugins' || name.startsWith('plugins (')) && !enabled.plugins) ||
         (name === 'auval' && !enabled.au)
     )
     return { name, status: 'completed', conclusion: isSkipped ? 'skipped' : 'success' }
@@ -58,7 +67,7 @@ test('routes only main candidates through heavy CI and makes the gate enforce it
   }
   assert.match(ciWorkflow, /^  web:\n(?:(?!^  [a-z][a-z0-9-]*:\n)[\s\S])*?^    if: needs\.detect\.outputs\.full == 'true' && needs\.detect\.outputs\.web == 'true'/m)
   assert.match(ciWorkflow, /vst3_sdk: \$\{\{ steps\.resolve\.outputs\.vst3_sdk \}\}/)
-  assert.ok(ciWorkflow.includes("sdk_[[:alnum:]_]+\\("))
+  assert.ok(ciWorkflow.includes("sdk_[[:alnum:]_]+[[:space:]]*\\("))
   assert.ok(ciWorkflow.includes('^[[:space:]]*(pub('))
   assert.ok(ciWorkflow.includes('async[[:space:]]+'))
   assert.ok(ciWorkflow.includes('sdk_unique='))
@@ -174,6 +183,9 @@ test('rejects missing, duplicate, failed and wrong proof evidence', async (t) =>
     ['failed Windows promotion fixtures', (jobs) => jobs.map((job) => job.name === 'promotion fixtures (windows-latest)' ? { ...job, conclusion: 'failure' } : job)],
     ['skipped Linux promotion fixtures', (jobs) => jobs.map((job) => job.name === 'promotion fixtures (ubuntu-latest)' ? { ...job, conclusion: 'skipped' } : job)],
     ['skipped Windows promotion fixtures', (jobs) => jobs.map((job) => job.name === 'promotion fixtures (windows-latest)' ? { ...job, conclusion: 'skipped' } : job)],
+    ['failed source inventory', (jobs) => jobs.map((job) => job.name.startsWith('source inventory ') ? { ...job, conclusion: 'failure' } : job)],
+    ['missing skipped matrix job', (jobs) => jobs.filter((job) => job.name !== 'VST3 SDK examples')],
+    ['successful disabled matrix job', (jobs) => jobs.map((job) => job.name === 'VST3 SDK examples' ? { ...job, conclusion: 'success' } : job)],
     ['skipped unconditional docs', (jobs) => jobs.map((job) => job.name === 'docs' ? { ...job, conclusion: 'skipped' } : job)],
     ['skipped required matrix leg', (jobs) => jobs.map((job) => job.name === 'rust (macos-latest)' ? { ...job, conclusion: 'skipped' } : job)],
     ['failed enabled plugin matrix leg', (jobs) => jobs.map((job) => job.name === 'plugins (windows-latest)' ? { ...job, conclusion: 'failure' } : job)],

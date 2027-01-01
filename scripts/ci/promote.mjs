@@ -63,7 +63,12 @@ function expectedJobs(inventoryName) {
   const enabled = { rust: rust === 'true', web: web === 'true', vst3: vst3 === 'true', plugins: plugins === 'true', au: au === 'true' }
   if ((enabled.vst3 || enabled.plugins || enabled.au) && !enabled.rust) return null
   const names = unconditionalJobs.map((name) => name === 'source inventory' ? inventoryName : name)
-  for (const [group, jobs] of Object.entries(conditionalJobs)) names.push(...jobs)
+  for (const [group, jobs] of Object.entries(conditionalJobs)) {
+    if (!enabled[group] && ['rust', 'vst3', 'plugins'].includes(group)) {
+      names.push({ rust: 'rust', vst3: 'VST3 SDK examples', plugins: 'plugins' }[group])
+      if (group === 'rust') names.push('deny')
+    } else names.push(...jobs)
+  }
   return { names, enabled }
 }
 const isTrustedCiRun = (run, workflowSha) => run && ['.github/workflows/ci.yml', '.github/workflows/ci.yml@refs/heads/main'].includes(run.path) && run.event === 'workflow_dispatch' && run.head_branch === 'main' && run.head_sha === workflowSha
@@ -133,7 +138,7 @@ export async function verifyRun(run, tuple, sourceSha, github) {
     if (matches.length !== 1) return false
     const job = matches[0]
     if (job.status !== 'completed') return false
-    if (unconditionalJobs.includes(name) || conditionalJobs.rust.includes(name) && expected.enabled.rust ||
+    if (name === inventories[0][0] || unconditionalJobs.includes(name) || conditionalJobs.rust.includes(name) && expected.enabled.rust ||
         conditionalJobs.web.includes(name) && expected.enabled.web ||
         conditionalJobs.vst3.includes(name) && expected.enabled.vst3 ||
         conditionalJobs.plugins.includes(name) && expected.enabled.plugins ||
