@@ -145,7 +145,10 @@ test('valid merged source dispatches the exact tuple then merges with the expect
 test('rejects a changed synthetic merge commit even when its tree is unchanged', async (t) => {
   await t.test('initial commit response SHA mismatch', async () => {
     const f = promotionFixture()
-    f.deps.github.getCommit = async (commit) => ({ sha: commit === sha('8') ? sha('d') : commit, tree: { sha: commit === sha('8') ? f.mergeTree : sha('b') } })
+    f.deps.github.getCommit = async (commit) => ({
+      sha: commit === sha('8') ? sha('d') : commit,
+      tree: { sha: commit === sha('8') ? f.mergeTree : commit === f.mainSha ? sha('a') : sha('b') },
+    })
     await assert.rejects(runPromotion(f.event, f.deps), (error) => error.code === 'missing_candidate_identity')
     assert.equal(f.calls.some(([kind]) => kind === 'merge'), false)
   })
@@ -158,7 +161,10 @@ test('rejects a changed synthetic merge commit even when its tree is unchanged',
       if (number === 42 && ++promotionReads > 1) return { ...pr, merge_commit_sha: sha('d') }
       return pr
     }
-    f.deps.github.getCommit = async (commit) => ({ sha: commit, tree: { sha: commit === sha('8') || commit === sha('d') ? f.mergeTree : sha('b') } })
+    f.deps.github.getCommit = async (commit) => ({
+      sha: commit,
+      tree: { sha: commit === sha('8') || commit === sha('d') ? f.mergeTree : commit === f.mainSha ? sha('a') : sha('b') },
+    })
     await assert.rejects(runPromotion(f.event, f.deps), (error) => error.code === 'merge_race')
     assert.equal(f.calls.some(([kind]) => kind === 'merge'), false)
   })
