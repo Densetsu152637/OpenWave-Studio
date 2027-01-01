@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { assertTrustedMainHelper, proofName, resolveMergedSource, runPromotion, verifyRun } from './promote.mjs'
+import { assertTrustedMainHelper, collectPages, proofName, promotionRunTitle, resolveMergedSource, runPromotion, verifyRun } from './promote.mjs'
 
 const sha = (digit) => digit.repeat(40)
 const tuple = { promotion_pr: '42', promotion_head: sha('1'), promotion_base: sha('2'), promotion_tree: sha('3') }
@@ -14,7 +14,7 @@ const successful = () => [
   ...required.map((name) => ({ name, status: 'completed', conclusion: 'success' })),
   { name: proofName(tuple), status: 'completed', conclusion: 'success', check_run_url: 'https://api.github.test/repos/owner/repo/check-runs/1' },
 ]
-const run = (overrides = {}) => ({ id: 77, path: '.github/workflows/ci.yml', event: 'workflow_dispatch', head_branch: 'main', head_sha: workflowHead, status: 'completed', conclusion: 'success', run_attempt: 1, ...overrides })
+const run = (overrides = {}) => ({ id: 77, path: '.github/workflows/ci.yml', event: 'workflow_dispatch', head_branch: 'main', head_sha: workflowHead, display_title: promotionRunTitle(tuple), status: 'completed', conclusion: 'success', run_attempt: 1, ...overrides })
 const github = (jobs) => ({
   getWorkflowRunJobs: async () => jobs,
   getCheckRun: async () => ({ name: proofName(tuple), status: 'completed', conclusion: 'success' }),
@@ -27,21 +27,22 @@ function promotionFixture(overrides = {}) {
   const mainSha = sha('7')
   const mergeSha = sha('8')
   const mergeTree = sha('9')
-  const source = { number: 17, state: 'closed', merged: true, merge_commit_sha: sourceSha, head: { sha: sourceHead, repo: { full_name: repo } }, base: { ref: 'experimental', repo: { full_name: repo } } }
+  const source = { number: 17, state: 'closed', merged: true, merged_at: '2027-01-01T00:00:00Z', merge_commit_sha: sourceSha, head: { sha: sourceHead, repo: { full_name: repo } }, base: { ref: 'experimental', repo: { full_name: repo } } }
   const promotion = { number: 42, state: 'open', draft: false, head: { ref: 'experimental', sha: sourceSha, repo: { full_name: repo } }, base: { ref: 'main', sha: mainSha, repo: { full_name: repo } }, merge_commit_sha: mergeSha }
   const inputTuple = { promotion_pr: '42', promotion_head: sourceSha, promotion_base: mainSha, promotion_tree: mergeTree }
-  const dispatchedRun = { id: 99, path: '.github/workflows/ci.yml', event: 'workflow_dispatch', head_branch: 'main', head_sha: mainSha, status: 'completed', conclusion: 'success', run_attempt: 1, created_at: '1970-01-01T00:00:02.600Z' }
+  const dispatchedRun = { id: 99, path: '.github/workflows/ci.yml', event: 'workflow_dispatch', head_branch: 'main', head_sha: mainSha, display_title: promotionRunTitle(inputTuple), status: 'completed', conclusion: 'success', run_attempt: 1, created_at: '1970-01-01T00:00:02.600Z' }
   const calls = []
   const state = { source, promotion, runs: [dispatchedRun], jobs: successful().map((job) => job.name === proofName(tuple) ? { ...job, name: proofName(inputTuple) } : job), tips: { experimental: sourceSha, main: mainSha }, ...overrides }
   const client = {
-    getPullRequest: async (number) => number === source.number ? state.source : state.promotion,
+    getPullRequest: async (number) => number === state.source.number ? state.source : state.promotion,
     getBranchHeads: async () => state.tips,
     listOpenPullRequests: async () => state.candidates ?? (state.promotion ? [state.promotion] : []),
     getCommit: async (commit) => ({ sha: commit, tree: { sha: commit === mergeSha ? mergeTree : commit === mainSha ? sha('a') : sha('b') } }),
+    getPullRequestsForCommit: async () => [{ number: state.source.number }],
     createPullRequest: async () => state.promotion,
     dispatchWorkflow: async (value) => { calls.push(['dispatch', value]) },
-    listWorkflowRuns: async ({ createdAfter }) => state.runs.filter((run) => Math.floor(Date.parse(run.created_at ?? '1970-01-01T00:00:00.000Z') / 1_000) >= Math.floor(createdAfter / 1_000)),
-    getWorkflowRunJobs: async () => state.jobs,
+    listWorkflowRuns: async ({ createdAfter }) => state.runs.filter((run) => createdAfter === undefined || Math.floor(Date.parse(run.created_at ?? '1970-01-01T00:00:00.000Z') / 1_000) >= Math.floor(createdAfter / 1_000)),
+    getWorkflowRunJobs: async (id) => state.jobsByRun?.[id] ?? state.jobs,
     getCheckRun: async () => ({ name: proofName(inputTuple), status: 'completed', conclusion: 'success' }),
     getWorkflowRun: async () => state.runs.at(-1),
     mergePullRequest: async (...args) => { calls.push(['merge', ...args]); return { sha: sourceSha } },
@@ -76,6 +77,8 @@ test('rejects stale workflow, event, branch, source SHA, attempt, or failed run'
     ['wrong branch', { head_branch: 'experimental' }],
     ['wrong trusted workflow head', { head_sha: sha('9') }],
     ['candidate branch workflow', { path: '.github/workflows/ci.yml@refs/heads/experimental' }],
+    ['wrong tuple title', { display_title: promotionRunTitle({ ...tuple, promotion_tree: sha('4') }) }],
+    ['missing title', { display_title: '' }],
     ['not completed', { status: 'in_progress' }],
     ['failed', { conclusion: 'failure' }],
     ['invalid attempt', { run_attempt: 0 }],
@@ -156,12 +159,39 @@ test('a second distinct run ID for the exact tuple fails closed', async () => {
   assert.equal(f.calls.some(([kind]) => kind === 'merge'), false)
 })
 
+test('distinct canceled exact-tuple run titles fail before either proof job starts', async () => {
+  const f = promotionFixture()
+  f.state.runs = [
+    { ...f.state.runs[0], status: 'completed', conclusion: 'cancelled' },
+    { ...f.state.runs[0], id: 100, status: 'completed', conclusion: 'cancelled' },
+  ]
+  f.state.jobsByRun = { 99: [], 100: [] }
+  await assert.rejects(runPromotion(f.event, f.deps), (error) => error.code === 'duplicate_proof')
+  assert.equal(f.calls.some(([kind]) => kind === 'merge'), false)
+})
+
+test('paged PR, run and job identities fail closed on duplicate or incomplete later pages', async (t) => {
+  await t.test('page-two PR duplicate', async () => assert.rejects(collectPages(async (path) => path === '/pulls?page=1'
+    ? { pulls: [{ number: 4 }], nextPage: '/pulls?page=2' }
+    : { pulls: [{ number: 4 }], nextPage: null }, '/pulls?page=1', { itemsKey: 'pulls', idKey: 'number' }), (error) => error.code === 'pagination_duplicate'))
+  await t.test('page-two workflow-run duplicate', async () => assert.rejects(collectPages(async (path) => path === '/runs?page=1'
+    ? { workflow_runs: [{ id: 7 }], total_count: 2, nextPage: '/runs?page=2' }
+    : { workflow_runs: [{ id: 7 }], total_count: 2, nextPage: null }, '/runs?page=1', { itemsKey: 'workflow_runs', idKey: 'id', totalKey: 'total_count' }), (error) => error.code === 'pagination_duplicate'))
+  await t.test('page-two job duplicate', async () => assert.rejects(collectPages(async (path) => path === '/jobs?page=1'
+    ? { jobs: [{ id: 11 }], total_count: 2, nextPage: '/jobs?page=2' }
+    : { jobs: [{ id: 11 }], total_count: 2, nextPage: null }, '/jobs?page=1', { itemsKey: 'jobs', idKey: 'id', totalKey: 'total_count' }), (error) => error.code === 'pagination_duplicate'))
+  await t.test('missing page-two job despite total_count', async () => assert.rejects(collectPages(async () => ({ jobs: [{ id: 11 }], total_count: 2, nextPage: null }), '/jobs?page=1', { itemsKey: 'jobs', idKey: 'id', totalKey: 'total_count' }), (error) => error.code === 'pagination_incomplete'))
+  await t.test('incomplete last-page declaration', async () => assert.rejects(collectPages(async () => ({ jobs: [{ id: 11 }], total_count: 1, lastPage: 2, nextPage: null }), '/jobs?page=1', { itemsKey: 'jobs', idKey: 'id', totalKey: 'total_count' }), (error) => error.code === 'pagination_incomplete'))
+  await t.test('malformed page fails closed', async () => assert.rejects(collectPages(async () => ({ workflow_runs: 'not-an-array', total_count: 1 }), '/runs?page=1', { itemsKey: 'workflow_runs', idKey: 'id', totalKey: 'total_count' }), (error) => error.code === 'pagination_malformed'))
+  await t.test('malformed next-page link fails closed', async () => assert.rejects(collectPages(async () => ({ pulls: [], nextPage: {} }), '/pulls?page=1', { itemsKey: 'pulls', idKey: 'number' }), (error) => error.code === 'pagination_malformed'))
+})
+
 test('resolves only a successful default-branch workflow_run for the exact merged experimental PR', async (t) => {
   const repo = 'owner/repo'
   const commit = sha('a')
-  const pull = { number: 9, state: 'closed', merged: true, merge_commit_sha: commit, head: { sha: sha('b'), repo: { full_name: repo } }, base: { ref: 'experimental', repo: { full_name: repo } } }
-  const event = { eventName: 'workflow_run', action: 'completed', workflow_run: { name: 'CI', event: 'push', conclusion: 'success', head_branch: 'experimental', head_sha: commit, repository: { full_name: repo }, head_repository: { full_name: repo } } }
-  const client = { getPullRequestsForCommit: async () => [pull] }
+  const pull = { number: 9, state: 'closed', merged: true, merged_at: '2027-01-01T00:00:00Z', merge_commit_sha: commit, head: { sha: sha('b'), repo: { full_name: repo } }, base: { ref: 'experimental', repo: { full_name: repo } } }
+  const event = { eventName: 'workflow_run', action: 'completed', workflow_run: { name: 'CI', event: 'push', conclusion: 'success', head_branch: 'experimental', head_sha: commit, repository: { full_name: repo }, head_repository: { full_name: repo }, pull_requests: [] } }
+  const client = { getPullRequestsForCommit: async () => [{ number: pull.number }], getPullRequest: async () => pull }
   assert.equal((await resolveMergedSource(event, client, repo)).pull_request.number, 9)
   for (const [name, changed] of [
     ['wrong branch', { head_branch: 'main' }],
@@ -171,9 +201,12 @@ test('resolves only a successful default-branch workflow_run for the exact merge
     ['foreign workflow repository', { repository: { full_name: 'fork/repo' } }],
     ['fork', { head_repository: { full_name: 'fork/repo' } }],
   ]) await t.test(name, async () => assert.rejects(resolveMergedSource({ ...event, workflow_run: { ...event.workflow_run, ...changed } }, client, repo)))
-  await t.test('unmerged associated PR is a safe no-op', async () => assert.equal(await resolveMergedSource(event, { getPullRequestsForCommit: async () => [{ ...pull, merged: false, state: 'open' }] }, repo), null))
-  await t.test('no associated merged PR is a safe no-op', async () => assert.equal(await resolveMergedSource(event, { getPullRequestsForCommit: async () => [] }, repo), null))
-  await t.test('ambiguous associated merged PRs fail closed', async () => assert.rejects(resolveMergedSource(event, { getPullRequestsForCommit: async () => [pull, { ...pull, number: 10 }] }, repo), (error) => error.code === 'duplicate_source'))
+  await t.test('unmerged associated PR fails closed', async () => assert.rejects(resolveMergedSource(event, { getPullRequestsForCommit: async () => [{ number: pull.number }], getPullRequest: async () => ({ ...pull, merged: false, merged_at: null, state: 'open' }) }, repo), (error) => error.code === 'invalid_source'))
+  await t.test('missing associated PR fails closed', async () => assert.rejects(resolveMergedSource(event, { getPullRequestsForCommit: async () => [], getPullRequest: async () => null }, repo), (error) => error.code === 'missing_source'))
+  await t.test('multiple exact API fallback matches fail closed', async () => assert.rejects(resolveMergedSource(event, { getPullRequestsForCommit: async () => [{ number: 9 }, { number: 10 }], getPullRequest: async (number) => ({ ...pull, number }) }, repo), (error) => error.code === 'duplicate_source'))
+  await t.test('forked source fails closed', async () => assert.rejects(resolveMergedSource(event, { getPullRequestsForCommit: async () => [{ number: 9 }], getPullRequest: async () => ({ ...pull, head: { ...pull.head, repo: { full_name: 'fork/repo' } } }) }, repo), (error) => error.code === 'invalid_source'))
+  await t.test('wrong base fails closed', async () => assert.rejects(resolveMergedSource(event, { getPullRequestsForCommit: async () => [{ number: 9 }], getPullRequest: async () => ({ ...pull, base: { ...pull.base, ref: 'main' } }) }, repo), (error) => error.code === 'invalid_source'))
+  await t.test('stale merge commit fails closed', async () => assert.rejects(resolveMergedSource(event, { getPullRequestsForCommit: async () => [{ number: 9 }], getPullRequest: async () => ({ ...pull, merge_commit_sha: sha('4') }) }, repo), (error) => error.code === 'stale_source'))
 })
 
 test('live source PR must still be merged, same-repository and target experimental before promotion effects', async (t) => {

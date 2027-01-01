@@ -1,4 +1,6 @@
 name: CI
+run-name: >-
+  ${{ inputs.promotion_pr != '' && format('CI promotion pr={0} head={1} base={2} tree={3}', inputs.promotion_pr, inputs.promotion_head, inputs.promotion_base, inputs.promotion_tree) || format('CI {0} {1}', github.event_name, github.ref) }}
 
 on:
   pull_request:
