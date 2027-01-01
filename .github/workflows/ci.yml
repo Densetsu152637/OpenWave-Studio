@@ -533,6 +533,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           GATE: CI gate
+          PROMOTION_PROOF_JOB: promotion proof pr=${{ inputs.promotion_pr }} head=${{ inputs.promotion_head }} base=${{ inputs.promotion_base }} merge=${{ inputs.promotion_merge_sha }} tree=${{ inputs.promotion_tree }}
           FULL_CI: ${{ needs.detect.outputs.full }}
           RUST_ENABLED: ${{ needs.detect.outputs.rust }}
           WEB_ENABLED: ${{ needs.detect.outputs.web }}
@@ -560,6 +561,7 @@ jobs:
           done
           while IFS=$'\t' read -r name result; do
             [ -n "$name" ] || continue
+            if [ "$name" = "$PROMOTION_PROOF_JOB" ]; then continue; fi
             allowed=false
             for maybe_skipped in "${conditional[@]}"; do
               if [ "$name" = "$maybe_skipped" ]; then allowed=true; break; fi

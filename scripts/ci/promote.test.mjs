@@ -29,6 +29,7 @@ test('routes only main candidates through heavy CI and makes the gate enforce it
   }
   assert.match(ciWorkflow, /^  web:\n(?:(?!^  [a-z][a-z0-9-]*:\n)[\s\S])*?^    if: needs\.detect\.outputs\.full == 'true' && needs\.detect\.outputs\.web == 'true'/m)
   assert.match(ciWorkflow, /FULL_CI: \$\{\{ needs\.detect\.outputs\.full \}\}/)
+  assert.match(ciWorkflow, /PROMOTION_PROOF_JOB: promotion proof pr=\$\{\{ inputs\.promotion_pr \}\}/)
   assert.match(ciWorkflow, /for wanted in "\$\{expected\[@\]\}"/)
 })
 
