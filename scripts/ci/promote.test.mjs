@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { assertTrustedMainHelper, collectPages, proofName, promotionRunTitle, resolveMergedSource, runPromotion, verifyRun } from './promote.mjs'
 
 const sha = (digit) => digit.repeat(40)
 const tuple = { promotion_pr: '42', promotion_head: sha('1'), promotion_base: sha('2'), promotion_merge_sha: sha('4'), promotion_tree: sha('3') }
 const workflowHead = sha('c')
+const ciWorkflow = await readFile(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8')
 const required = [
   'promotion candidate', 'detect', 'docs', 'workflows', 'promotion fixtures (ubuntu-latest)', 'promotion fixtures (windows-latest)', 'source branch', 'rust (ubuntu-22.04)', 'rust (windows-latest)', 'rust (macos-latest)',
   'VST3 SDK examples (ubuntu-22.04)', 'VST3 SDK examples (windows-latest)', 'VST3 SDK examples (macos-latest)',
@@ -18,6 +20,16 @@ const run = (overrides = {}) => ({ id: 77, path: '.github/workflows/ci.yml', eve
 const github = (jobs) => ({
   getWorkflowRunJobs: async () => jobs,
   getCheckRun: async () => ({ name: proofName(tuple), status: 'completed', conclusion: 'success' }),
+})
+
+test('routes only main candidates through heavy CI and makes the gate enforce its selected scope', () => {
+  assert.match(ciWorkflow, /full: \$\{\{ github\.ref == 'refs\/heads\/main' \|\| github\.base_ref == 'main' \|\| github\.event\.merge_group\.base_ref == 'refs\/heads\/main' \}\}/)
+  for (const job of ['rust', 'vst3-sdk', 'deny', 'plugins', 'auval']) {
+    assert.match(ciWorkflow, new RegExp(`^  ${job}:\\n(?:(?!^  [a-z][a-z0-9-]*:\\n)[\\s\\S])*?^    if: needs\\.detect\\.outputs\\.full == 'true' && needs\\.detect\\.outputs\\.rust == 'true'`, 'm'))
+  }
+  assert.match(ciWorkflow, /^  web:\n(?:(?!^  [a-z][a-z0-9-]*:\n)[\s\S])*?^    if: needs\.detect\.outputs\.full == 'true' && needs\.detect\.outputs\.web == 'true'/m)
+  assert.match(ciWorkflow, /FULL_CI: \$\{\{ needs\.detect\.outputs\.full \}\}/)
+  assert.match(ciWorkflow, /for wanted in "\$\{expected\[@\]\}"/)
 })
 
 function promotionFixture(overrides = {}) {
@@ -67,7 +79,12 @@ test('trusted writer requires the helper on refs/heads/main', async (t) => {
 })
 
 test('accepts the exact full candidate suite and explicit detector-controlled skips', async () => {
-  const jobs = successful().map((job) => ['rust (macos-latest)', 'web'].includes(job.name) ? { ...job, conclusion: 'skipped' } : job)
+  const detectorSkipped = new Set([
+    'rust (ubuntu-22.04)', 'rust (windows-latest)', 'rust (macos-latest)',
+    'VST3 SDK examples (ubuntu-22.04)', 'VST3 SDK examples (windows-latest)', 'VST3 SDK examples (macos-latest)',
+    'deny', 'plugins (ubuntu-22.04)', 'plugins (windows-latest)', 'plugins (macos-latest)', 'auval', 'web',
+  ])
+  const jobs = successful().map((job) => detectorSkipped.has(job.name) ? { ...job, conclusion: 'skipped' } : job)
   assert.equal(await verifyRun(run(), tuple, workflowHead, github(jobs)), true)
 })
 
@@ -125,18 +142,26 @@ test('valid merged source dispatches the exact tuple then merges with the expect
   assert.deepEqual(f.calls[1], ['merge', 42, { sha: f.sourceSha, method: 'merge' }])
 })
 
-test('rejects a changed synthetic merge commit even when its tree is unchanged', async () => {
-  const f = promotionFixture()
-  const originalGetPullRequest = f.deps.github.getPullRequest
-  let promotionReads = 0
-  f.deps.github.getPullRequest = async (number) => {
-    const pr = await originalGetPullRequest(number)
-    if (number === 42 && ++promotionReads > 1) return { ...pr, merge_commit_sha: sha('d') }
-    return pr
-  }
-  f.deps.github.getCommit = async (commit) => ({ sha: commit, tree: { sha: commit === sha('8') || commit === sha('d') ? f.mergeTree : sha('b') } })
-  await assert.rejects(runPromotion(f.event, f.deps), (error) => error.code === 'merge_race')
-  assert.equal(f.calls.some(([kind]) => kind === 'merge'), false)
+test('rejects a changed synthetic merge commit even when its tree is unchanged', async (t) => {
+  await t.test('initial commit response SHA mismatch', async () => {
+    const f = promotionFixture()
+    f.deps.github.getCommit = async (commit) => ({ sha: commit === sha('8') ? sha('d') : commit, tree: { sha: commit === sha('8') ? f.mergeTree : sha('b') } })
+    await assert.rejects(runPromotion(f.event, f.deps), (error) => error.code === 'missing_candidate_identity')
+    assert.equal(f.calls.some(([kind]) => kind === 'merge'), false)
+  })
+  await t.test('live PR changes to another commit with the same tree', async () => {
+    const f = promotionFixture()
+    const originalGetPullRequest = f.deps.github.getPullRequest
+    let promotionReads = 0
+    f.deps.github.getPullRequest = async (number) => {
+      const pr = await originalGetPullRequest(number)
+      if (number === 42 && ++promotionReads > 1) return { ...pr, merge_commit_sha: sha('d') }
+      return pr
+    }
+    f.deps.github.getCommit = async (commit) => ({ sha: commit, tree: { sha: commit === sha('8') || commit === sha('d') ? f.mergeTree : sha('b') } })
+    await assert.rejects(runPromotion(f.event, f.deps), (error) => error.code === 'merge_race')
+    assert.equal(f.calls.some(([kind]) => kind === 'merge'), false)
+  })
 })
 
 test('rejects event, source identity, stale base or ambiguous promotion candidates', async (t) => {

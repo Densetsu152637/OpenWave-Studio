@@ -2,6 +2,10 @@
 
 After a successful `CI` push run on `experimental`, the trusted default-branch workflow looks up the run's exact commit and proceeds only when GitHub associates it with one same-repository pull request merged into `experimental`. Documentation-only merges use the same flow. The writer validates the live source pull request and requires the current experimental branch tip to remain at that merge commit. Its privileged helper is checked out from `refs/heads/main`, never from the experimental commit.
 
+## CI routing
+
+The shared CI workflow runs its lightweight candidate, detection, documentation, workflow, promotion-fixture, source-branch and gate checks for experimental pushes and pull requests. Heavy Rust, VST3 SDK, plugin-validation, Audio Unit and web jobs run only for main pushes, pull requests targeting main, main merge groups and trusted main promotion dispatches. The gate checks the exact lightweight job set on experimental and the full detector-aware job set on main. Experimental and stable release workflows remain separate and keep their publication builds.
+
 ## Exact candidate proof
 
 The writer permits exactly one open, non-draft, same-repository promotion pull request. It reads the live head and base SHAs, records GitHub's synthetic merge commit SHA and tree, then dispatches the trusted `ci.yml` from `main` with `promotion_pr`, `promotion_head`, `promotion_base`, `promotion_merge_sha` and `promotion_tree`. The trusted workflow revalidates that tuple against the live pull request and branch tips, then checks out the exact immutable merge commit SHA for all full checks. A dynamic `promotion proof pr=<n> head=<sha> base=<sha> merge=<sha> tree=<tree>` job depends on every full check and `CI gate`.

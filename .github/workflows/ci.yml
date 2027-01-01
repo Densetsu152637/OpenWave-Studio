@@ -102,6 +102,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      full: ${{ github.ref == 'refs/heads/main' || github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main' }}
       rust: ${{ steps.detect.outputs.rust }}
       web: ${{ steps.detect.outputs.web }}
     steps:
@@ -161,7 +162,7 @@ jobs:
 
   rust:
     needs: [candidate, detect]
-    if: needs.detect.outputs.rust == 'true'
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -256,7 +257,7 @@ jobs:
   vst3-sdk:
     name: VST3 SDK examples
     needs: [candidate, detect]
-    if: needs.detect.outputs.rust == 'true'
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -332,7 +333,7 @@ jobs:
   # Licenses of every platform's dependency graph (deny.toml): GPL, LGPL and AGPL are rejected.
   deny:
     needs: [candidate, detect]
-    if: needs.detect.outputs.rust == 'true'
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -348,7 +349,7 @@ jobs:
   # (docs/plugins/export.md).
   plugins:
     needs: [candidate, detect]
-    if: needs.detect.outputs.rust == 'true'
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -453,7 +454,7 @@ jobs:
   # The Audio Units, built and packaged by the scripts build.yml uses, then validated from the zip.
   auval:
     needs: [candidate, detect]
-    if: needs.detect.outputs.rust == 'true'
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.rust == 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -475,7 +476,7 @@ jobs:
 
   web:
     needs: [candidate, detect]
-    if: needs.detect.outputs.web == 'true'
+    if: needs.detect.outputs.full == 'true' && needs.detect.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -532,20 +533,47 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           GATE: CI gate
+          FULL_CI: ${{ needs.detect.outputs.full }}
+          RUST_ENABLED: ${{ needs.detect.outputs.rust }}
+          WEB_ENABLED: ${{ needs.detect.outputs.web }}
         run: |
           set -euo pipefail
           jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
             --jq '.jobs[] | [.name, .conclusion // "unfinished"] | @tsv')
           others=$(awk -F '\t' -v gate="$GATE" 'NF && $1 != gate' <<< "$jobs")
-          if [ -z "$others" ]; then
-            echo "::error::GitHub listed no jobs for this run attempt."
-            exit 1
+          expected=("promotion candidate" detect docs workflows "promotion fixtures (ubuntu-latest)" "promotion fixtures (windows-latest)" "source branch")
+          conditional=("rust (ubuntu-22.04)" "rust (windows-latest)" "rust (macos-latest)" \
+            "VST3 SDK examples (ubuntu-22.04)" "VST3 SDK examples (windows-latest)" "VST3 SDK examples (macos-latest)" \
+            deny "plugins (ubuntu-22.04)" "plugins (windows-latest)" "plugins (macos-latest)" auval web)
+          if [ "$FULL_CI" = true ]; then
+            if [ "$RUST_ENABLED" = true ]; then expected+=("${conditional[@]:0:11}"); fi
+            if [ "$WEB_ENABLED" = true ]; then expected+=(web); fi
           fi
-          bad=$(awk -F '\t' '$2 != "success" && $2 != "skipped" { print $1 ": " $2 }' <<< "$others")
-          if [ -n "$bad" ]; then
-            while IFS= read -r line; do echo "::error::$line"; done <<< "$bad"
-            exit 1
-          fi
+          for wanted in "${expected[@]}"; do
+            match=$(awk -F '\t' -v wanted="$wanted" '$1 == wanted { count++; result=$2 } END { print count+0 "\t" result }' <<< "$others")
+            count=${match%%$'\t'*}
+            result=${match#*$'\t'}
+            if [ "$count" != 1 ] || [ "$result" != success ]; then
+              echo "::error::Expected one successful job named $wanted (found $count, ${result:-missing})."
+              exit 1
+            fi
+          done
+          while IFS=$'\t' read -r name result; do
+            [ -n "$name" ] || continue
+            allowed=false
+            for maybe_skipped in "${conditional[@]}"; do
+              if [ "$name" = "$maybe_skipped" ]; then allowed=true; break; fi
+            done
+            if [ "$allowed" = true ] && [ "$result" = skipped ]; then continue; fi
+            found=false
+            for wanted in "${expected[@]}"; do
+              if [ "$name" = "$wanted" ]; then found=true; break; fi
+            done
+            if [ "$found" != true ]; then
+              echo "::error::Unexpected CI job result: $name: $result"
+              exit 1
+            fi
+          done <<< "$others"
       - run: echo "All required checks passed or were not applicable."
 
   promotion-proof:
@@ -560,4 +588,4 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           set -euo pipefail
-          node -e 'const n=JSON.parse(process.env.NEEDS); for (const [id,j] of Object.entries(n)) { const ok=j.result==="success" || (j.result==="skipped" && ["rust","vst3-sdk","deny","plugins","auval","web"].includes(id)); if (!ok) { console.error(`${id}: ${j.result}`); process.exitCode=1 } }'
+          node -e 'const n=JSON.parse(process.env.NEEDS); for (const [id,j] of Object.entries(n)) { const ok=j.result==="success" || (j.result==="skipped" && ["rust","vst3-sdk","deny","plugins","auval","web"].includes(id)); if (!ok) { console.error(id + ": " + j.result); process.exitCode=1 } }'
