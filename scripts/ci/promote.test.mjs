@@ -6,7 +6,7 @@ const sha = (digit) => digit.repeat(40)
 const tuple = { promotion_pr: '42', promotion_head: sha('1'), promotion_base: sha('2'), promotion_tree: sha('3') }
 const workflowHead = sha('c')
 const required = [
-  'promotion candidate', 'detect', 'docs', 'workflows', 'source branch', 'rust (ubuntu-22.04)', 'rust (windows-latest)', 'rust (macos-latest)',
+  'promotion candidate', 'detect', 'docs', 'workflows', 'promotion fixtures (ubuntu-latest)', 'promotion fixtures (windows-latest)', 'source branch', 'rust (ubuntu-22.04)', 'rust (windows-latest)', 'rust (macos-latest)',
   'VST3 SDK examples (ubuntu-22.04)', 'VST3 SDK examples (windows-latest)', 'VST3 SDK examples (macos-latest)',
   'deny', 'plugins (ubuntu-22.04)', 'plugins (windows-latest)', 'plugins (macos-latest)', 'auval', 'web', 'CI gate',
 ]
@@ -93,10 +93,15 @@ test('rejects missing, duplicate, failed and wrong proof evidence', async (t) =>
     ['failed proof', (jobs) => jobs.map((job) => job.name === proofName(tuple) ? { ...job, conclusion: 'failure' } : job)],
     ['wrong proof tuple', (jobs) => jobs.map((job) => job.name === proofName(tuple) ? { ...job, name: proofName({ ...tuple, promotion_head: sha('9') }) } : job)],
     ['missing gate', (jobs) => jobs.filter((job) => job.name !== 'CI gate')],
+    ['missing Linux promotion fixtures', (jobs) => jobs.filter((job) => job.name !== 'promotion fixtures (ubuntu-latest)')],
+    ['missing Windows promotion fixtures', (jobs) => jobs.filter((job) => job.name !== 'promotion fixtures (windows-latest)')],
+    ['failed Linux promotion fixtures', (jobs) => jobs.map((job) => job.name === 'promotion fixtures (ubuntu-latest)' ? { ...job, conclusion: 'failure' } : job)],
+    ['failed Windows promotion fixtures', (jobs) => jobs.map((job) => job.name === 'promotion fixtures (windows-latest)' ? { ...job, conclusion: 'failure' } : job)],
+    ['skipped Linux promotion fixtures', (jobs) => jobs.map((job) => job.name === 'promotion fixtures (ubuntu-latest)' ? { ...job, conclusion: 'skipped' } : job)],
+    ['skipped Windows promotion fixtures', (jobs) => jobs.map((job) => job.name === 'promotion fixtures (windows-latest)' ? { ...job, conclusion: 'skipped' } : job)],
     ['skipped unconditional docs', (jobs) => jobs.map((job) => job.name === 'docs' ? { ...job, conclusion: 'skipped' } : job)],
     ['partial detector-controlled matrix skip', (jobs) => jobs.map((job) => job.name === 'rust (macos-latest)' ? { ...job, conclusion: 'skipped' } : job)],
     ['failed full matrix leg', (jobs) => jobs.map((job) => job.name === 'plugins (windows-latest)' ? { ...job, conclusion: 'failure' } : job)],
-    ['failed Windows promotion fixtures', (jobs) => jobs.map((job) => job.name === 'promotion fixtures (windows-latest)' ? { ...job, conclusion: 'failure' } : job)],
     ['cancelled job', (jobs) => jobs.map((job) => job.name === 'auval' ? { ...job, conclusion: 'cancelled' } : job)],
   ]
   for (const [name, mutate] of cases) await t.test(name, async () => assert.equal(await verifyRun(run(), tuple, workflowHead, github(mutate(successful()))), false))
